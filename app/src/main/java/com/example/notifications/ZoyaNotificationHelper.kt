@@ -1,0 +1,53 @@
+package com.example.notifications
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+
+object ZoyaNotificationHelper {
+
+    const val UPDATES_CHANNEL_ID = "ZOYA_UPDATES_CHANNEL"
+    const val EXTRA_OPEN_NOTIFICATIONS = "open_notifications"
+
+    private const val PREFS_NAME = "ZoyaPrefs"
+    private const val KEY_UPDATES_ENABLED = "updates_notifications_enabled"
+
+    fun isUpdateNotificationsEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_UPDATES_ENABLED, true)
+    }
+
+    fun setUpdateNotificationsEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_UPDATES_ENABLED, enabled).apply()
+    }
+
+    fun canPostSystemNotifications(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    fun ensureUpdatesChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                UPDATES_CHANNEL_ID,
+                "Zoya Updates & Controls",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Zoya app notifications and background controls"
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+}
