@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -359,6 +360,10 @@ private fun LicenseActivationScreen(
 
     var licenseKey by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable(prefillEmail) { mutableStateOf(prefillEmail) }
+
+    BackHandler(enabled = canTryFreeVoice && !isBusy) {
+        onContinueFreeVoice()
+    }
 
     CosmicGateBackdrop {
         Column(

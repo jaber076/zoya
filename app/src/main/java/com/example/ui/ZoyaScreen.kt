@@ -453,7 +453,7 @@ fun ZoyaScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .clickable {
-                                        openLicenseWebsite(context)
+                                        ZoyaLicenseController.openLicenseActivation(context)
                                     }
                                     .testTag("free_trial_unlock_button")
                             ) {
