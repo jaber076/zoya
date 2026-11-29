@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreVert
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -109,6 +111,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.ZoyaForegroundService
+import com.example.license.ZoyaAccessMode
+import com.example.license.ZoyaFreeTrialManager
 import com.example.license.ZoyaLicenseController
 import com.example.license.ZoyaLicenseGateState
 import com.example.live.EmotionalTone
@@ -170,10 +174,15 @@ private data class QuickToolAction(
 @Composable
 fun ZoyaScreen(
     openNotificationsTrigger: Int = 0,
-    licenseState: ZoyaLicenseGateState.Unlocked
+    accessMode: ZoyaAccessMode
 ) {
     val context = LocalContext.current
-    val aiEnabledByOwner = licenseState.remoteConfig.aiServiceEnabled
+    val fullLicenseState = (accessMode as? ZoyaAccessMode.FullLicense)?.state
+    val isFreeTrial = accessMode is ZoyaAccessMode.FreeVoiceTrial
+    val freeTrialRemainingMs = (accessMode as? ZoyaAccessMode.FreeVoiceTrial)?.remainingMs ?: 0L
+    val aiEnabledByOwner = fullLicenseState?.remoteConfig?.aiServiceEnabled ?: (freeTrialRemainingMs > 0L)
+    var lockedFeaturePrompt by remember { mutableStateOf<String?>(null) }
+
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
     val buildConfigKey = remember {
         VoicePreviewPlayer.sanitizeApiKey(BuildConfig.GEMINI_API_KEY).takeIf {
@@ -202,6 +211,14 @@ fun ZoyaScreen(
     var serviceStarted by remember { mutableStateOf(ZoyaForegroundService.activeService != null) }
     var promptDraft by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
+
+    fun requireFullLicenseOrRun(featureName: String, action: () -> Unit) {
+        if (isFreeTrial) {
+            lockedFeaturePrompt = featureName
+        } else {
+            action()
+        }
+    }
 
     LaunchedEffect(openNotificationsTrigger) {
         if (openNotificationsTrigger > 0) {
@@ -254,7 +271,8 @@ fun ZoyaScreen(
         }
     }
 
-    val hasUnreadNotifications = availableUpdateTag != null || licenseState.announcements.isNotEmpty()
+    val hasUnreadNotifications = availableUpdateTag != null ||
+        (fullLicenseState?.announcements?.isNotEmpty() == true)
 
     val emotionalToneState = ZoyaForegroundService.activeService?.liveSessionManager?.emotionalTone?.collectAsState()
     val currentEmotion = emotionalToneState?.value ?: EmotionalTone.NEUTRAL
@@ -304,6 +322,12 @@ fun ZoyaScreen(
 
     fun handleCenterMicTap() {
         when {
+            isFreeTrial && freeTrialRemainingMs <= 0L -> {
+                ZoyaLicenseController.openLicenseActivation(
+                    context,
+                    reason = "Apnar 10 minute free voice trial shesh hoye geche. License Key buy kore activate korun."
+                )
+            }
             !aiEnabledByOwner -> {
                 Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
                 ZoyaLicenseController.refreshLiveStatus(context, force = true)
@@ -321,7 +345,25 @@ fun ZoyaScreen(
         }
     }
 
+    fun isMobileControlCommand(command: String): Boolean {
+        val lower = command.lowercase()
+        return lower.contains("torch") ||
+            lower.contains("gaana") ||
+            lower.contains("bajao") ||
+            lower.contains("play a relaxing song") ||
+            lower.contains("open phone dialer") ||
+            lower.contains("open whatsapp") ||
+            lower.contains("open youtube") ||
+            lower.contains("set volume") ||
+            lower.contains("notification panel") ||
+            lower.contains("call ")
+    }
+
     fun sendCommandOrWake(command: String) {
+        if (isFreeTrial && isMobileControlCommand(command)) {
+            lockedFeaturePrompt = "Mobile Control Commands"
+            return
+        }
         if (!aiEnabledByOwner) {
             Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
             ZoyaLicenseController.refreshLiveStatus(context, force = true)
@@ -357,7 +399,74 @@ fun ZoyaScreen(
                     .fillMaxSize()
                     .widthIn(max = 560.dp)
             ) {
-                if (!aiEnabledByOwner) {
+                if (isFreeTrial) {
+                    val timeLeft = ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)
+                    val isLowTime = freeTrialRemainingMs <= 120_000L
+                    val bannerAccent = if (isLowTime) AmberWarm else SkyGlowLight
+                    Surface(
+                        color = bannerAccent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.48f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = "Free voice trial timer",
+                                    tint = bannerAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Free Trial • $timeLeft left",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PearlWhite,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Mobile control command-er jonno License Key lagbe",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SilverMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                color = EmeraldGlow,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        ZoyaLicenseController.openLicenseActivation(context)
+                                    }
+                                    .testTag("free_trial_unlock_button")
+                            ) {
+                                Text(
+                                    text = "Unlock Pro",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ObsidianDeep,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                } else if (!aiEnabledByOwner) {
                     Surface(
                         color = AmberWarm.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(14.dp),
@@ -442,7 +551,11 @@ fun ZoyaScreen(
                                 }
                             },
                             onRequestApiKey = { showApiKeyDialog = true },
-                            onOpenTools = { activeSubScreen = ZoyaSubScreen.TOOLS }
+                            onOpenTools = {
+                                requireFullLicenseOrRun("Mobile Control Commands") {
+                                    activeSubScreen = ZoyaSubScreen.TOOLS
+                                }
+                            }
                         )
 
                         ZoyaTab.PERSONA -> ZoyaBrainTabContent(
@@ -480,7 +593,8 @@ fun ZoyaScreen(
                     zoyaState = zoyaState,
                     serviceStarted = serviceStarted,
                     apiKeyMissing = apiKey.isEmpty(),
-                    onSelectTab = { currentTab = it },
+                    isFreeTrialLocked = false,
+                    onSelectTab = { tab -> currentTab = tab },
                     onCenterMicClick = { handleCenterMicTap() }
                 )
             }
@@ -558,50 +672,70 @@ fun ZoyaScreen(
                 onCheckUpdates = { triggerUpdateCheck() },
                 onBack = { activeSubScreen = ZoyaSubScreen.NONE }
             )
-            ZoyaSubScreen.NOTIFICATIONS -> ZoyaNotificationsScreen(
-                licenseState = licenseState,
-                isZoyaRunning = serviceStarted || ZoyaForegroundService.activeService != null,
-                isZoyaPaused = isZoyaPaused,
-                availableUpdateTag = availableUpdateTag,
-                onToggleBackgroundZoya = { turnOn ->
-                    if (turnOn) {
-                        if (!aiEnabledByOwner) {
-                            Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
-                        } else if (apiKey.isEmpty()) {
-                            showApiKeyDialog = true
+            ZoyaSubScreen.NOTIFICATIONS -> {
+                val displayLicenseState = fullLicenseState ?: ZoyaLicenseGateState.Unlocked(
+                    userEmail = "Free 10-Min Trial (${ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)} left)",
+                    subscription = com.example.license.ZoyaSubscriptionInfo(
+                        planName = "Free Trial (Mobile Control Locked)",
+                        status = "trial"
+                    ),
+                    remoteConfig = com.example.license.ZoyaRemoteConfig(aiServiceEnabled = true),
+                    announcements = emptyList(),
+                    lastVerifiedAtMs = System.currentTimeMillis()
+                )
+                ZoyaNotificationsScreen(
+                    licenseState = displayLicenseState,
+                    isZoyaRunning = serviceStarted || ZoyaForegroundService.activeService != null,
+                    isZoyaPaused = isZoyaPaused,
+                    availableUpdateTag = availableUpdateTag,
+                    onToggleBackgroundZoya = { turnOn ->
+                        if (turnOn) {
+                            if (!aiEnabledByOwner) {
+                                Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
+                            } else if (apiKey.isEmpty()) {
+                                showApiKeyDialog = true
+                            } else {
+                                val active = ZoyaForegroundService.activeService
+                                if (active != null) {
+                                    active.resumeZoyaInBackground()
+                                } else {
+                                    launchZoyaService()
+                                }
+                            }
                         } else {
                             val active = ZoyaForegroundService.activeService
                             if (active != null) {
-                                active.resumeZoyaInBackground()
+                                active.pauseZoyaInBackground()
                             } else {
-                                launchZoyaService()
+                                serviceStarted = false
                             }
                         }
-                    } else {
-                        val active = ZoyaForegroundService.activeService
-                        if (active != null) {
-                            active.pauseZoyaInBackground()
+                    },
+                    onCheckAppUpdates = {
+                        if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
+                            triggerUpdateCheck()
                         } else {
-                            serviceStarted = false
+                            showUpdateDialog = true
                         }
-                    }
-                },
-                onCheckAppUpdates = {
-                    if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
-                        triggerUpdateCheck()
-                    } else {
-                        showUpdateDialog = true
-                    }
-                },
-                onRefreshServer = {
-                    ZoyaLicenseController.refreshLiveStatus(context, force = true)
-                    Toast.makeText(context, "Syncing with Zoya Server...", Toast.LENGTH_SHORT).show()
-                },
-                onLogoutLicense = {
-                    ZoyaLicenseController.logout(context)
-                },
-                onBack = { activeSubScreen = ZoyaSubScreen.NONE }
-            )
+                    },
+                    onRefreshServer = {
+                        if (isFreeTrial) {
+                            ZoyaLicenseController.openLicenseActivation(context)
+                        } else {
+                            ZoyaLicenseController.refreshLiveStatus(context, force = true)
+                            Toast.makeText(context, "Syncing with Zoya Server...", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onLogoutLicense = {
+                        if (isFreeTrial) {
+                            ZoyaLicenseController.openLicenseActivation(context)
+                        } else {
+                            ZoyaLicenseController.logout(context)
+                        }
+                    },
+                    onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+                )
+            }
             ZoyaSubScreen.NONE -> {}
         }
     }
@@ -712,6 +846,74 @@ fun ZoyaScreen(
                 ZoyaOverlayManager.openOverlayPermissionSettings(context)
             },
             onDismiss = { showOverlayPermissionDialog = false }
+        )
+    }
+
+    lockedFeaturePrompt?.let { featureTitle ->
+        AlertDialog(
+            containerColor = ObsidianElevated,
+            titleContentColor = PearlWhite,
+            textContentColor = SilverMuted,
+            onDismissRequest = { lockedFeaturePrompt = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "License key required",
+                    tint = AmberWarm
+                )
+            },
+            title = {
+                Text(
+                    text = "License Key Required",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = PearlWhite,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "$featureTitle (Call, App Open, WhatsApp, Torch, Volume, Brightness) use korte Zoya License Key buy kore activate korte hobe.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PearlWhite
+                    )
+                    Text(
+                        text = "Free 10-minute trial-e shudhu mobile control command chara baki shob kaj korbe (${ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)} baki ache).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SilverMuted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        lockedFeaturePrompt = null
+                        ZoyaLicenseController.openLicenseActivation(
+                            context,
+                            reason = "$featureTitle unlock korte apnar License Key din."
+                        )
+                    },
+                    modifier = Modifier.testTag("dialog_activate_license_button")
+                ) {
+                    Text("Activate Key", color = SkyGlowLight, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            lockedFeaturePrompt = null
+                            openLicenseWebsite(context)
+                        },
+                        modifier = Modifier.testTag("dialog_buy_license_button")
+                    ) {
+                        Text("Buy Key", color = EmeraldGlow, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = { lockedFeaturePrompt = null }) {
+                        Text("Later", color = SilverMuted)
+                    }
+                }
+            }
         )
     }
 }
@@ -1271,6 +1473,7 @@ private fun BottomFloatingDock(
     zoyaState: ZoyaState,
     serviceStarted: Boolean,
     apiKeyMissing: Boolean,
+    isFreeTrialLocked: Boolean = false,
     onSelectTab: (ZoyaTab) -> Unit,
     onCenterMicClick: () -> Unit
 ) {
@@ -1330,6 +1533,7 @@ private fun BottomFloatingDock(
                     label = "Home",
                     icon = Icons.Rounded.Home,
                     selected = currentTab == ZoyaTab.HOME,
+                    locked = false,
                     modifier = Modifier.weight(1f),
                     onClick = { onSelectTab(ZoyaTab.HOME) }
                 )
@@ -1337,6 +1541,7 @@ private fun BottomFloatingDock(
                     label = "Scan",
                     icon = Icons.Rounded.QrCodeScanner,
                     selected = currentTab == ZoyaTab.SCAN,
+                    locked = isFreeTrialLocked,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("scan_tab_button"),
@@ -1350,6 +1555,7 @@ private fun BottomFloatingDock(
                     label = "Yaadein",
                     icon = Icons.Rounded.Psychology,
                     selected = currentTab == ZoyaTab.PERSONA,
+                    locked = isFreeTrialLocked,
                     modifier = Modifier.weight(1f),
                     onClick = { onSelectTab(ZoyaTab.PERSONA) }
                 )
@@ -1357,6 +1563,7 @@ private fun BottomFloatingDock(
                     label = "Chat",
                     icon = Icons.AutoMirrored.Rounded.Chat,
                     selected = currentTab == ZoyaTab.CHAT,
+                    locked = isFreeTrialLocked,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("logs_button"),
@@ -1419,6 +1626,7 @@ private fun DockNavItem(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    locked: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -1443,19 +1651,31 @@ private fun DockNavItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) ObsidianDeep else SilverMuted,
-                modifier = Modifier.size(22.dp)
-            )
+            Box(contentAlignment = Alignment.TopEnd) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = if (locked) "$label (License Key Required)" else label,
+                    tint = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 1f),
+                    modifier = Modifier.size(22.dp)
+                )
+                if (locked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "Locked",
+                        tint = AmberWarm,
+                        modifier = Modifier
+                            .offset(x = 6.dp, y = (-3).dp)
+                            .size(11.dp)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = if (selected) ObsidianDeep else SilverMuted,
+                color = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 1f),
                 maxLines = 1
             )
         }

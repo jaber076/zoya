@@ -37,8 +37,17 @@ data class ZoyaRemoteConfig(
     val announcements: List<ZoyaRemoteAnnouncement> = emptyList()
 )
 
+sealed interface ZoyaAccessMode {
+    data class FullLicense(val state: ZoyaLicenseGateState.Unlocked) : ZoyaAccessMode
+    data class FreeVoiceTrial(val remainingMs: Long) : ZoyaAccessMode
+}
+
 sealed interface ZoyaLicenseGateState {
     data object Checking : ZoyaLicenseGateState
+
+    data class FreeVoiceTrial(
+        val remainingMs: Long
+    ) : ZoyaLicenseGateState
 
     data class NeedsActivation(
         val prefillEmail: String = "",

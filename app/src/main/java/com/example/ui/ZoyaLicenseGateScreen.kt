@@ -3,6 +3,8 @@ package com.example.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
@@ -48,6 +50,8 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -66,7 +70,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +93,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.license.ZoyaAccessMode
+import com.example.license.ZoyaFreeTrialManager
+import com.example.license.ZoyaLicenseApiClient
 import com.example.license.ZoyaLicenseController
 import com.example.license.ZoyaLicenseGateState
 import com.example.ui.theme.AmberWarm
@@ -109,41 +115,65 @@ import com.example.ui.theme.SkyGlowPrimary
 
 @Composable
 fun ZoyaLicenseGateRoot(
-    content: @Composable (ZoyaLicenseGateState.Unlocked) -> Unit
+    content: @Composable (ZoyaAccessMode) -> Unit
 ) {
     val context = LocalContext.current
     val gateState by ZoyaLicenseController.gateState.collectAsStateWithLifecycle()
     val isBusy by ZoyaLicenseController.isActionBusy.collectAsStateWithLifecycle()
     val deviceShortId by ZoyaLicenseController.deviceShortId.collectAsStateWithLifecycle()
+    val remainingTrialMs by ZoyaLicenseController.remainingTrialMs.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         ZoyaLicenseController.ensureInitialized(context)
     }
 
+    // Use a stable content key so per-second countdown ticks in FreeVoiceTrial don't crossfade ZoyaScreen
+    val transitionKey = when (gateState) {
+        is ZoyaLicenseGateState.Checking -> "checking"
+        is ZoyaLicenseGateState.NeedsActivation -> "activation"
+        is ZoyaLicenseGateState.NetworkError -> "network_error"
+        is ZoyaLicenseGateState.Maintenance -> "maintenance"
+        is ZoyaLicenseGateState.FreeVoiceTrial -> "app_free_trial"
+        is ZoyaLicenseGateState.Unlocked -> "app_unlocked"
+    }
+
     AnimatedContent(
-        targetState = gateState,
-        transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) },
+        targetState = transitionKey,
+        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
         label = "licenseGateTransition"
-    ) { state ->
-        when (state) {
-            is ZoyaLicenseGateState.Checking -> {
+    ) { key ->
+        when (key) {
+            "checking" -> {
                 LicenseCheckingScreen()
             }
 
-            is ZoyaLicenseGateState.NeedsActivation -> {
+            "activation" -> {
+                val state = gateState as? ZoyaLicenseGateState.NeedsActivation
+                    ?: ZoyaLicenseGateState.NeedsActivation()
+                val canTryFreeVoice = ZoyaLicenseController.canReturnToFreeTrial() && remainingTrialMs > 0L
                 LicenseActivationScreen(
                     prefillEmail = state.prefillEmail,
                     errorCode = state.errorCode,
                     errorMessage = state.errorMessage,
                     isBusy = isBusy,
                     deviceShortId = deviceShortId,
-                    onActivate = { key, email ->
-                        ZoyaLicenseController.activate(context, key, email)
+                    canTryFreeVoice = canTryFreeVoice,
+                    remainingTrialMs = remainingTrialMs,
+                    onActivate = { licenseKey, email ->
+                        ZoyaLicenseController.activate(context, licenseKey, email)
+                    },
+                    onContinueFreeVoice = {
+                        ZoyaLicenseController.returnToFreeTrialIfAvailable(context)
+                    },
+                    onBuyLicenseKey = {
+                        openLicenseWebsite(context)
                     }
                 )
             }
 
-            is ZoyaLicenseGateState.NetworkError -> {
+            "network_error" -> {
+                val state = gateState as? ZoyaLicenseGateState.NetworkError
+                    ?: ZoyaLicenseGateState.NetworkError("Server unreachable.")
                 LicenseNetworkErrorScreen(
                     message = state.message,
                     isBusy = isBusy,
@@ -157,24 +187,44 @@ fun ZoyaLicenseGateRoot(
                 )
             }
 
-            is ZoyaLicenseGateState.Maintenance -> {
-                LicenseMaintenanceScreen(
-                    message = state.message,
-                    userEmail = state.userEmail,
-                    isBusy = isBusy,
-                    onRefresh = {
-                        ZoyaLicenseController.refreshLiveStatus(context, force = true)
-                    },
-                    onLogout = {
-                        ZoyaLicenseController.logout(context)
-                    }
-                )
+            "maintenance" -> {
+                val state = gateState as? ZoyaLicenseGateState.Maintenance
+                if (state != null) {
+                    LicenseMaintenanceScreen(
+                        message = state.message,
+                        userEmail = state.userEmail,
+                        isBusy = isBusy,
+                        onRefresh = {
+                            ZoyaLicenseController.refreshLiveStatus(context, force = true)
+                        },
+                        onLogout = {
+                            ZoyaLicenseController.logout(context)
+                        }
+                    )
+                }
             }
 
-            is ZoyaLicenseGateState.Unlocked -> {
-                content(state)
+            "app_free_trial" -> {
+                content(ZoyaAccessMode.FreeVoiceTrial(remainingMs = remainingTrialMs))
+            }
+
+            "app_unlocked" -> {
+                val state = gateState as? ZoyaLicenseGateState.Unlocked
+                if (state != null) {
+                    content(ZoyaAccessMode.FullLicense(state))
+                }
             }
         }
+    }
+}
+
+internal fun openLicenseWebsite(context: Context) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ZoyaLicenseApiClient.DEFAULT_BASE_URL))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -298,7 +348,11 @@ private fun LicenseActivationScreen(
     errorMessage: String?,
     isBusy: Boolean,
     deviceShortId: String,
-    onActivate: (licenseKey: String, email: String) -> Unit
+    canTryFreeVoice: Boolean,
+    remainingTrialMs: Long,
+    onActivate: (licenseKey: String, email: String) -> Unit,
+    onContinueFreeVoice: () -> Unit,
+    onBuyLicenseKey: () -> Unit
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -319,7 +373,6 @@ private fun LicenseActivationScreen(
                 modifier = Modifier.widthIn(max = 460.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Glowing Shield Emblem
                 Box(
                     modifier = Modifier
                         .size(76.dp)
@@ -346,7 +399,7 @@ private fun LicenseActivationScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Activate Zoya AI",
+                    text = "Activate Zoya Pro",
                     style = MaterialTheme.typography.headlineMedium,
                     color = PearlWhite,
                     fontWeight = FontWeight.Bold
@@ -355,15 +408,14 @@ private fun LicenseActivationScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Apnar Zoya license key ar registered email diye ei device-ti activate korun.",
+                    text = "Full Zoya (Voice, Scan, Yaadein, Chat & Tools) unlock korte apnar License Key ar registered email din.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SilverMuted,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
-                // Glass Activation Card
                 Surface(
                     color = ObsidianSurface.copy(alpha = 0.94f),
                     shape = RoundedCornerShape(26.dp),
@@ -519,18 +571,68 @@ private fun LicenseActivationScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "Activate License",
+                                    text = "Activate License Key",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 )
                             }
                         }
+
+                        OutlinedButton(
+                            onClick = onBuyLicenseKey,
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("buy_license_key_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = "Buy license key",
+                                tint = EmeraldGlow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Buy License Key",
+                                color = EmeraldGlow,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (canTryFreeVoice) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedButton(
+                        onClick = onContinueFreeVoice,
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, SkyGlowLight.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("continue_free_voice_trial_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Continue free voice trial",
+                            tint = SkyGlowLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Free Voice Trial (${ZoyaFreeTrialManager.formatCountdown(remainingTrialMs)} left)",
+                            color = SkyGlowLight,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
 
-                // Device Fingerprint Chip (Tap to copy for Owner Dashboard reference)
+                Spacer(modifier = Modifier.height(14.dp))
+
                 if (deviceShortId.isNotBlank()) {
                     Surface(
                         color = ObsidianSurfaceVariant.copy(alpha = 0.72f),

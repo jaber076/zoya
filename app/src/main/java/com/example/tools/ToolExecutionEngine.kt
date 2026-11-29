@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
+import com.example.license.ZoyaLicenseController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +13,10 @@ import kotlinx.serialization.json.jsonPrimitive
 class ToolExecutionEngine(private val context: Context) {
 
     suspend fun execute(name: String, args: JsonObject): String = withContext(Dispatchers.IO) {
+        val isMemoryTool = name == "saveBrainMemory" || name == "removeBrainMemory"
+        if (!isMemoryTool && !ZoyaLicenseController.isLicensedFullAccess()) {
+            return@withContext "Locked: Mobile control commands (calling, opening apps, WhatsApp, torch, volume, brightness, screen actions) require an active Zoya License Key. Tell the user politely to buy and activate a License Key to unlock mobile control commands."
+        }
         try {
             when (name) {
                 "openApp" -> {

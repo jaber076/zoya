@@ -4,23 +4,29 @@ import android.content.Context
 import android.content.Intent
 import com.example.BuildConfig
 import com.example.ZoyaForegroundService
+import com.example.live.ZoyaState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Central server-authoritative controller for Zoya license verification, device binding,
- * Owner AI ON/OFF remote config, maintenance mode, and owner announcements.
+ * Central server-authoritative controller for Zoya license verification, first-time
+ * 10-minute free voice trial, device binding, Owner AI ON/OFF remote config,
+ * maintenance mode, and owner announcements.
  */
 object ZoyaLicenseController {
 
     private const val RESUME_REVERIFY_INTERVAL_MS = 30_000L
+    private const val TRIAL_TICK_MS = 1_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val verifyMutex = Mutex()
@@ -31,9 +37,12 @@ object ZoyaLicenseController {
     @Volatile
     private var lastVerifyAttemptMs = 0L
 
+    private var trialTickerJob: Job? = null
+
     private lateinit var appContext: Context
     private lateinit var sessionManager: ZoyaSessionManager
     private lateinit var deviceManager: ZoyaDeviceManager
+    private lateinit var trialManager: ZoyaFreeTrialManager
     private lateinit var apiClient: ZoyaLicenseApiClient
 
     private val _gateState = MutableStateFlow<ZoyaLicenseGateState>(ZoyaLicenseGateState.Checking)
@@ -48,17 +57,55 @@ object ZoyaLicenseController {
     private val _deviceFingerprint = MutableStateFlow("")
     val deviceFingerprint: StateFlow<String> = _deviceFingerprint.asStateFlow()
 
+    private val _remainingTrialMs = MutableStateFlow(ZoyaFreeTrialManager.TOTAL_TRIAL_MS)
+    val remainingTrialMs: StateFlow<Long> = _remainingTrialMs.asStateFlow()
+
     @Synchronized
     fun ensureInitialized(context: Context) {
         if (initialized) return
         appContext = context.applicationContext
         sessionManager = ZoyaSessionManager(appContext)
         deviceManager = ZoyaDeviceManager(appContext)
+        trialManager = ZoyaFreeTrialManager(appContext)
         apiClient = ZoyaLicenseApiClient(sessionManager)
         val identity = deviceManager.getDeviceIdentity(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         _deviceShortId.value = identity.shortId
         _deviceFingerprint.value = identity.fingerprint
+        _remainingTrialMs.value = trialManager.getRemainingMs()
         initialized = true
+        startTrialVoiceTicker()
+    }
+
+    private fun startTrialVoiceTicker() {
+        if (trialTickerJob?.isActive == true) return
+        trialTickerJob = scope.launch {
+            while (isActive) {
+                delay(TRIAL_TICK_MS)
+                val current = _gateState.value
+                if (current is ZoyaLicenseGateState.FreeVoiceTrial) {
+                    val voiceRunning = ZoyaForegroundService.activeService != null &&
+                        !ZoyaForegroundService.isPausedFlow.value &&
+                        ZoyaForegroundService.stateFlow.value != ZoyaState.IDLE
+                    if (voiceRunning) {
+                        val remaining = trialManager.addElapsedMs(TRIAL_TICK_MS)
+                        _remainingTrialMs.value = remaining
+                        if (remaining <= 0L) {
+                            trialManager.flush()
+                            stopZoyaServiceSafely()
+                            _gateState.value = ZoyaLicenseGateState.NeedsActivation(
+                                prefillEmail = sessionManager.getUserEmail(),
+                                errorCode = "TRIAL_EXPIRED",
+                                errorMessage = "Apnar 10 minute free voice trial shesh hoye geche. Zoya use korte License Key buy kore activate korun."
+                            )
+                        } else {
+                            _gateState.value = ZoyaLicenseGateState.FreeVoiceTrial(remainingMs = remaining)
+                        }
+                    } else {
+                        trialManager.flush()
+                    }
+                }
+            }
+        }
     }
 
     fun startLaunchVerification(context: Context) {
@@ -72,6 +119,26 @@ object ZoyaLicenseController {
         ensureInitialized(context)
         scope.launch {
             verifySessionInternal(showCheckingState = false, force = force)
+        }
+    }
+
+    fun openLicenseActivation(context: Context, reason: String? = null) {
+        ensureInitialized(context)
+        trialManager.flush()
+        stopZoyaServiceSafely()
+        _gateState.value = ZoyaLicenseGateState.NeedsActivation(
+            prefillEmail = sessionManager.getUserEmail(),
+            errorCode = null,
+            errorMessage = reason
+        )
+    }
+
+    fun returnToFreeTrialIfAvailable(context: Context) {
+        ensureInitialized(context)
+        if (!sessionManager.hasStoredSession() && !trialManager.isTrialExpired()) {
+            val remaining = trialManager.getRemainingMs()
+            _remainingTrialMs.value = remaining
+            _gateState.value = ZoyaLicenseGateState.FreeVoiceTrial(remainingMs = remaining)
         }
     }
 
@@ -153,11 +220,7 @@ object ZoyaLicenseController {
     }
 
     fun switchToActivationScreen(context: Context) {
-        ensureInitialized(context)
-        stopZoyaServiceSafely()
-        _gateState.value = ZoyaLicenseGateState.NeedsActivation(
-            prefillEmail = sessionManager.getUserEmail()
-        )
+        openLicenseActivation(context, reason = null)
     }
 
     fun logout(context: Context) {
@@ -181,22 +244,52 @@ object ZoyaLicenseController {
         }
     }
 
-    fun isAiCurrentlyAllowed(): Boolean {
+    fun isLicensedFullAccess(): Boolean {
+        return _gateState.value is ZoyaLicenseGateState.Unlocked
+    }
+
+    fun isFreeTrialActive(): Boolean {
         val current = _gateState.value
-        return current is ZoyaLicenseGateState.Unlocked &&
-            current.remoteConfig.aiServiceEnabled &&
-            !current.remoteConfig.maintenanceMode
+        return current is ZoyaLicenseGateState.FreeVoiceTrial && current.remainingMs > 0L
+    }
+
+    fun isAiCurrentlyAllowed(): Boolean {
+        return when (val current = _gateState.value) {
+            is ZoyaLicenseGateState.Unlocked ->
+                current.remoteConfig.aiServiceEnabled && !current.remoteConfig.maintenanceMode
+            is ZoyaLicenseGateState.FreeVoiceTrial ->
+                current.remainingMs > 0L && (!initialized || !trialManager.isTrialExpired())
+            else -> false
+        }
+    }
+
+    fun canReturnToFreeTrial(): Boolean {
+        if (!initialized) return false
+        return !sessionManager.hasStoredSession() && !trialManager.isTrialExpired()
     }
 
     private suspend fun verifySessionInternal(showCheckingState: Boolean, force: Boolean) {
         verifyMutex.withLock {
             if (!sessionManager.hasStoredSession()) {
-                stopZoyaServiceSafely()
+                val remaining = trialManager.getRemainingMs()
+                _remainingTrialMs.value = remaining
                 val current = _gateState.value
-                if (current !is ZoyaLicenseGateState.NeedsActivation) {
-                    _gateState.value = ZoyaLicenseGateState.NeedsActivation(
-                        prefillEmail = sessionManager.getUserEmail()
-                    )
+
+                if (!trialManager.isTrialExpired()) {
+                    // First-time user with remaining free voice trial -> allow Voice-only trial
+                    // unless they explicitly opened the Activation screen.
+                    if (current !is ZoyaLicenseGateState.NeedsActivation) {
+                        _gateState.value = ZoyaLicenseGateState.FreeVoiceTrial(remainingMs = remaining)
+                    }
+                } else {
+                    stopZoyaServiceSafely()
+                    if (current !is ZoyaLicenseGateState.NeedsActivation) {
+                        _gateState.value = ZoyaLicenseGateState.NeedsActivation(
+                            prefillEmail = sessionManager.getUserEmail(),
+                            errorCode = "TRIAL_EXPIRED",
+                            errorMessage = "Apnar 10 minute free voice trial shesh hoye geche. License Key buy kore activate korun."
+                        )
+                    }
                 }
                 return
             }
@@ -242,7 +335,7 @@ object ZoyaLicenseController {
                     }
 
                     is LicenseApiOutcome.NetworkError -> {
-                        // Never unlock from local state on cold launch.
+                        // Never unlock licensed access from local state on cold launch.
                         if (_gateState.value !is ZoyaLicenseGateState.Unlocked) {
                             stopZoyaServiceSafely()
                             _gateState.value = ZoyaLicenseGateState.NetworkError(outcome.message)

@@ -141,7 +141,12 @@ object ZoyaOverlayManager {
         val ctx = context.applicationContext
         appContext = ctx
         mainHandler.post {
-            if (isAppInForeground || !isServiceCurrentlyActive() || !isFloatingOrbEnabled(ctx) || !canDrawOverlays(ctx)) {
+            if (isAppInForeground ||
+                !isServiceCurrentlyActive() ||
+                !isFloatingOrbEnabled(ctx) ||
+                !canDrawOverlays(ctx) ||
+                !com.example.license.ZoyaLicenseController.isAiCurrentlyAllowed()
+            ) {
                 return@post
             }
             if (orbView != null) {

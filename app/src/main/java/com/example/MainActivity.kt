@@ -65,10 +65,10 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    ZoyaLicenseGateRoot { unlockedState ->
+                    ZoyaLicenseGateRoot { accessMode ->
                         ZoyaScreen(
                             openNotificationsTrigger = openNotificationsTrigger,
-                            licenseState = unlockedState
+                            accessMode = accessMode
                         )
                     }
                 }
