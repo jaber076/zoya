@@ -326,6 +326,14 @@ class LiveSessionManager(
                     putJsonArray("required") { add("query") }
                 }
             })
+            add(buildJsonObject {
+                put("name", "openZoyaWebsite")
+                put("description", "Open the official Zoya website (https://zoyaowner.ai.studio) in the browser. Always allowed even during the free trial when the user asks to open Zoya's website, Jaber Sir's website, buy a license key, or unlock Pro.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
         }
     }
 
@@ -694,6 +702,8 @@ class LiveSessionManager(
             UI ACTIONS:
             Use clickTextOnScreen, openNotificationPanel, or openQuickSettings for onscreen UI actions.
             Use toggleTorch for flashlight, setBrightness for brightness, setVolumePercent for volume, and openApp for camera or other apps.
+            OFFICIAL WEBSITE COMMAND (ALWAYS ALLOWED IN FREE TRIAL):
+            Whenever the user asks to open your website, Jaber Sir's website, the Zoya website, buy a license key, or unlock Pro (e.g., "tomar website kholo", "website open koro", "license key kinbo"), IMMEDIATELY call openZoyaWebsite. Notice: ONLY the official website (https://zoyaowner.ai.studio) can be opened in free trial; all other apps/websites/mobile control commands are locked without a License Key.
 
             6. ZOYA BRAIN (USER'S SAVED LIKES, DISLIKES & MEMORIES):
             ${

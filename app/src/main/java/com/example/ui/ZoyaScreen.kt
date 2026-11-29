@@ -111,6 +111,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.ZoyaForegroundService
+import com.example.chat.ZoyaChatGptManager
 import com.example.license.ZoyaAccessMode
 import com.example.license.ZoyaFreeTrialManager
 import com.example.license.ZoyaLicenseController
@@ -452,7 +453,7 @@ fun ZoyaScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .clickable {
-                                        ZoyaLicenseController.openLicenseActivation(context)
+                                        openLicenseWebsite(context)
                                     }
                                     .testTag("free_trial_unlock_button")
                             ) {
@@ -565,23 +566,31 @@ fun ZoyaScreen(
                         )
 
                         ZoyaTab.CHAT -> ChatTabContent(
-                            currentState = zoyaState,
                             promptDraft = promptDraft,
                             onPromptChange = { promptDraft = it },
                             onSendPrompt = {
                                 val text = promptDraft.trim()
                                 if (text.isNotEmpty()) {
-                                    sendCommandOrWake(text)
-                                    promptDraft = ""
+                                    if (!aiEnabledByOwner) {
+                                        Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val hasKey = ZoyaChatGptManager.resolveApiKey(context).isNotEmpty()
+                                        if (!hasKey) {
+                                            Toast.makeText(
+                                                context,
+                                                "Settings-er bhitor ChatGPT API Key add koro",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            activeSubScreen = ZoyaSubScreen.SETTINGS
+                                        } else {
+                                            ZoyaChatGptManager.sendUserMessage(context, text)
+                                            promptDraft = ""
+                                        }
+                                    }
                                 }
                             },
-                            onReconnect = {
-                                if (!aiEnabledByOwner) {
-                                    Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val active = ZoyaForegroundService.activeService
-                                    if (active != null) active.reconnectSession() else launchZoyaService()
-                                }
+                            onOpenChatGptSettings = {
+                                activeSubScreen = ZoyaSubScreen.SETTINGS
                             }
                         )
                     }
@@ -1823,15 +1832,28 @@ private fun ToolsTabContent(
 
 @Composable
 private fun ChatTabContent(
-    currentState: ZoyaState,
     promptDraft: String,
     onPromptChange: (String) -> Unit,
     onSendPrompt: () -> Unit,
-    onReconnect: () -> Unit
+    onOpenChatGptSettings: () -> Unit
 ) {
-    val liveSessionManager = ZoyaForegroundService.activeService?.liveSessionManager
-    val messages = liveSessionManager?.messages?.collectAsState(initial = emptyList())?.value ?: emptyList()
+    val context = LocalContext.current
+    val messages by ZoyaChatGptManager.messages.collectAsStateWithLifecycle()
+    val isSending by ZoyaChatGptManager.isSending.collectAsStateWithLifecycle()
+    val configuredKey by ZoyaChatGptManager.configuredKey.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        ZoyaChatGptManager.syncKeyState(context)
+    }
+
+    LaunchedEffect(messages.size, isSending) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
+    val hasChatGptKey = configuredKey.isNotEmpty()
 
     Column(
         modifier = Modifier
@@ -1843,23 +1865,31 @@ private fun ChatTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Zoya Chat & Logs",
+                    text = "Zoya Chat",
                     style = MaterialTheme.typography.headlineMedium,
                     color = PearlWhite
                 )
                 Text(
-                    text = "State: ${currentState.name}",
+                    text = when {
+                        isSending -> "Zoya typing..."
+                        hasChatGptKey -> "ChatGPT Ready"
+                        else -> "ChatGPT API Key required in Settings"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = SkyGlowLight
+                    color = when {
+                        isSending -> AmberWarm
+                        hasChatGptKey -> EmeraldGlow
+                        else -> CrimsonSoft
+                    }
                 )
             }
             SoftClayPillButton(
-                label = "Reconnect",
-                icon = Icons.Rounded.Refresh,
-                modifier = Modifier.width(136.dp),
-                onClick = onReconnect
+                label = if (hasChatGptKey) "ChatGPT Key" else "Add Key",
+                icon = Icons.Rounded.Key,
+                modifier = Modifier.width(142.dp),
+                onClick = onOpenChatGptSettings
             )
         }
 
@@ -1872,21 +1902,27 @@ private fun ChatTabContent(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = SkyGlowLight.copy(alpha = 0.7f),
                         modifier = Modifier.size(34.dp)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "No logs yet",
+                        text = if (hasChatGptKey) "Start chatting with Zoya" else "ChatGPT API Key Set Koro",
                         style = MaterialTheme.typography.titleMedium,
                         color = PearlWhite
                     )
                     Text(
-                        text = "Tap the center mic button to start talking with Zoya.",
+                        text = if (hasChatGptKey) {
+                            "Niche message likhe Zoya-er sathe chat koro."
+                        } else {
+                            "Settings-er bhitor ChatGPT API Key option-e apnar 'sk-...' key save koro."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = SilverMuted
                     )
@@ -1898,13 +1934,20 @@ private fun ChatTabContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(messages) { message ->
-                    val isUser = message.startsWith("You:")
-                    val isZoya = message.startsWith("Zoya:")
+                items(messages, key = { it.id }) { message ->
+                    val isUser = message.role == "user"
+                    val isZoya = message.role == "assistant"
+                    val isError = message.role == "error"
+                    val displayLabel = when {
+                        isUser -> "You: ${message.text}"
+                        isZoya -> "Zoya: ${message.text}"
+                        else -> message.text
+                    }
                     Surface(
                         color = when {
                             isUser -> SkyGlowPrimary.copy(alpha = 0.18f)
                             isZoya -> AuroraTeal.copy(alpha = 0.14f)
+                            isError -> CrimsonSoft.copy(alpha = 0.16f)
                             else -> ObsidianSurfaceVariant.copy(alpha = 0.78f)
                         },
                         shape = RoundedCornerShape(18.dp),
@@ -1913,15 +1956,16 @@ private fun ChatTabContent(
                             when {
                                 isUser -> SkyGlowLight.copy(alpha = 0.35f)
                                 isZoya -> AuroraTeal.copy(alpha = 0.30f)
+                                isError -> CrimsonSoft.copy(alpha = 0.45f)
                                 else -> HairlineBorder
                             }
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = message,
+                            text = displayLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = PearlWhite.copy(alpha = 0.94f),
+                            color = if (isError) CrimsonSoft else PearlWhite.copy(alpha = 0.94f),
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
@@ -1938,3 +1982,4 @@ private fun ChatTabContent(
         )
     }
 }
+

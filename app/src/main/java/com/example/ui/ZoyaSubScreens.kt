@@ -959,7 +959,7 @@ internal fun PersonalSectionCard(
 }
 
 @Composable
-private fun RecessedInputBox(
+internal fun RecessedInputBox(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,

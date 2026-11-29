@@ -46,6 +46,8 @@ import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -78,6 +81,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -86,12 +91,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.ZoyaForegroundService
 import com.example.accessibility.ZoyaAccessibilityService
+import com.example.chat.ZoyaChatGptManager
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import com.example.overlay.ZoyaOverlayManager
 import com.example.ui.theme.CardBottomShade
 import com.example.ui.theme.CardTopHighlight
+import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.ObsidianElevated
@@ -172,6 +179,11 @@ fun ZoyaSettingsScreen(
     val activeVoice = remember {
         prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
     }
+    var chatGptKeyInput by remember {
+        mutableStateOf(ZoyaChatGptManager.resolveApiKey(context))
+    }
+    var hideChatGptKey by remember { mutableStateOf(true) }
+    var chatGptStatusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     BackHandler(onBack = onBack)
 
@@ -329,7 +341,107 @@ fun ZoyaSettingsScreen(
                     }
                 }
 
-                // 4. Quick Links (Voice, Personal, Permissions, API Key, Update)
+                // 4. ChatGPT API Key (Chat System Only — Voice system remains unchanged)
+                PersonalSectionCard(
+                    icon = Icons.Rounded.Key,
+                    title = "ChatGPT API Key (Chat System)",
+                    subtitle = if (chatGptKeyInput.isNotBlank()) {
+                        "Active for Chat tab only • Voice uses existing setup"
+                    } else {
+                        "Shudhu Chat system-er jonno OpenAI ChatGPT API key (sk-...)"
+                    }
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RecessedInputBox(
+                            value = chatGptKeyInput,
+                            onValueChange = {
+                                chatGptKeyInput = it
+                                chatGptStatusMessage = null
+                            },
+                            placeholder = "sk-proj-...",
+                            visualTransformation = if (hideChatGptKey) {
+                                PasswordVisualTransformation()
+                            } else {
+                                VisualTransformation.None
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { hideChatGptKey = !hideChatGptKey },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (hideChatGptKey) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                        contentDescription = if (hideChatGptKey) "Show ChatGPT API key" else "Hide ChatGPT API key",
+                                        tint = SilverMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        )
+
+                        chatGptStatusMessage?.let { (ok, msg) ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (ok) EmeraldGlow else CrimsonSoft
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.Transparent,
+                                modifier = Modifier
+                                    .shadow(8.dp, RoundedCornerShape(16.dp), ambientColor = SkyGlowPrimary, spotColor = SkyGlowPrimary)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.verticalGradient(listOf(SkyGlowLight, SkyGlowPrimary)),
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable {
+                                        val saved = ZoyaChatGptManager.saveApiKey(context, chatGptKeyInput)
+                                        chatGptKeyInput = saved
+                                        chatGptStatusMessage = if (saved.isNotEmpty()) {
+                                            true to "ChatGPT API key saved for Chat system!"
+                                        } else {
+                                            false to "ChatGPT API key cleared."
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            if (saved.isNotEmpty()) "ChatGPT API key saved!" else "ChatGPT API key cleared",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .testTag("save_chatgpt_api_key_button")
+                            ) {
+                                Text(
+                                    text = "Save ChatGPT Key",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = ObsidianDeep,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
+                                )
+                            }
+
+                            if (chatGptKeyInput.isNotEmpty()) {
+                                SelectableSoftChip(
+                                    label = "Clear",
+                                    selected = false,
+                                    onClick = {
+                                        ZoyaChatGptManager.clearApiKey(context)
+                                        chatGptKeyInput = ""
+                                        chatGptStatusMessage = false to "ChatGPT API key cleared."
+                                        Toast.makeText(context, "ChatGPT key cleared", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 5. Quick Links (Voice, Personal, Permissions, API Key, Update)
                 PersonalSectionCard(
                     icon = Icons.Rounded.Tune,
                     title = "Quick controls",
@@ -356,7 +468,7 @@ fun ZoyaSettingsScreen(
                             onClick = onOpenAllPermissions
                         )
                         SelectableSoftChip(
-                            label = "API Key",
+                            label = "Voice API Key",
                             selected = false,
                             onClick = onOpenApiKey
                         )

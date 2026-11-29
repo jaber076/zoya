@@ -13,15 +13,26 @@ import kotlinx.serialization.json.jsonPrimitive
 class ToolExecutionEngine(private val context: Context) {
 
     suspend fun execute(name: String, args: JsonObject): String = withContext(Dispatchers.IO) {
-        val isMemoryTool = name == "saveBrainMemory" || name == "removeBrainMemory"
-        if (!isMemoryTool && !ZoyaLicenseController.isLicensedFullAccess()) {
-            return@withContext "Locked: Mobile control commands (calling, opening apps, WhatsApp, torch, volume, brightness, screen actions) require an active Zoya License Key. Tell the user politely to buy and activate a License Key to unlock mobile control commands."
+        val isAllowedInFreeTrial = name == "saveBrainMemory" ||
+            name == "removeBrainMemory" ||
+            name == "openZoyaWebsite" ||
+            (name == "openApp" && isZoyaWebsiteTarget(args["packageName"]?.jsonPrimitive?.content))
+
+        if (!isAllowedInFreeTrial && !ZoyaLicenseController.isLicensedFullAccess()) {
+            return@withContext "Locked: Only the official Zoya website (https://zoyaowner.ai.studio) can be opened during the free trial. All other mobile control commands (calling, opening other apps, WhatsApp, YouTube, torch, volume, brightness, screen actions) require an active Zoya License Key. Tell the user politely that they can ask you to open the Zoya website to buy a License Key."
         }
         try {
             when (name) {
+                "openZoyaWebsite" -> {
+                    openOfficialZoyaWebsite()
+                }
                 "openApp" -> {
                     val appName = args["packageName"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing packageName"
-                    openAppGeneric(appName)
+                    if (isZoyaWebsiteTarget(appName)) {
+                        openOfficialZoyaWebsite()
+                    } else {
+                        openAppGeneric(appName)
+                    }
                 }
                 "searchAndCallContact" -> {
                     val contactName = args["contactName"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing contactName"
@@ -96,6 +107,30 @@ class ToolExecutionEngine(private val context: Context) {
             }
         } catch (e: Exception) {
             "Error executing $name: ${e.message}"
+        }
+    }
+
+    private fun isZoyaWebsiteTarget(rawTarget: String?): Boolean {
+        val lower = rawTarget?.trim()?.lowercase() ?: return false
+        return lower.contains("zoyaowner") ||
+            lower.contains("zoya website") ||
+            lower.contains("official website") ||
+            lower == "website" ||
+            lower.contains("license")
+    }
+
+    private fun openOfficialZoyaWebsite(): String {
+        return try {
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(com.example.license.ZoyaLicenseApiClient.DEFAULT_BASE_URL)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            "Opened Zoya official website (https://zoyaowner.ai.studio)."
+        } catch (e: Exception) {
+            "Failed to open Zoya website: ${e.message}"
         }
     }
 
