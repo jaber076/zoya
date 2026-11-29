@@ -23,6 +23,7 @@ import android.os.IBinder
 import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.example.license.ZoyaLicenseController
 import com.example.live.LiveSessionManager
 import com.example.live.MicrophoneAudioProcessor
 import com.example.live.ZoyaState
@@ -547,6 +548,11 @@ class ZoyaForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!ZoyaLicenseController.isAiCurrentlyAllowed()) {
+            Log.w("ZoyaDiagnostic", "Stopping service: license unverified or Owner AI paused.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_STOP_ZOYA -> {
                 stopSelf()
@@ -579,6 +585,10 @@ class ZoyaForegroundService : Service() {
     }
 
     fun resumeZoyaInBackground() {
+        if (!ZoyaLicenseController.isAiCurrentlyAllowed()) {
+            stopSelf()
+            return
+        }
         if (!isPausedByUser && isRecording && currentState != ZoyaState.IDLE) return
         isPausedByUser = false
         _isPausedFlow.value = false
@@ -612,6 +622,10 @@ class ZoyaForegroundService : Service() {
     }
 
     fun sendTextMessage(text: String) {
+        if (!ZoyaLicenseController.isAiCurrentlyAllowed()) {
+            stopSelf()
+            return
+        }
         if (::liveSessionManager.isInitialized) {
             if (isPausedByUser) {
                 resumeZoyaInBackground()
@@ -621,12 +635,17 @@ class ZoyaForegroundService : Service() {
     }
 
     fun sendVisionFrame(jpegBytes: ByteArray) {
+        if (!ZoyaLicenseController.isAiCurrentlyAllowed()) return
         if (::liveSessionManager.isInitialized) {
             liveSessionManager.sendVideoFrame(jpegBytes)
         }
     }
 
     fun reconnectSession() {
+        if (!ZoyaLicenseController.isAiCurrentlyAllowed()) {
+            stopSelf()
+            return
+        }
         if (::liveSessionManager.isInitialized) {
             if (isPausedByUser) {
                 resumeZoyaInBackground()

@@ -21,8 +21,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.example.license.ZoyaLicenseController
 import com.example.notifications.ZoyaNotificationHelper
 import com.example.overlay.ZoyaOverlayManager
+import com.example.ui.ZoyaLicenseGateRoot
 import com.example.ui.ZoyaScreen
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
@@ -55,13 +57,20 @@ class MainActivity : ComponentActivity() {
             openNotificationsTrigger++
         }
 
+        ZoyaLicenseController.startLaunchVerification(applicationContext)
+
         setContent {
             MyApplicationTheme(darkTheme = true) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    ZoyaScreen(openNotificationsTrigger = openNotificationsTrigger)
+                    ZoyaLicenseGateRoot { unlockedState ->
+                        ZoyaScreen(
+                            openNotificationsTrigger = openNotificationsTrigger,
+                            licenseState = unlockedState
+                        )
+                    }
                 }
             }
         }
@@ -94,6 +103,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ZoyaOverlayManager.onAppForegroundChanged(this, inForeground = true)
+        ZoyaLicenseController.refreshLiveStatus(applicationContext, force = false)
     }
 
     override fun onStop() {

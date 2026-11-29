@@ -109,6 +109,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.ZoyaForegroundService
+import com.example.license.ZoyaLicenseController
+import com.example.license.ZoyaLicenseGateState
 import com.example.live.EmotionalTone
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
@@ -166,8 +168,12 @@ private data class QuickToolAction(
 )
 
 @Composable
-fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
+fun ZoyaScreen(
+    openNotificationsTrigger: Int = 0,
+    licenseState: ZoyaLicenseGateState.Unlocked
+) {
     val context = LocalContext.current
+    val aiEnabledByOwner = licenseState.remoteConfig.aiServiceEnabled
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
     val buildConfigKey = remember {
         VoicePreviewPlayer.sanitizeApiKey(BuildConfig.GEMINI_API_KEY).takeIf {
@@ -241,7 +247,14 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
         triggerUpdateCheck(autoShowOnlyIfAvailable = true)
     }
 
-    val hasUnreadNotifications = availableUpdateTag != null
+    LaunchedEffect(aiEnabledByOwner) {
+        if (!aiEnabledByOwner && ZoyaForegroundService.activeService != null) {
+            context.stopService(Intent(context, ZoyaForegroundService::class.java))
+            serviceStarted = false
+        }
+    }
+
+    val hasUnreadNotifications = availableUpdateTag != null || licenseState.announcements.isNotEmpty()
 
     val emotionalToneState = ZoyaForegroundService.activeService?.liveSessionManager?.emotionalTone?.collectAsState()
     val currentEmotion = emotionalToneState?.value ?: EmotionalTone.NEUTRAL
@@ -291,6 +304,10 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
 
     fun handleCenterMicTap() {
         when {
+            !aiEnabledByOwner -> {
+                Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
+                ZoyaLicenseController.refreshLiveStatus(context, force = true)
+            }
             apiKey.isEmpty() -> showApiKeyDialog = true
             !serviceStarted -> launchZoyaService()
             zoyaState == ZoyaState.IDLE -> {
@@ -305,6 +322,11 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
     }
 
     fun sendCommandOrWake(command: String) {
+        if (!aiEnabledByOwner) {
+            Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
+            ZoyaLicenseController.refreshLiveStatus(context, force = true)
+            return
+        }
         val normalized = command.trim()
         if (normalized.isEmpty()) return
         val activeService = ZoyaForegroundService.activeService
@@ -335,6 +357,45 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
                     .fillMaxSize()
                     .widthIn(max = 560.dp)
             ) {
+                if (!aiEnabledByOwner) {
+                    Surface(
+                        color = AmberWarm.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AmberWarm.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "AI Service Paused by Owner",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AmberWarm,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Refresh",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        ZoyaLicenseController.refreshLiveStatus(context, force = true)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
                 // Main Content Area above the Floating Dock
                 Box(
                     modifier = Modifier
@@ -369,11 +430,15 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
                             serviceStarted = serviceStarted,
                             apiKeyMissing = apiKey.isEmpty(),
                             onStartVoiceSession = {
-                                val active = ZoyaForegroundService.activeService
-                                if (active != null && serviceStarted) {
-                                    active.reconnectSession()
+                                if (!aiEnabledByOwner) {
+                                    Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    launchZoyaService()
+                                    val active = ZoyaForegroundService.activeService
+                                    if (active != null && serviceStarted) {
+                                        active.reconnectSession()
+                                    } else {
+                                        launchZoyaService()
+                                    }
                                 }
                             },
                             onRequestApiKey = { showApiKeyDialog = true },
@@ -398,8 +463,12 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
                                 }
                             },
                             onReconnect = {
-                                val active = ZoyaForegroundService.activeService
-                                if (active != null) active.reconnectSession() else launchZoyaService()
+                                if (!aiEnabledByOwner) {
+                                    Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val active = ZoyaForegroundService.activeService
+                                    if (active != null) active.reconnectSession() else launchZoyaService()
+                                }
                             }
                         )
                     }
@@ -490,12 +559,15 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
                 onBack = { activeSubScreen = ZoyaSubScreen.NONE }
             )
             ZoyaSubScreen.NOTIFICATIONS -> ZoyaNotificationsScreen(
+                licenseState = licenseState,
                 isZoyaRunning = serviceStarted || ZoyaForegroundService.activeService != null,
                 isZoyaPaused = isZoyaPaused,
                 availableUpdateTag = availableUpdateTag,
                 onToggleBackgroundZoya = { turnOn ->
                     if (turnOn) {
-                        if (apiKey.isEmpty()) {
+                        if (!aiEnabledByOwner) {
+                            Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
+                        } else if (apiKey.isEmpty()) {
                             showApiKeyDialog = true
                         } else {
                             val active = ZoyaForegroundService.activeService
@@ -520,6 +592,13 @@ fun ZoyaScreen(openNotificationsTrigger: Int = 0) {
                     } else {
                         showUpdateDialog = true
                     }
+                },
+                onRefreshServer = {
+                    ZoyaLicenseController.refreshLiveStatus(context, force = true)
+                    Toast.makeText(context, "Syncing with Zoya Server...", Toast.LENGTH_SHORT).show()
+                },
+                onLogoutLicense = {
+                    ZoyaLicenseController.logout(context)
                 },
                 onBack = { activeSubScreen = ZoyaSubScreen.NONE }
             )
