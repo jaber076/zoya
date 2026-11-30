@@ -471,16 +471,49 @@ fun ZoyaScreen(
         }
     }
 
+    fun isSleepCommand(command: String): Boolean {
+        val lower = command.lowercase().trim()
+        return lower.contains("ghumao") ||
+            lower.contains("gomaw") ||
+            lower.contains("ghumiye") ||
+            lower.contains("ghumate") ||
+            lower.contains("chole jao") ||
+            lower.contains("sole jao") ||
+            lower.contains("ekhon jao") ||
+            lower.contains("go to sleep") ||
+            lower.contains("sleep mode") ||
+            lower.contains("bye zoya") ||
+            lower.contains("tata zoya")
+    }
+
     fun isFreeConversationCommand(command: String): Boolean {
         val lower = command.lowercase()
-        return lower.contains("kemon acho") ||
+        return isSleepCommand(lower) ||
+            lower.contains("kemon acho") ||
             lower.contains("developer ke") ||
             lower.contains("গল্প koro") ||
             lower.contains("website")
     }
 
     fun sendCommandOrWake(command: String) {
-        if (isFreeTrial && !isFreeConversationCommand(command)) {
+        val normalized = command.trim()
+        if (normalized.isEmpty()) return
+        if (isSleepCommand(normalized)) {
+            val active = ZoyaForegroundService.activeService
+            if (active != null && !isZoyaPaused && zoyaState != ZoyaState.IDLE) {
+                active.sendTextMessage(normalized)
+            } else {
+                com.example.overlay.ZoyaOverlayManager.hide()
+                active?.pauseZoyaInBackground()
+                Toast.makeText(
+                    context,
+                    "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            return
+        }
+        if (isFreeTrial && !isFreeConversationCommand(normalized)) {
             lockedFeaturePrompt = "Zoya Pro Features (Kotha bola chara baki sob feature)"
             return
         }
@@ -489,8 +522,6 @@ fun ZoyaScreen(
             ZoyaLicenseController.refreshLiveStatus(context, force = true)
             return
         }
-        val normalized = command.trim()
-        if (normalized.isEmpty()) return
         val lower = normalized.lowercase()
         if (lower == "screen share on koro" || lower == "start screen share") {
             if (isFreeTrial) {

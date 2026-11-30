@@ -14,10 +14,11 @@ class ToolExecutionEngine(private val context: Context) {
 
     suspend fun execute(name: String, args: JsonObject): String = withContext(Dispatchers.IO) {
         val isAllowedInFreeTrial = name == "openZoyaWebsite" ||
+            name == "goToSleepMode" ||
             (name == "openApp" && isZoyaWebsiteTarget(args["packageName"]?.jsonPrimitive?.content))
 
         if (!isAllowedInFreeTrial && !ZoyaLicenseController.isLicensedFullAccess()) {
-            return@withContext "Locked: Free 10-minute trial allows natural voice conversation ONLY (and opening the official Zoya website https://zoyaowner.ai.studio). All other Zoya features (Romantic features, Screen Share, Mobile Control, Calling, WhatsApp, Cyber Power tools, Reminders, Brain save) require a Zoya Pro License Key. Politely tell the user that in Free mode only talking is free, and they can ask you to open Zoya's website to buy a Pro License Key."
+            return@withContext "Locked: Free 10-minute trial allows natural voice conversation, going to sleep (goToSleepMode), and opening the official Zoya website (https://zoyaowner.ai.studio). All other Zoya features (Romantic features, Screen Share, Mobile Control, Calling, WhatsApp, Cyber Power tools, Reminders, Brain save) require a Zoya Pro License Key. Politely tell the user that in Free mode only talking, sleep/wake, and opening Zoya's website are free, and they can ask you to open Zoya's website to buy a Pro License Key."
         }
         try {
             when (name) {
