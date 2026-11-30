@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.RemoveRedEye
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.StopScreenShare
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -58,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,6 +68,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,7 +89,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ZoyaForegroundService
+import com.example.features.ZoyaExtraPowerFeatures
 import com.example.live.ZoyaState
+import com.example.screenshare.ZoyaScreenShareManager
 import com.example.ui.theme.AuroraTeal
 import com.example.ui.theme.DockSurface
 import com.example.ui.theme.EmeraldGlow
@@ -130,7 +136,30 @@ fun ZoyaVisionTabContent(
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val snapAskPending = remember { AtomicBoolean(false) }
+    val galleryCapturePending = remember { AtomicBoolean(false) }
     val lastFrameSentMs = remember { AtomicLong(0L) }
+    var activeCountdownSec by remember { mutableIntStateOf(0) }
+    val voicePhotoReq by ZoyaExtraPowerFeatures.voicePhotoRequestFlow.collectAsState()
+
+    LaunchedEffect(voicePhotoReq?.requestId) {
+        val req = voicePhotoReq ?: return@LaunchedEffect
+        val targetLens = if (req.useFrontCamera) {
+            isTorchEnabled = false
+            CameraSelector.LENS_FACING_FRONT
+        } else {
+            CameraSelector.LENS_FACING_BACK
+        }
+        if (lensFacing != targetLens) {
+            lensFacing = targetLens
+        }
+        for (sec in req.countdownSeconds downTo 1) {
+            activeCountdownSec = sec
+            delay(1000L)
+        }
+        activeCountdownSec = 0
+        galleryCapturePending.set(true)
+        ZoyaExtraPowerFeatures.clearVoicePhotoRequest(req.requestId)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -149,6 +178,8 @@ fun ZoyaVisionTabContent(
 
     val isAiSessionLive = serviceStarted && zoyaState != ZoyaState.IDLE
     val isLiveStreaming = hasCameraPermission && isVisionFeedEnabled && isAiSessionLive
+    val isScreenSharing by ZoyaScreenShareManager.isSharingFlow.collectAsState()
+    val screenShareFrames by ZoyaScreenShareManager.framesSentFlow.collectAsState()
 
     val latestMessages = ZoyaForegroundService.messages.collectAsState().value
     val latestZoyaLine = remember(latestMessages) {
@@ -312,6 +343,85 @@ fun ZoyaVisionTabContent(
             }
         }
 
+        // Live Screen Share Quick Bar
+        Surface(
+            color = if (isScreenSharing) EmeraldGlow.copy(alpha = 0.16f) else ObsidianElevated.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(
+                1.dp,
+                if (isScreenSharing) EmeraldGlow.copy(alpha = 0.65f) else SkyGlowLight.copy(alpha = 0.35f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .clickable {
+                    if (apiKeyMissing) {
+                        onRequestApiKey()
+                    } else if (isScreenSharing) {
+                        ZoyaScreenShareManager.stopScreenShare(notifyAi = true)
+                        Toast.makeText(context, "Screen Share OFF", Toast.LENGTH_SHORT).show()
+                    } else {
+                        if (!isAiSessionLive) {
+                            onStartVoiceSession()
+                        }
+                        ZoyaScreenShareManager.requestStartScreenShare(context)
+                    }
+                }
+                .testTag("vision_screen_share_toggle")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                        contentDescription = "Screen Share",
+                        tint = if (isScreenSharing) EmeraldGlow else SkyGlowLight,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (isScreenSharing) {
+                                "Screen Share ON • Frame #$screenShareFrames"
+                            } else {
+                                "Live Screen Share (Full Mobile Screen)"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (isScreenSharing) EmeraldGlow else PearlWhite
+                        )
+                        Text(
+                            text = if (isScreenSharing) {
+                                "Zoya apnar mobile screen dekhte pacche • Tap kore bondho korun"
+                            } else {
+                                "Tap korun ba bolun 'Screen share on koro'"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SilverMuted
+                        )
+                    }
+                }
+                Surface(
+                    color = if (isScreenSharing) EmeraldGlow else SkyGlowPrimary,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = if (isScreenSharing) "STOP" else "START",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = ObsidianDeep,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
         // Main Camera HUD Card
         Box(
             modifier = Modifier
@@ -362,15 +472,27 @@ fun ZoyaVisionTabContent(
                                     val service = ZoyaForegroundService.activeService
                                     val now = System.currentTimeMillis()
                                     val sessionLive = service != null && ZoyaForegroundService.currentState != ZoyaState.IDLE
+                                    val shouldSaveGalleryPhoto = galleryCapturePending.compareAndSet(true, false)
                                     val shouldSendSnap = sessionLive && snapAskPending.compareAndSet(true, false)
                                     val shouldStreamPeriodic =
                                         isVisionFeedEnabled &&
                                             sessionLive &&
                                             (now - lastFrameSentMs.get()) >= 900L
 
-                                    if (shouldSendSnap || shouldStreamPeriodic) {
-                                        val jpeg = imageProxyToCompressedJpeg(imageProxy)
+                                    if (shouldSaveGalleryPhoto || shouldSendSnap || shouldStreamPeriodic) {
+                                        val jpeg = imageProxyToCompressedJpeg(
+                                            imageProxy,
+                                            highRes = shouldSaveGalleryPhoto
+                                        )
                                         if (jpeg != null) {
+                                            if (shouldSaveGalleryPhoto) {
+                                                val isSelfie = lensFacing == CameraSelector.LENS_FACING_FRONT
+                                                ZoyaExtraPowerFeatures.saveCapturedPhotoToGallery(
+                                                    context = context.applicationContext,
+                                                    jpegBytes = jpeg,
+                                                    isSelfie = isSelfie
+                                                )
+                                            }
                                             lastFrameSentMs.set(now)
                                             service?.sendVisionFrame(jpeg)
                                             mainExecutor.execute {
@@ -438,6 +560,29 @@ fun ZoyaVisionTabContent(
                     isScanning = isLiveStreaming,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (activeCountdownSec > 0) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            color = ObsidianDeep.copy(alpha = 0.82f),
+                            shape = CircleShape,
+                            border = BorderStroke(2.5.dp, EmeraldGlow)
+                        ) {
+                            Text(
+                                text = activeCountdownSec.toString(),
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 54.sp
+                                ),
+                                color = EmeraldGlow,
+                                modifier = Modifier.padding(horizontal = 34.dp, vertical = 20.dp)
+                            )
+                        }
+                    }
+                }
 
                 // Top HUD Telemetry Strip inside viewport
                 Column(
@@ -836,7 +981,10 @@ private fun CameraPermissionEmptyCard(
     }
 }
 
-private fun imageProxyToCompressedJpeg(imageProxy: ImageProxy): ByteArray? {
+private fun imageProxyToCompressedJpeg(
+    imageProxy: ImageProxy,
+    highRes: Boolean = false
+): ByteArray? {
     val rawBitmap = imageProxy.toBitmap()
     val rotationDegrees = imageProxy.imageInfo.rotationDegrees.toFloat()
     val rotatedBitmap = if (rotationDegrees != 0f) {
@@ -848,7 +996,7 @@ private fun imageProxyToCompressedJpeg(imageProxy: ImageProxy): ByteArray? {
         rawBitmap
     }
 
-    val maxDim = 640
+    val maxDim = if (highRes) 1280 else 640
     val scale = minOf(
         1f,
         maxDim.toFloat() / maxOf(rotatedBitmap.width, rotatedBitmap.height).toFloat()
@@ -865,7 +1013,7 @@ private fun imageProxyToCompressedJpeg(imageProxy: ImageProxy): ByteArray? {
 
     return try {
         val baos = ByteArrayOutputStream()
-        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 65, baos)
+        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, if (highRes) 90 else 65, baos)
         baos.toByteArray()
     } finally {
         scaledBitmap.recycle()

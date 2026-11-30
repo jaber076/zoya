@@ -16,6 +16,21 @@ class ToolExecutionEngine(private val context: Context) {
         val isAllowedInFreeTrial = name == "saveBrainMemory" ||
             name == "removeBrainMemory" ||
             name == "openZoyaWebsite" ||
+            name == "startScreenShare" ||
+            name == "stopScreenShare" ||
+            name == "readAndTranslateScreen" ||
+            name == "readLatestNotifications" ||
+            name == "setVoiceReminder" ||
+            name == "setSystemAlarm" ||
+            name == "getPrayerTimes" ||
+            name == "getBatteryStatus" ||
+            name == "runSmartRoutine" ||
+            name == "scrollScreen" ||
+            name == "navigateSystemScreen" ||
+            name == "takeVoicePhoto" ||
+            name == "triggerFindMyPhone" ||
+            name == "stopFindMyPhone" ||
+            name == "getLiveWeather" ||
             (name == "openApp" && isZoyaWebsiteTarget(args["packageName"]?.jsonPrimitive?.content))
 
         if (!isAllowedInFreeTrial && !ZoyaLicenseController.isLicensedFullAccess()) {
@@ -25,6 +40,63 @@ class ToolExecutionEngine(private val context: Context) {
             when (name) {
                 "openZoyaWebsite" -> {
                     openOfficialZoyaWebsite()
+                }
+                "startScreenShare" -> {
+                    com.example.screenshare.ZoyaScreenShareManager.requestStartScreenShare(context)
+                }
+                "stopScreenShare" -> {
+                    com.example.screenshare.ZoyaScreenShareManager.stopScreenShare(notifyAi = false)
+                }
+                "readAndTranslateScreen" -> {
+                    val targetLang = args["targetLanguage"]?.jsonPrimitive?.content ?: "Bangla"
+                    readCurrentScreenContent(targetLang)
+                }
+                "readLatestNotifications" -> {
+                    com.example.features.ZoyaSmartFeaturesManager.getRecentNotificationsReport()
+                }
+                "setVoiceReminder" -> {
+                    val title = args["title"]?.jsonPrimitive?.content ?: "Reminder"
+                    val minutes = args["minutesFromNow"]?.jsonPrimitive?.content?.toIntOrNull() ?: 5
+                    com.example.features.ZoyaSmartFeaturesManager.scheduleVoiceReminder(context, title, minutes)
+                }
+                "setSystemAlarm" -> {
+                    val hour = args["hour24"]?.jsonPrimitive?.content?.toIntOrNull() ?: 7
+                    val minute = args["minute"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                    val label = args["label"]?.jsonPrimitive?.content ?: "Zoya Alarm"
+                    com.example.features.ZoyaSmartFeaturesManager.setSystemAlarm(context, hour, minute, label)
+                }
+                "getPrayerTimes" -> {
+                    val city = args["city"]?.jsonPrimitive?.content ?: "Dhaka"
+                    com.example.features.ZoyaSmartFeaturesManager.getPrayerSchedule(city)
+                }
+                "getBatteryStatus" -> {
+                    com.example.features.ZoyaSmartFeaturesManager.getBatteryStatusReport(context)
+                }
+                "runSmartRoutine" -> {
+                    val routineName = args["routineName"]?.jsonPrimitive?.content ?: "good_night"
+                    com.example.features.ZoyaSmartFeaturesManager.executeSmartRoutine(context, routineName)
+                }
+                "scrollScreen" -> {
+                    val direction = args["direction"]?.jsonPrimitive?.content ?: "down"
+                    com.example.accessibility.ZoyaAccessibilityService.performScrollGesture(direction)
+                }
+                "navigateSystemScreen" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "back"
+                    com.example.accessibility.ZoyaAccessibilityService.performSystemNavigation(action)
+                }
+                "takeVoicePhoto" -> {
+                    val cameraType = args["cameraType"]?.jsonPrimitive?.content ?: "front"
+                    com.example.features.ZoyaExtraPowerFeatures.triggerVoicePhotoCapture(context, cameraType)
+                }
+                "triggerFindMyPhone" -> {
+                    com.example.features.ZoyaExtraPowerFeatures.startFindMyPhoneSiren(context)
+                }
+                "stopFindMyPhone" -> {
+                    com.example.features.ZoyaExtraPowerFeatures.stopFindMyPhoneSiren(context)
+                }
+                "getLiveWeather" -> {
+                    val city = args["city"]?.jsonPrimitive?.content ?: "Dhaka"
+                    com.example.features.ZoyaExtraPowerFeatures.fetchLiveWeatherReport(city)
                 }
                 "openApp" -> {
                     val appName = args["packageName"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing packageName"
@@ -107,6 +179,25 @@ class ToolExecutionEngine(private val context: Context) {
             }
         } catch (e: Exception) {
             "Error executing $name: ${e.message}"
+        }
+    }
+
+    private fun readCurrentScreenContent(targetLanguage: String): String {
+        val visibleText = com.example.accessibility.ZoyaAccessibilityService.extractVisibleScreenText()
+        val isScreenSharing = com.example.screenshare.ZoyaScreenShareManager.isSharingFlow.value
+        return when {
+            visibleText.isNotBlank() -> {
+                "Visible text on screen right now: \"$visibleText\". Read or translate this clearly into $targetLanguage for the user."
+            }
+            isScreenSharing -> {
+                "Live Screen Share is active. Read and translate the visible content from the latest live screen frame into $targetLanguage for the user."
+            }
+            com.example.accessibility.ZoyaAccessibilityService.instance == null -> {
+                "To read or translate screen text without Screen Share, either say 'Screen share on koro' or enable Zoya Automation Service in Android Settings > Accessibility."
+            }
+            else -> {
+                "No readable text was detected on the active screen. Ask the user to turn on Screen Share ('Screen share on koro') so you can visually see the screen image."
+            }
         }
     }
 
@@ -263,23 +354,50 @@ class ToolExecutionEngine(private val context: Context) {
             matches.first().second
         }
         
-        // WhatsApp URLs formatting: numbers should typically not have spaces or +. 
-        // We'll strip non-digits. (Country code may be required, assume it's attached or it will just try to prompt a chat)
+        // WhatsApp URLs formatting: strip non-digits/plus
         val cleanNumber = number.replace(Regex("[^0-9+]"), "")
-        
-        val url = "https://api.whatsapp.com/send?phone=$cleanNumber&text=${Uri.encode(message)}"
-        val intent = Intent(Intent.ACTION_VIEW)
-        intent.data = Uri.parse(url)
-        intent.setPackage("com.whatsapp")
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        
-        try {
-            com.example.accessibility.ZoyaAccessibilityService.shouldAutoClick = true
-            context.startActivity(intent)
-            return "I am automatically sending the WhatsApp message to $nameOrNumber."
-        } catch(e: Exception) {
-             com.example.accessibility.ZoyaAccessibilityService.shouldAutoClick = false
-             return "WhatsApp may not be installed."
+        val encodedText = Uri.encode(message)
+        val directUri = Uri.parse("whatsapp://send?phone=$cleanNumber&text=$encodedText")
+        val webUri = Uri.parse("https://api.whatsapp.com/send?phone=$cleanNumber&text=$encodedText")
+        val packagesToTry = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+        com.example.accessibility.ZoyaAccessibilityService.requestWhatsAppAutoSend(message)
+
+        var launched = false
+        for (pkg in packagesToTry) {
+            for (uri in listOf(directUri, webUri)) {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        setPackage(pkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    launched = true
+                    break
+                } catch (_: Exception) {
+                }
+            }
+            if (launched) break
+        }
+
+        if (!launched) {
+            return try {
+                val fallbackIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackIntent)
+                "I am automatically sending the WhatsApp message to $nameOrNumber."
+            } catch (e: Exception) {
+                com.example.accessibility.ZoyaAccessibilityService.cancelWhatsAppAutoSend()
+                "WhatsApp may not be installed."
+            }
+        }
+
+        val accessibilityActive = com.example.accessibility.ZoyaAccessibilityService.instance != null
+        return if (accessibilityActive) {
+            "I am automatically sending the WhatsApp message to $nameOrNumber."
+        } else {
+            "Opened WhatsApp with the message for $nameOrNumber, but Zoya Automation Accessibility Service is turned off in Android Settings > Accessibility, so auto-clicking Send requires enabling Zoya Automation Service."
         }
     }
 

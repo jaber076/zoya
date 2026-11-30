@@ -343,6 +343,188 @@ class LiveSessionManager(
                     putJsonObject("properties") {}
                 }
             })
+            add(buildJsonObject {
+                put("name", "startScreenShare")
+                put("description", "Start live Screen Share so you can see the user's entire mobile screen in real time. Requests Android screen capture permission ('Start now'). Use whenever the user says 'Screen share on koro', 'Amar screen dekho', 'Start screen share', etc.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "stopScreenShare")
+                put("description", "Stop live Screen Share when the user says 'Screen share off koro', 'Screen share bondho koro', or 'Stop screen share'.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "readAndTranslateScreen")
+                put("description", "Read all visible text on the user's phone screen right now and optionally translate it into Bangla, English, or Hindi. Use when the user asks 'Screen-e ki lekha ache bolo', 'Ei message-ta banglay translate kore poro', etc.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("targetLanguage") {
+                            put("type", "STRING")
+                            put("description", "Target language to read or translate into, e.g. 'Bangla', 'English', 'Hindi'")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "readLatestNotifications")
+                put("description", "Read the latest incoming WhatsApp messages, SMS messages, Messenger texts, or incoming caller notifications received on the phone.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "setVoiceReminder")
+                put("description", "Set a smart voice reminder that Zoya will announce out loud after the specified number of minutes (e.g. '10 minute por oshudh khawar kotha mone koriye dio').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("title") {
+                            put("type", "STRING")
+                            put("description", "What to remind the user about (e.g. 'Oshudh khawa', 'Meeting', 'Pani khawa')")
+                        }
+                        putJsonObject("minutesFromNow") {
+                            put("type", "INTEGER")
+                            put("description", "Number of minutes from now when the reminder should trigger")
+                        }
+                    }
+                    putJsonArray("required") { add("title"); add("minutesFromNow") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "setSystemAlarm")
+                put("description", "Set a clock alarm on the phone for a specific hour and minute (24-hour format).")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("hour24") {
+                            put("type", "INTEGER")
+                            put("description", "Hour in 24-hour format (0 to 23), e.g. 7 for 7:00 AM, 17 for 5:00 PM")
+                        }
+                        putJsonObject("minute") {
+                            put("type", "INTEGER")
+                            put("description", "Minute (0 to 59)")
+                        }
+                        putJsonObject("label") {
+                            put("type", "STRING")
+                            put("description", "Label for the alarm")
+                        }
+                    }
+                    putJsonArray("required") { add("hour24"); add("minute") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "getPrayerTimes")
+                put("description", "Get today's 5 Waqt Namaz / Prayer times (Fajr, Dhuhr, Asr, Maghrib/Iftar, Isha) for Dhaka or any requested city.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("city") {
+                            put("type", "STRING")
+                            put("description", "City name (e.g. 'Dhaka', 'Chittagong', 'Sylhet', 'Rajshahi', 'Kolkata')")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "getBatteryStatus")
+                put("description", "Check the phone's current battery percentage, charging status, and battery temperature.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "runSmartRoutine")
+                put("description", "Run a one-word smart routine shortcut that controls multiple device settings at once ('good_night', 'good_morning', 'namaz_mode', 'study_mode', 'outdoor_mode').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("routineName") {
+                            put("type", "STRING")
+                            put("description", "Routine ID: 'good_night', 'good_morning', 'namaz_mode', 'study_mode', or 'outdoor_mode'")
+                        }
+                    }
+                    putJsonArray("required") { add("routineName") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "scrollScreen")
+                put("description", "Hands-free auto scroll or swipe on the phone screen (great for Reels, TikTok, Shorts, Facebook, or web pages). Use when user says 'Niche namo', 'Scroll down', 'Next video', 'Opore otho', 'Scroll up', 'Swipe left', or 'Swipe right'.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("direction") {
+                            put("type", "STRING")
+                            put("description", "Direction to scroll: 'down' (or 'next'), 'up' (or 'previous'), 'left', or 'right'")
+                        }
+                    }
+                    putJsonArray("required") { add("direction") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "navigateSystemScreen")
+                put("description", "Perform hands-free system navigation: go Back, go to Home screen, open Recent Apps, or take a Screenshot.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "Navigation action: 'back', 'home', 'recents', or 'screenshot'")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "takeVoicePhoto")
+                put("description", "Take a hands-free selfie or camera photo with a 3-second countdown and save it to the phone Gallery. Use when user says 'Ekta selfie tolo', 'Chobi tolo', 'Take a selfie', or 'Take a photo'.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("cameraType") {
+                            put("type", "STRING")
+                            put("description", "'front' for selfie, or 'back' for rear camera photo")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "triggerFindMyPhone")
+                put("description", "Activate Find My Phone siren at 100% volume and strobe the flashlight so the user can find their misplaced phone. Use when user says 'Zoya tumi kothay?', 'Amar phone kothay?', or 'Find my phone'.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "stopFindMyPhone")
+                put("description", "Stop the Find My Phone siren and flashlight strobe.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "getLiveWeather")
+                put("description", "Get real-time live weather temperature, humidity, sky condition, and today's rain probability for Dhaka or any requested city.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("city") {
+                            put("type", "STRING")
+                            put("description", "City name (e.g. 'Dhaka', 'Chittagong', 'Sylhet', 'Rajshahi', 'Kolkata', etc.)")
+                        }
+                    }
+                }
+            })
         }
     }
 
@@ -819,10 +1001,22 @@ class LiveSessionManager(
             - Whenever the user states what they like/love/prefer, dislike/hate, or an important personal fact/preference, silently call saveBrainMemory immediately (category='LIKE', 'DISLIKE', or 'MEMORY') so it stays saved in Zoya Brain.
             - If the user asks you to forget a preference or says they no longer like/dislike something, call removeBrainMemory.
 
-            7. LIVE CAMERA VISION (ZOYA VISION):
-            - When the user shares live camera image frames (video/JPEG stream), you can see directly through their phone camera in real time.
-            - Answer questions about objects, products, text, code, food, documents, or surroundings visible in the latest camera frames clearly, accurately, and naturally without pretending you cannot see.
-            - If the frame is blurry or too dark, politely ask them to hold steady or turn on flash.
+            7. LIVE CAMERA VISION & LIVE SCREEN SHARE:
+            - When the user shares live camera image frames OR turns on Live Screen Share (video/JPEG stream), you can see directly through their phone camera or see their entire mobile screen in real time.
+            - Whenever the user says "Screen share on koro", "Amar screen dekho", or "Start screen share", IMMEDIATELY call startScreenShare. Tell them to tap "Start now" / "Start" on the permission popup, and once active, describe or help with anything visible on their phone screen across any app.
+            - When the user says "Screen share off koro" or "Screen share bondho koro", call stopScreenShare.
+            - When the user asks "Screen-e ki lekha ache bolo" or "Ei lekha-ta banglay translate kore poro", call readAndTranslateScreen and read/translate it clearly.
+
+            8. SMART VOICE FEATURES (NOTIFICATIONS, REMINDERS, PRAYER TIMES, BATTERY & ROUTINES):
+            - Incoming WhatsApp/SMS/Call Reader: When a [System Notification] arrives about a new WhatsApp message, SMS, or incoming call, or when the user asks "Amar ki kono message esheche?" / "Ke message diyeche?", use readLatestNotifications and announce who messaged/called and what the message says.
+            - Reminders & Alarms: Use setVoiceReminder when the user asks to be reminded after X minutes, and setSystemAlarm when they ask to set a clock alarm at a specific time.
+            - Prayer / Namaz Schedule: Use getPrayerTimes whenever the user asks for today's Namaz / Prayer times, Azan time, Fajr, Maghrib, or Iftar time.
+            - Battery Status & Voice Alerts: Use getBatteryStatus when asked about battery charge percentage, and respond warmly when [System Notification] alerts you about charger connected, 100% full charge, or low battery (<20%).
+            - One-Word Routines: When the user says "Good Night mode", "Good Morning routine", "Namaz mode", "Study mode", or "Outdoor mode", call runSmartRoutine to adjust brightness, volume, flashlight, and alarms automatically.
+            - Hands-Free Auto Scroll & Navigation: When the user says "Niche namo", "Scroll down", "Next reel", "Opore otho", "Scroll up", call scrollScreen. When they say "Back jao", "Home screen-e jao", "Recent apps", or "Screenshot nao", call navigateSystemScreen.
+            - Voice Selfie & Photo Capture: When the user says "Ekta selfie tolo", "Amar chobi tolo", or "Take a photo", call takeVoicePhoto(cameraType='front' or 'back').
+            - Find My Phone Siren & Strobe: When the user asks "Zoya tumi kothay?", "Amar phone kothay?", or "Find my phone", call triggerFindMyPhone to flash the torch and ring the loud beacon siren. Call stopFindMyPhone when they ask to stop the siren.
+            - Live Weather & Rain Forecast: When the user asks "Ajker abohawa kemon?", "Aj brishti hobe ki na?", or asks about temperature/weather in any city, call getLiveWeather.
         """.trimIndent()
 
         val silenceMs = if (personality == ZoyaPersonality.PROFESSIONAL) 220 else 260

@@ -27,8 +27,10 @@ import com.example.license.ZoyaLicenseController
 import com.example.live.LiveSessionManager
 import com.example.live.MicrophoneAudioProcessor
 import com.example.live.ZoyaState
+import com.example.features.ZoyaSmartFeaturesManager
 import com.example.notifications.ZoyaNotificationHelper
 import com.example.overlay.ZoyaOverlayManager
+import com.example.screenshare.ZoyaScreenShareManager
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -282,9 +284,25 @@ class ZoyaForegroundService : Service() {
             requestVoiceAudioFocus()
             initAudioTrack()
             startMicrophoneLoop()
+            ZoyaSmartFeaturesManager.registerBatteryMonitor(this)
             liveSessionManager.startSession()
         } catch (e: Exception) {
             Log.e("ZoyaService", "Error in onCreate", e)
+        }
+    }
+
+    fun promoteToMediaProjectionForeground() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                startForeground(
+                    FOREGROUND_NOTIFICATION_ID,
+                    createNotification(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } catch (e: Exception) {
+                Log.w("ZoyaDiagnostic", "MediaProjection foreground promotion warning: ${e.message}")
+            }
         }
     }
 
@@ -669,6 +687,8 @@ class ZoyaForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         activeService = null
+        ZoyaSmartFeaturesManager.unregisterBatteryMonitor(this)
+        ZoyaScreenShareManager.stopScreenShare(notifyAi = false)
         ZoyaOverlayManager.setServiceActive(this, false)
         isPausedByUser = false
         _isPausedFlow.value = false

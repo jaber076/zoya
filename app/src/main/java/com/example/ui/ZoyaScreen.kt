@@ -68,9 +68,17 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.StopScreenShare
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.SwipeVertical
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -121,7 +129,9 @@ import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
+import com.example.features.ZoyaExtraPowerFeatures
 import com.example.overlay.ZoyaOverlayManager
+import com.example.screenshare.ZoyaScreenShareManager
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
 import kotlinx.coroutines.launch
@@ -209,6 +219,10 @@ fun ZoyaScreen(
     val zoyaState by ZoyaForegroundService.stateFlow.collectAsState()
     val isZoyaPaused by ZoyaForegroundService.isPausedFlow.collectAsState()
     val audioLevel by ZoyaForegroundService.audioLevelFlow.collectAsState()
+    val isScreenSharing by ZoyaScreenShareManager.isSharingFlow.collectAsState()
+    val screenShareFrames by ZoyaScreenShareManager.framesSentFlow.collectAsState()
+    val voicePhotoReq by ZoyaExtraPowerFeatures.voicePhotoRequestFlow.collectAsState()
+    val isFindMyPhoneActive by ZoyaExtraPowerFeatures.isFindMyPhoneActiveFlow.collectAsState()
     var serviceStarted by remember { mutableStateOf(ZoyaForegroundService.activeService != null) }
     var promptDraft by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
@@ -218,6 +232,13 @@ fun ZoyaScreen(
             lockedFeaturePrompt = featureName
         } else {
             action()
+        }
+    }
+
+    LaunchedEffect(voicePhotoReq?.requestId) {
+        if (voicePhotoReq != null) {
+            activeSubScreen = ZoyaSubScreen.NONE
+            currentTab = ZoyaTab.SCAN
         }
     }
 
@@ -372,6 +393,23 @@ fun ZoyaScreen(
         }
         val normalized = command.trim()
         if (normalized.isEmpty()) return
+        val lower = normalized.lowercase()
+        if (lower == "screen share on koro" || lower == "start screen share") {
+            if (apiKey.isEmpty()) {
+                showApiKeyDialog = true
+                return
+            }
+            if (ZoyaForegroundService.activeService == null || zoyaState == ZoyaState.IDLE) {
+                launchZoyaService()
+            }
+            ZoyaScreenShareManager.requestStartScreenShare(context)
+            return
+        }
+        if (lower == "screen share off koro" || lower == "stop screen share") {
+            ZoyaScreenShareManager.stopScreenShare(notifyAi = true)
+            Toast.makeText(context, "Screen Share OFF", Toast.LENGTH_SHORT).show()
+            return
+        }
         val activeService = ZoyaForegroundService.activeService
         if (activeService != null && zoyaState != ZoyaState.IDLE) {
             activeService.sendTextMessage(normalized)
@@ -434,6 +472,98 @@ fun ZoyaScreen(
                                         ZoyaLicenseController.refreshLiveStatus(context, force = true)
                                     }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isScreenSharing) {
+                    Surface(
+                        color = EmeraldGlow.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                ZoyaScreenShareManager.stopScreenShare(notifyAi = true)
+                                Toast.makeText(context, "Screen Share OFF", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("home_screen_share_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ScreenShare,
+                                    contentDescription = "Screen Share Live",
+                                    tint = EmeraldGlow,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Screen Share ON (#$screenShareFrames) • Zoya screen dekhche",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldGlow,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "STOP",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isFindMyPhoneActive) {
+                    Surface(
+                        color = CrimsonSoft.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CrimsonSoft),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                ZoyaExtraPowerFeatures.stopFindMyPhoneSiren(context)
+                                Toast.makeText(context, "Find My Phone Siren Stopped", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("home_find_my_phone_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Find My Phone Siren & Flashlight ON • Tap to Stop",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "STOP",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CrimsonSoft,
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
@@ -1877,6 +2007,17 @@ private fun ToolsTabContent(
 ) {
     val tools = remember {
         listOf(
+            QuickToolAction("Live Screen Share", "Zoya apnar mobile-er pora screen dekhbe", "Screen share on koro", Icons.Rounded.ScreenShare),
+            QuickToolAction("Hands-Free Auto Scroll", "Voice diye Reels, TikTok, FB scroll ও Back/Home control", "Screen niche scroll koro", Icons.Rounded.SwipeVertical),
+            QuickToolAction("Voice Selfie & Camera", "3 second countdown diye auto selfie তোলো", "Ekta selfie tolo", Icons.Rounded.CameraAlt),
+            QuickToolAction("Find My Phone Siren", "Flashlight জ্বালিয়ে full volume-e alarm বাজাবে", "Zoya tumi kothay? Find my phone", Icons.Rounded.NotificationsActive),
+            QuickToolAction("Live Weather & Rain Alert", "Ajker live tapmatra ও brishtir khobor", "Ajker abohawa kemon aar brishti hobe ki na bolo", Icons.Rounded.Cloud),
+            QuickToolAction("Screen Reader & Translator", "Screen-er lekha Bangla-y onubad kore porbe", "Screen-e ki lekha ache banglay translate kore poro", Icons.Rounded.Translate),
+            QuickToolAction("Voice Notification Reader", "WhatsApp, SMS ও Caller-er nam pore shonabe", "Amar latest WhatsApp ba message notification gulo poro", Icons.Rounded.NotificationsActive),
+            QuickToolAction("Namaz & Prayer Schedule", "Ajker 5 Waqt Namaz ও Iftar-er somoy", "Ajker namajer somoy bolo", Icons.Rounded.CalendarToday),
+            QuickToolAction("Voice Reminder & Alarm", "Voice diye reminder ও alarm set koro", "10 minute por pani khawar reminder set koro", Icons.Rounded.Timer),
+            QuickToolAction("Battery & Charging Alert", "Battery charge ও temperature check koro", "Amar phone-e charge koto ache bolo", Icons.Rounded.BatteryChargingFull),
+            QuickToolAction("Good Night Routine", "Ek kothay brightness, volume ও alarm set", "Good Night routine chalu koro", Icons.Rounded.Bedtime),
             QuickToolAction("Call Contact", "Call a contact", "Open phone dialer", Icons.Rounded.Call),
             QuickToolAction("WhatsApp", "Send a quick message", "Open WhatsApp", Icons.AutoMirrored.Rounded.Chat),
             QuickToolAction("YouTube", "Search & watch videos", "Open YouTube", Icons.Rounded.PlayArrow),

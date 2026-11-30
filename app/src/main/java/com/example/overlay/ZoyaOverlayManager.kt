@@ -50,7 +50,8 @@ object ZoyaOverlayManager {
     private var appContext: Context? = null
 
     @Volatile
-    private var isAppInForeground: Boolean = true
+    var isAppInForeground: Boolean = true
+        private set
 
     @Volatile
     private var isZoyaStarted: Boolean = false
