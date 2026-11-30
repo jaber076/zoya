@@ -221,12 +221,166 @@ class ZoyaAccessibilityService : AccessibilityService() {
                 for (root in roots) {
                     if (inst.findAndClickShutterNode(root)) return@postDelayed
                 }
-                // Fallback tap at standard bottom-center camera shutter button position
                 val metrics = inst.resources.displayMetrics
                 val x = metrics.widthPixels * 0.5f
                 val y = metrics.heightPixels * 0.86f
                 dispatchGestureClick(x, y)
             }, delayMs)
+        }
+
+        fun lockScreenNow(): String {
+            val inst = instance
+                ?: return "Zoya Automation Service is off. Enable it in Settings > Accessibility to lock the screen by voice."
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (inst.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)) {
+                    "Phone screen locked."
+                } else {
+                    "Could not lock phone screen."
+                }
+            } else {
+                "Screen lock requires Android 9 or higher."
+            }
+        }
+
+        fun doubleTapScreenCenter(): String {
+            val inst = instance
+                ?: return "Zoya Automation Service is off. Enable it in Settings > Accessibility for double-tap like."
+            val metrics = inst.resources.displayMetrics
+            val x = metrics.widthPixels * 0.5f
+            val y = metrics.heightPixels * 0.48f
+            return try {
+                val p1 = Path().apply { moveTo(x, y); lineTo(x, y) }
+                val p2 = Path().apply { moveTo(x, y); lineTo(x, y) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(p1, 0, 45))
+                    .addStroke(GestureDescription.StrokeDescription(p2, 110, 45))
+                    .build()
+                if (inst.dispatchGesture(gesture, null, null)) {
+                    "Double-tapped screen (Liked!)."
+                } else {
+                    "Failed to double-tap screen."
+                }
+            } catch (e: Exception) {
+                "Double-tap error: ${e.message}"
+            }
+        }
+
+        fun rapidTapScreen(count: Int, targetText: String = ""): String {
+            val inst = instance
+                ?: return "Zoya Automation Service is off. Enable it in Settings > Accessibility for rapid auto-tapper."
+            val safeCount = count.coerceIn(1, 20)
+            var tapX = inst.resources.displayMetrics.widthPixels * 0.5f
+            var tapY = inst.resources.displayMetrics.heightPixels * 0.5f
+
+            if (targetText.isNotBlank()) {
+                val roots = inst.collectCandidateRoots(includeAllPackages = true)
+                outer@ for (root in roots) {
+                    val nodes = root.findAccessibilityNodeInfosByText(targetText)
+                    for (node in nodes) {
+                        val b = Rect()
+                        node.getBoundsInScreen(b)
+                        if (!b.isEmpty) {
+                            tapX = b.centerX().toFloat()
+                            tapY = b.centerY().toFloat()
+                            break@outer
+                        }
+                    }
+                }
+            }
+
+            for (i in 0 until safeCount) {
+                mainHandler.postDelayed({
+                    dispatchGestureClick(tapX, tapY)
+                }, i * 95L)
+            }
+            return "Rapid auto-tapped $safeCount times${if (targetText.isNotBlank()) " on '$targetText'" else ""}."
+        }
+
+        fun typeTextIntoFocusedField(textToType: String, autoSubmit: Boolean = false): String {
+            val inst = instance
+                ?: return "Zoya Automation Service is off. Enable it in Settings > Accessibility for voice auto-typing."
+            val roots = inst.collectCandidateRoots(includeAllPackages = true)
+            var targetNode: AccessibilityNodeInfo? = null
+
+            for (root in roots) {
+                val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (focused != null && focused.isEditable) {
+                    targetNode = focused
+                    break
+                }
+            }
+            if (targetNode == null) {
+                for (root in roots) {
+                    targetNode = inst.findFirstEditableNode(root)
+                    if (targetNode != null) break
+                }
+            }
+
+            if (targetNode == null) {
+                return "No active text box found on screen. Tap an input box first and ask me to type."
+            }
+
+            val args = android.os.Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    textToType
+                )
+            }
+            targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val success = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+
+            if (autoSubmit) {
+                mainHandler.postDelayed({
+                    for (root in inst.collectCandidateRoots(includeAllPackages = true)) {
+                        if (inst.searchAndClickSendButton(root)) break
+                        if (inst.clickPostOrCommentSubmit(root)) break
+                    }
+                }, 320L)
+            }
+
+            return if (success) {
+                "Typed \"$textToType\" into the screen text box${if (autoSubmit) " and clicked Send/Post" else ""}."
+            } else {
+                "Could not type directly into the text field."
+            }
+        }
+
+        fun postSocialCommentOnScreen(commentText: String): String {
+            val inst = instance
+                ?: return "Zoya Automation Service is off. Enable it in Settings > Accessibility for social auto-commenting."
+            // First try clicking a "Comment" / "Add a comment" trigger if no editable field is open yet
+            val roots = inst.collectCandidateRoots(includeAllPackages = true)
+            var editable = roots.firstNotNullOfOrNull { inst.findFirstEditableNode(it) }
+            if (editable == null) {
+                val commentPrompts = listOf("Write a comment", "Add a comment", "Comment", "কমেন্ট লিখুন", "কমেন্ট")
+                for (prompt in commentPrompts) {
+                    if (clickTextOnScreen(prompt)) break
+                }
+            }
+            mainHandler.postDelayed({
+                typeTextIntoFocusedField(commentText, autoSubmit = true)
+            }, 450L)
+            return "Writing and posting comment: \"$commentText\"."
+        }
+
+        fun handleIncomingCallOnScreen(answerCall: Boolean): Boolean {
+            val inst = instance ?: return false
+            val keywords = if (answerCall) {
+                listOf("answer", "accept", "receive", "উত্তর দিন", "রিসিভ")
+            } else {
+                listOf("decline", "reject", "end call", "hang up", "কেটে দিন")
+            }
+            val roots = inst.collectCandidateRoots(includeAllPackages = true)
+            for (root in roots) {
+                for (kw in keywords) {
+                    val nodes = root.findAccessibilityNodeInfosByText(kw)
+                    for (node in nodes) {
+                        if (inst.performClick(node)) return true
+                    }
+                }
+                if (inst.findAndClickByDescriptionKeywords(root, keywords)) return true
+            }
+            return false
         }
     }
 
@@ -638,6 +792,47 @@ class ZoyaAccessibilityService : AccessibilityService() {
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             if (findAndClickShutterNode(child)) return true
+        }
+        return false
+    }
+
+    private fun findFirstEditableNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser) {
+            val className = node.className?.toString().orEmpty()
+            if (node.isEditable || className.contains("EditText", ignoreCase = true)) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findFirstEditableNode(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun clickPostOrCommentSubmit(node: AccessibilityNodeInfo): Boolean {
+        val keywords = listOf("post", "send", "comment", "reply", "submit", "পাঠান", "পোস্ট")
+        return findAndClickByDescriptionKeywords(node, keywords)
+    }
+
+    private fun findAndClickByDescriptionKeywords(
+        node: AccessibilityNodeInfo,
+        keywords: List<String>
+    ): Boolean {
+        if (node.isVisibleToUser) {
+            val className = node.className?.toString().orEmpty()
+            if (!className.contains("EditText", ignoreCase = true)) {
+                val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+                val text = node.text?.toString()?.trim()?.lowercase().orEmpty()
+                if (keywords.any { kw -> desc == kw || text == kw || desc.startsWith("$kw ") }) {
+                    if (performClick(node)) return true
+                }
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            if (findAndClickByDescriptionKeywords(child, keywords)) return true
         }
         return false
     }

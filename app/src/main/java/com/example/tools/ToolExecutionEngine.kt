@@ -31,6 +31,24 @@ class ToolExecutionEngine(private val context: Context) {
             name == "triggerFindMyPhone" ||
             name == "stopFindMyPhone" ||
             name == "getLiveWeather" ||
+            name == "typeTextOnScreen" ||
+            name == "controlPhoneCall" ||
+            name == "controlMediaPlayback" ||
+            name == "manageExpenseHisab" ||
+            name == "screenGestureOrLock" ||
+            name == "triggerEmergencySos" ||
+            name == "cyberSystemRadarAndBooster" ||
+            name == "setAntiTheftGuard" ||
+            name == "runAutoPilotChain" ||
+            name == "setAutoReplyMode" ||
+            name == "triggerFakeIncomingCall" ||
+            name == "speakWithCyberVoiceFx" ||
+            name == "convertCurrencyOrMath" ||
+            name == "saveScreenHighlight" ||
+            name == "clipboardGenie" ||
+            name == "manageSecretVaultAndCapsule" ||
+            name == "setHandWaveMagic" ||
+            name == "runJarvisBossBriefing" ||
             (name == "openApp" && isZoyaWebsiteTarget(args["packageName"]?.jsonPrimitive?.content))
 
         if (!isAllowedInFreeTrial && !ZoyaLicenseController.isLicensedFullAccess()) {
@@ -97,6 +115,115 @@ class ToolExecutionEngine(private val context: Context) {
                 "getLiveWeather" -> {
                     val city = args["city"]?.jsonPrimitive?.content ?: "Dhaka"
                     com.example.features.ZoyaExtraPowerFeatures.fetchLiveWeatherReport(city)
+                }
+                "typeTextOnScreen" -> {
+                    val text = args["text"]?.jsonPrimitive?.content ?: ""
+                    val autoSubmit = args["autoSubmit"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                    val isComment = args["isSocialComment"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                    if (isComment) {
+                        com.example.accessibility.ZoyaAccessibilityService.postSocialCommentOnScreen(text)
+                    } else {
+                        com.example.accessibility.ZoyaAccessibilityService.typeTextIntoFocusedField(text, autoSubmit)
+                    }
+                }
+                "controlPhoneCall" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "answer"
+                    val speaker = args["speakerphone"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                    com.example.features.ZoyaCyberJarvisManager.controlIncomingCall(context, action, speaker)
+                }
+                "controlMediaPlayback" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "play_pause"
+                    com.example.features.ZoyaCyberJarvisManager.controlMediaPlayback(context, action)
+                }
+                "manageExpenseHisab" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "summary"
+                    val item = args["item"]?.jsonPrimitive?.content ?: "Expense"
+                    val amount = args["amountTaka"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
+                    if (action.lowercase().contains("add") || action.lowercase().contains("log") || amount > 0.0) {
+                        com.example.features.ZoyaCyberJarvisManager.logExpense(context, item, amount)
+                    } else {
+                        com.example.features.ZoyaCyberJarvisManager.getExpenseSummary(context)
+                    }
+                }
+                "screenGestureOrLock" -> {
+                    val action = args["action"]?.jsonPrimitive?.content?.lowercase() ?: "double_tap"
+                    val count = args["repeatCount"]?.jsonPrimitive?.content?.toIntOrNull() ?: 5
+                    val targetText = args["targetText"]?.jsonPrimitive?.content ?: ""
+                    when {
+                        action.contains("lock") -> com.example.accessibility.ZoyaAccessibilityService.lockScreenNow()
+                        action.contains("rapid") || count > 2 -> com.example.accessibility.ZoyaAccessibilityService.rapidTapScreen(count, targetText)
+                        else -> com.example.accessibility.ZoyaAccessibilityService.doubleTapScreenCenter()
+                    }
+                }
+                "triggerEmergencySos" -> {
+                    val contact = args["contact"]?.jsonPrimitive?.content ?: ""
+                    com.example.features.ZoyaCyberJarvisManager.triggerEmergencySos(context, contact)
+                }
+                "cyberSystemRadarAndBooster" -> {
+                    val mode = args["mode"]?.jsonPrimitive?.content?.lowercase() ?: "scan"
+                    when {
+                        mode.contains("stealth") || mode.contains("blackout") ->
+                            com.example.features.ZoyaCyberJarvisManager.activateStealthMode(context)
+                        mode.contains("boost") || mode.contains("cool") || mode.contains("clean") ->
+                            com.example.features.ZoyaCyberJarvisManager.cooldownAndBoostPhone(context)
+                        else ->
+                            com.example.features.ZoyaCyberJarvisManager.getCyberSystemReport(context)
+                    }
+                }
+                "setAntiTheftGuard" -> {
+                    val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                    com.example.features.ZoyaCyberJarvisManager.setAntiTheftGuard(context, enabled)
+                }
+                "runAutoPilotChain" -> {
+                    val appName = args["appName"]?.jsonPrimitive?.content ?: "YouTube"
+                    val searchQuery = args["searchQuery"]?.jsonPrimitive?.content ?: ""
+                    val clickTarget = args["clickTarget"]?.jsonPrimitive?.content ?: searchQuery
+                    com.example.features.ZoyaCyberJarvisManager.runAutoPilotChain(context, appName, searchQuery, clickTarget)
+                }
+                "setAutoReplyMode" -> {
+                    val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                    val customMsg = args["customMessage"]?.jsonPrimitive?.content ?: ""
+                    com.example.features.ZoyaCyberJarvisManager.setAutoReplyBotMode(context, enabled, customMsg)
+                }
+                "triggerFakeIncomingCall" -> {
+                    val caller = args["callerName"]?.jsonPrimitive?.content ?: "Boss (Urgent)"
+                    val delaySec = args["delaySeconds"]?.jsonPrimitive?.content?.toIntOrNull() ?: 5
+                    com.example.features.ZoyaCyberJarvisManager.scheduleFakeIncomingCall(context, caller, delaySec)
+                }
+                "speakWithCyberVoiceFx" -> {
+                    val text = args["text"]?.jsonPrimitive?.content ?: "Hello Boss, I am Zoya Cyber Mode."
+                    val style = args["style"]?.jsonPrimitive?.content ?: "robot"
+                    com.example.features.ZoyaCyberJarvisManager.speakWithCyberVoiceFx(context, text, style)
+                }
+                "convertCurrencyOrMath" -> {
+                    val amount = args["amount"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 100.0
+                    val fromCurrency = args["fromCurrency"]?.jsonPrimitive?.content ?: "USD"
+                    com.example.features.ZoyaCyberJarvisManager.convertCurrencyOrCalculate(amount, fromCurrency)
+                }
+                "saveScreenHighlight" -> {
+                    com.example.features.ZoyaCyberJarvisManager.saveCurrentScreenHighlight(context)
+                }
+                "clipboardGenie" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "read"
+                    val text = args["text"]?.jsonPrimitive?.content ?: ""
+                    com.example.features.ZoyaCyberJarvisManager.handleClipboardGenie(context, action, text)
+                }
+                "manageSecretVaultAndCapsule" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "read"
+                    val label = args["label"]?.jsonPrimitive?.content ?: "Secret"
+                    val content = args["content"]?.jsonPrimitive?.content ?: ""
+                    if (action.lowercase().contains("save") || content.isNotBlank()) {
+                        com.example.features.ZoyaCyberJarvisManager.saveVaultOrCapsuleNote(context, label, content)
+                    } else {
+                        com.example.features.ZoyaCyberJarvisManager.getVaultOrCapsuleNotes(context, label)
+                    }
+                }
+                "setHandWaveMagic" -> {
+                    val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                    com.example.features.ZoyaCyberJarvisManager.setHandWaveMagicMode(context, enabled)
+                }
+                "runJarvisBossBriefing" -> {
+                    com.example.features.ZoyaCyberJarvisManager.buildJarvisBossBriefing(context)
                 }
                 "openApp" -> {
                     val appName = args["packageName"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing packageName"

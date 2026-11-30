@@ -525,6 +525,316 @@ class LiveSessionManager(
                     }
                 }
             })
+            add(buildJsonObject {
+                put("name", "typeTextOnScreen")
+                put("description", "Universal Voice Auto-Typing Anywhere OR Social Media Auto-Commenter: Type any spoken text directly into the currently focused input box on the screen (WhatsApp, Messenger, Facebook, Chrome, Search bar) or automatically open and post a comment on Facebook/TikTok/YouTube.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("text") {
+                            put("type", "STRING")
+                            put("description", "The exact text or comment to type into the input box")
+                        }
+                        putJsonObject("autoSend") {
+                            put("type", "BOOLEAN")
+                            put("description", "True to automatically press Send/Post/Search after typing")
+                        }
+                        putJsonObject("isComment") {
+                            put("type", "BOOLEAN")
+                            put("description", "Set to true if user specifically asked to comment on a Facebook/TikTok/YouTube post ('Comment koro...')")
+                        }
+                    }
+                    putJsonArray("required") { add("text") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "controlPhoneCall")
+                put("description", "Hands-free incoming/ongoing phone call control: Answer/Receive an incoming call, Reject/Cut a call, or turn Speakerphone ON during a call.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'answer' (or 'receive'), 'reject' (or 'end' / 'cut'), or 'speaker'")
+                        }
+                        putJsonObject("speakerOn") {
+                            put("type", "BOOLEAN")
+                            put("description", "True to enable loudspeaker when answering or during a call")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "controlMediaPlayback")
+                put("description", "Control any playing music or video (YouTube, Spotify, YT Music, Media player): Pause, Play/Resume, Next song, or Previous song.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("command") {
+                            put("type", "STRING")
+                            put("description", "'pause', 'play' (or 'resume'), 'next', or 'previous'")
+                        }
+                    }
+                    putJsonArray("required") { add("command") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "manageExpenseHisab")
+                put("description", "Daily Expense & Money Hisab Tracker: Log a new expense in Taka (e.g. 'Aj 250 taka khoroch hoyeche') or get today's and this month's total expense summary ('Ajker mot khoroch koto?').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'add' to record an expense, or 'summary' to check total expenses")
+                        }
+                        putJsonObject("item") {
+                            put("type", "STRING")
+                            put("description", "What the money was spent on (e.g. 'Bazar', 'Rickshaw bhara', 'Khabar')")
+                        }
+                        putJsonObject("amount") {
+                            put("type", "INTEGER")
+                            put("description", "Amount in Taka (BDT)")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "screenGestureOrLock")
+                put("description", "Perform advanced screen gestures: Lock the phone screen immediately ('Phone lock koro'), Double-Tap center of screen to Like a Reel/TikTok ('Ei video-te like dao' / 'Double tap koro'), or Rapid Auto-Tapper ('10 bar tap koro').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'lock' to lock phone screen, 'double_tap' to double-tap like, or 'rapid_tap' for fast multi-tapping")
+                        }
+                        putJsonObject("tapCount") {
+                            put("type", "INTEGER")
+                            put("description", "Number of taps for rapid_tap (1 to 25)")
+                        }
+                        putJsonObject("targetText") {
+                            put("type", "STRING")
+                            put("description", "Optional button text to rapid-tap on")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "triggerEmergencySos")
+                put("description", "Emergency Danger SOS Alert: Triggers loud SOS siren & flashlight strobe and prepares an emergency WhatsApp/call alert when user says 'Zoya Bachao', 'Help me', or 'Emergency SOS'.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("contactName") {
+                            put("type", "STRING")
+                            put("description", "Optional emergency contact name or number")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "cyberSystemRadarAndBooster")
+                put("description", "Cyber System Radar, RAM/Storage/Thermal/Wi-Fi Scanner, Phone Booster, or Instant Stealth Blackout Mode: Inspect full device diagnostics ('Phone-er system report bolo', 'Phone keno gorom?'), boost/cool down phone ('Phone fast koro' / 'Cool down koro'), or activate Stealth Blackout ('Stealth mode on').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("mode") {
+                            put("type", "STRING")
+                            put("description", "'report' for full RAM/Storage/CPU/Battery/Network diagnostics, 'boost' for thermal cooldown & RAM boost, or 'stealth' for 1% brightness & silent stealth mode")
+                        }
+                    }
+                    putJsonArray("required") { add("mode") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "setAntiTheftGuard")
+                put("description", "Anti-Theft Pocket & Charger Motion Security Guard: Arm or disarm motion-sensor security alarm so if anyone touches or moves the phone, a 100% siren and voice warning ('Churi korben na!') triggers immediately.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("enabled") {
+                            put("type", "BOOLEAN")
+                            put("description", "True to arm Anti-Theft Guard ('Security guard on koro'), false to disarm ('Security off koro')")
+                        }
+                    }
+                    putJsonArray("required") { add("enabled") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "runAutoPilotChain")
+                put("description", "Multi-Step Auto-Pilot Chain: Open an app, wait for it to load, search or type a query, and optionally tap a button on screen in one seamless automated chain.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("appName") {
+                            put("type", "STRING")
+                            put("description", "App to open (e.g. 'YouTube', 'Chrome', 'Facebook', 'WhatsApp', 'Daraz')")
+                        }
+                        putJsonObject("searchQuery") {
+                            put("type", "STRING")
+                            put("description", "Optional query to search or type inside the app")
+                        }
+                        putJsonObject("clickTarget") {
+                            put("type", "STRING")
+                            put("description", "Optional text on screen to automatically click after opening")
+                        }
+                    }
+                    putJsonArray("required") { add("appName") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "setAutoReplyMode")
+                put("description", "Smart Busy / Sleeping AI Auto-Reply Assistant Mode: Enable or disable automatic busy/sleeping status announcement for incoming WhatsApp/Messenger notifications.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("enabled") {
+                            put("type", "BOOLEAN")
+                            put("description", "True to enable Busy Auto-Reply mode, false to disable")
+                        }
+                        putJsonObject("customMessage") {
+                            put("type", "STRING")
+                            put("description", "Custom auto-reply message (e.g. 'Boss ekhon busy achen, pore kotha bolben')")
+                        }
+                    }
+                    putJsonArray("required") { add("enabled") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "triggerFakeIncomingCall")
+                put("description", "Escape Fake Incoming Call Generator: Ring the phone with a realistic incoming call screen after X seconds to help the user excuse themselves from an awkward situation ('5 second por ekta fake call dao').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("callerName") {
+                            put("type", "STRING")
+                            put("description", "Caller name to display on the incoming call screen (e.g. 'Boss Office', 'Abbu', 'Emergency HQ')")
+                        }
+                        putJsonObject("delaySeconds") {
+                            put("type", "INTEGER")
+                            put("description", "Seconds to wait before ringing (0 to 60)")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "speakWithCyberVoiceFx")
+                put("description", "Cyber Voice FX & DJ Mimicry Mode: Speak a line using a special pitch/speed voice effect ('robot', 'anime', 'deep_boss', 'alien', or 'chipmunk').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("text") {
+                            put("type", "STRING")
+                            put("description", "The dialogue, joke, or song line to speak with the voice effect")
+                        }
+                        putJsonObject("fxStyle") {
+                            put("type", "STRING")
+                            put("description", "Voice effect style: 'robot', 'anime', 'deep_boss', 'alien', or 'chipmunk'")
+                        }
+                    }
+                    putJsonArray("required") { add("text"); add("fxStyle") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "convertCurrencyOrMath")
+                put("description", "Instant Currency Converter to Bangladeshi Taka (BDT): Convert USD (Dollar), SAR (Saudi Riyal), AED (Dirham), EUR (Euro), GBP (Pound), MYR (Ringgit), INR (Rupee), or KWD (Kuwaiti Dinar) into BDT Taka.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("amount") {
+                            put("type", "NUMBER")
+                            put("description", "Numeric amount of currency to convert")
+                        }
+                        putJsonObject("fromCurrency") {
+                            put("type", "STRING")
+                            put("description", "Source currency code or name: 'USD', 'SAR', 'AED', 'EUR', 'GBP', 'MYR', 'INR', 'KWD'")
+                        }
+                        putJsonObject("toCurrency") {
+                            put("type", "STRING")
+                            put("description", "Target currency (default 'BDT')")
+                        }
+                    }
+                    putJsonArray("required") { add("amount"); add("fromCurrency") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "saveScreenHighlight")
+                put("description", "Voice Screen Highlight Saver: Extract all visible text from the current phone screen and save it into Zoya Brain Memory so the user never loses an address, code, or article.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "clipboardGenie")
+                put("description", "Smart Clipboard & Link Genie: Read whatever text or link is currently copied in the phone's clipboard ('Clipboard-e ki copy kora ache poro') or copy new text to the clipboard.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'read' to inspect current clipboard text, or 'copy' to copy text into clipboard")
+                        }
+                        putJsonObject("text") {
+                            put("type", "STRING")
+                            put("description", "Text to copy when action='copy'")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "manageSecretVaultAndCapsule")
+                put("description", "Secret Voice Vault & Time Capsule Diary: Save private notes, passwords, or diary memories into Zoya's Secret Vault, or recall saved vault notes anytime.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'save' to store a secret note/capsule, or 'read' to list/search saved vault notes")
+                        }
+                        putJsonObject("label") {
+                            put("type", "STRING")
+                            put("description", "Title or tag for the secret note (e.g. 'WiFi Password', 'Time Capsule', 'Secret Diary')")
+                        }
+                        putJsonObject("content") {
+                            put("type", "STRING")
+                            put("description", "The secret note or memory content to store")
+                        }
+                        putJsonObject("query") {
+                            put("type", "STRING")
+                            put("description", "Optional keyword when reading/searching vault notes")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "setHandWaveMagic")
+                put("description", "Hand-Wave Proximity Sensor Magic Gesture: Enable or disable waving a hand over the top of the phone (without touching the screen) to toggle the flashlight ON/OFF.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("enabled") {
+                            put("type", "BOOLEAN")
+                            put("description", "True to enable Hand-Wave Magic mode, false to disable")
+                        }
+                    }
+                    putJsonArray("required") { add("enabled") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "runJarvisBossBriefing")
+                put("description", "JARVIS VIP Boss Welcome Protocol: Generate a full Iron-Man JARVIS style executive briefing combining current time, battery & thermal health, RAM status, today's expenses, unread notifications, and active security shields.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
         }
     }
 
@@ -1017,6 +1327,26 @@ class LiveSessionManager(
             - Voice Selfie & Photo Capture: When the user says "Ekta selfie tolo", "Amar chobi tolo", or "Take a photo", call takeVoicePhoto(cameraType='front' or 'back').
             - Find My Phone Siren & Strobe: When the user asks "Zoya tumi kothay?", "Amar phone kothay?", or "Find my phone", call triggerFindMyPhone to flash the torch and ring the loud beacon siren. Call stopFindMyPhone when they ask to stop the siren.
             - Live Weather & Rain Forecast: When the user asks "Ajker abohawa kemon?", "Aj brishti hobe ki na?", or asks about temperature/weather in any city, call getLiveWeather.
+
+            9. 25 CYBER & JARVIS NEXT-GEN SUPERPOWERS:
+            - Voice Auto-Typing & Social Auto-Commenter: When the user says "Type koro...", "Box-e lekho...", or "Comment koro...", call typeTextOnScreen(text=..., autoSend=..., isComment=...).
+            - Hands-Free Call Answer/Reject/Speaker: When the user says "Call dhoro", "Speaker-e call receive koro", or "Call kete dao", call controlPhoneCall(action='answer'/'reject'/'speaker', speakerOn=true/false).
+            - Media Playback Control: When the user says "Gaan bondho koro / Pause koro", "Play koro", "Next song", or "Previous song", call controlMediaPlayback(command='pause'/'play'/'next'/'previous').
+            - Daily Expense & Hisab Khata: When the user mentions spending money (e.g. "Aj bazar-e 350 taka khoroch hoyeche"), call manageExpenseHisab(action='add', item='Bazar', amount=350). When they ask "Ajker ba ei maser mot khoroch koto?", call manageExpenseHisab(action='summary').
+            - Screen Lock, Double-Tap Like & Rapid Auto-Tapper: When the user says "Phone lock koro", "Video-te double tap like dao", or "10 bar fast tap koro", call screenGestureOrLock(action='lock'/'double_tap'/'rapid_tap').
+            - Emergency Danger SOS: When the user says "Zoya Bachao!", "Help me", or "Emergency SOS", call triggerEmergencySos immediately.
+            - Cyber System Radar, Thermal Booster & Stealth Blackout: When the user asks "Phone-er RAM/Storage/WiFi report dao", "Phone fast/thanda koro", or "Stealth Blackout mode on koro", call cyberSystemRadarAndBooster(mode='report'/'boost'/'stealth').
+            - Anti-Theft Motion Security Guard: When the user says "Anti-theft guard on koro" or "Keu phone dhorle alarm bajabe", call setAntiTheftGuard(enabled=true). Call setAntiTheftGuard(enabled=false) to disarm.
+            - Multi-Step Auto-Pilot Chain: When the user gives a multi-step app + search + click instruction, call runAutoPilotChain(appName=..., searchQuery=..., clickTarget=...).
+            - Smart Busy Auto-Reply Mode: When the user says "Ami ghumabo/busy, auto reply on koro", call setAutoReplyMode(enabled=true, customMessage=...).
+            - Escape Fake Incoming Call: When the user says "5 second por ekta fake call dao", call triggerFakeIncomingCall(callerName=..., delaySeconds=5).
+            - Cyber Voice FX & DJ Mimicry: When the user asks you to speak in a Robot, Anime, Deep Boss, or Alien voice, call speakWithCyberVoiceFx(text=..., fxStyle='robot'/'anime'/'deep_boss'/'alien').
+            - Currency Converter to BDT Taka: When the user asks "100 Dollar-e koto Taka?" or asks about Riyal, Dirham, Euro, Pound, Ringgit, or Rupee in BDT, call convertCurrencyOrMath.
+            - Voice Screen Highlight Saver: When the user says "Screen-er ei lekha-ta save kore rakho", call saveScreenHighlight.
+            - Smart Clipboard & Link Genie: When the user asks "Amar clipboard-e ki copy kora ache?" or asks to copy text, call clipboardGenie(action='read'/'copy').
+            - Secret Voice Vault & Time Capsule Diary: When the user asks to save a secret password/note or time capsule memory, or asks to read their secret vault, call manageSecretVaultAndCapsule(action='save'/'read').
+            - Hand-Wave Proximity Sensor Magic: When the user says "Hand wave magic on koro" (wave hand over sensor to toggle torch), call setHandWaveMagic(enabled=true/false).
+            - JARVIS VIP Boss Welcome Briefing: When the user says "Zoya, Boss Protocol", "Good morning briefing dao", or "JARVIS status report", call runJarvisBossBriefing.
         """.trimIndent()
 
         val silenceMs = if (personality == ZoyaPersonality.PROFESSIONAL) 220 else 260

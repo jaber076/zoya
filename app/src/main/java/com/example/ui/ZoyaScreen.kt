@@ -129,6 +129,7 @@ import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
+import com.example.features.ZoyaCyberJarvisManager
 import com.example.features.ZoyaExtraPowerFeatures
 import com.example.overlay.ZoyaOverlayManager
 import com.example.screenshare.ZoyaScreenShareManager
@@ -223,6 +224,9 @@ fun ZoyaScreen(
     val screenShareFrames by ZoyaScreenShareManager.framesSentFlow.collectAsState()
     val voicePhotoReq by ZoyaExtraPowerFeatures.voicePhotoRequestFlow.collectAsState()
     val isFindMyPhoneActive by ZoyaExtraPowerFeatures.isFindMyPhoneActiveFlow.collectAsState()
+    val isAntiTheftArmed by ZoyaCyberJarvisManager.isAntiTheftArmedFlow.collectAsState()
+    val isHandWaveMagicActive by ZoyaCyberJarvisManager.isHandWaveMagicFlow.collectAsState()
+    val fakeCallState by ZoyaCyberJarvisManager.fakeCallStateFlow.collectAsState()
     var serviceStarted by remember { mutableStateOf(ZoyaForegroundService.activeService != null) }
     var promptDraft by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
@@ -563,6 +567,55 @@ fun ZoyaScreen(
                                 text = "STOP",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CrimsonSoft,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+
+                if (isAntiTheftArmed || isHandWaveMagicActive) {
+                    Surface(
+                        color = AuroraViolet.copy(alpha = 0.20f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AuroraViolet.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (isAntiTheftArmed) {
+                                    ZoyaCyberJarvisManager.setAntiTheftGuard(context, false)
+                                }
+                                if (isHandWaveMagicActive) {
+                                    ZoyaCyberJarvisManager.setHandWaveMagicMode(context, false)
+                                }
+                                Toast.makeText(context, "Sensor Guards Disarmed", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("home_cyber_guard_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val labelText = buildString {
+                                if (isAntiTheftArmed) append("Anti-Theft Motion Guard ARMED")
+                                if (isAntiTheftArmed && isHandWaveMagicActive) append(" • ")
+                                if (isHandWaveMagicActive) append("Hand-Wave Torch ON")
+                            }
+                            Text(
+                                text = "$labelText • Tap to Off",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "DISARM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SkyGlowLight,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -993,6 +1046,124 @@ fun ZoyaScreen(
                 }
             }
         )
+    }
+
+    fakeCallState?.let { callState ->
+        Surface(
+            color = ObsidianDeep.copy(alpha = 0.98f),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("fake_incoming_call_overlay")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 28.dp, vertical = 36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (callState.isAnswered) "Call in Progress • 00:14" else "Incoming Call...",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = EmeraldGlow
+                    )
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Surface(
+                        color = SkyGlowPrimary.copy(alpha = 0.22f),
+                        shape = CircleShape,
+                        border = BorderStroke(2.dp, SkyGlowLight.copy(alpha = 0.6f)),
+                        modifier = Modifier.size(96.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = "Caller Avatar",
+                                tint = PearlWhite,
+                                modifier = Modifier.size(48.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Text(
+                        text = callState.callerName,
+                        style = MaterialTheme.typography.displayMedium,
+                        color = PearlWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = callState.callerNumber,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = SilverMuted
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(
+                            color = CrimsonSoft,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .clickable { ZoyaCyberJarvisManager.dismissFakeIncomingCall() }
+                                .testTag("fake_call_decline_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = "Decline Call",
+                                    tint = PearlWhite,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (callState.isAnswered) "End Call" else "Decline",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PearlWhite
+                        )
+                    }
+
+                    if (!callState.isAnswered) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Surface(
+                                color = EmeraldGlow,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .clickable { ZoyaCyberJarvisManager.answerFakeIncomingCall() }
+                                    .testTag("fake_call_answer_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = "Answer Call",
+                                        tint = ObsidianDeep,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Answer",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2007,9 +2178,26 @@ private fun ToolsTabContent(
 ) {
     val tools = remember {
         listOf(
+            QuickToolAction("JARVIS VIP Boss Briefing", "Time, battery, RAM, khoroch ও security report এক কথায়", "Zoya, JARVIS Boss Briefing dao", Icons.Rounded.AutoAwesome),
             QuickToolAction("Live Screen Share", "Zoya apnar mobile-er pora screen dekhbe", "Screen share on koro", Icons.Rounded.ScreenShare),
+            QuickToolAction("Voice Auto-Typing Anywhere", "WhatsApp, FB, Chrome-er যেকোনো বক্সে মুখে বলে টাইপ", "Box-e type koro Assalamu Alaikum kemon achen", Icons.AutoMirrored.Rounded.Send),
             QuickToolAction("Hands-Free Auto Scroll", "Voice diye Reels, TikTok, FB scroll ও Back/Home control", "Screen niche scroll koro", Icons.Rounded.SwipeVertical),
+            QuickToolAction("Double-Tap Like & Screen Lock", "Voice দিয়ে Reels-এ Like দাও বা স্ক্রিন লক করো", "Ei video-te double tap like dao", Icons.Rounded.Favorite),
             QuickToolAction("Voice Selfie & Camera", "3 second countdown diye auto selfie তোলো", "Ekta selfie tolo", Icons.Rounded.CameraAlt),
+            QuickToolAction("Hands-Free Call Answer/Reject", "মুখে বলেই Incoming Call রিসিভ বা স্পিকার অন করো", "Speaker on kore call receive koro", Icons.Rounded.Call),
+            QuickToolAction("Media Player Control", "Gaan বা ভিডিও Pause, Play, Next বা Previous করো", "Gaan pause koro", Icons.Rounded.MusicNote),
+            QuickToolAction("Daily Expense & Hisab Khata", "প্রতিদিনের খরচের হিসাব রাখো ও মোট হিসাব জানো", "Ajker mot khoroch koto hoyeche hisab bolo", Icons.Rounded.CalendarToday),
+            QuickToolAction("Anti-Theft Motion Security", "কেউ পকেট বা চার্জার থেকে ফোন ধরলেই সাইরেন বাজবে", "Anti-theft motion security guard on koro", Icons.Rounded.Lock),
+            QuickToolAction("Cyber System Radar & Booster", "RAM, Storage, CPU তাপমাত্রা ও Wi-Fi স্পিড চেক ও বুস্ট", "Phone-er full cyber system report dao aar boost koro", Icons.Rounded.GraphicEq),
+            QuickToolAction("Stealth Blackout Mode", "১ সেকেন্ডে ব্রাইটনেস ১% ও মিউট করে সিক্রেট মোড", "Stealth blackout mode on koro", Icons.Rounded.Bedtime),
+            QuickToolAction("Escape Fake Incoming Call", "৫ সেকেন্ড পর আসল রিংটোনসহ ফেইক ইনকামিং কল আসবে", "5 second por Boss Office theke ekta fake call dao", Icons.Rounded.Call),
+            QuickToolAction("Hand-Wave Sensor Magic", "ফোন না ছুঁয়ে উপর দিয়ে হাত নাড়লেই ফ্ল্যাশলাইট জ্বলবে", "Hand wave magic mode on koro", Icons.Rounded.FlashlightOn),
+            QuickToolAction("Cyber Voice FX & DJ Mode", "Robot, Anime বা Deep Boss গলায় কথা ও মিমিক্রি", "Robot voice-e bolo I am Zoya Cyber Assistant", Icons.Rounded.GraphicEq),
+            QuickToolAction("Currency & Math Converter", "Dollar, Riyal, Dirham, Euro থেকে বাংলাদেশি টাকায় হিসাব", "100 Dollar aar 500 Saudi Riyal-e koto Bangladeshi Taka hoy bolo", Icons.Rounded.AutoAwesome),
+            QuickToolAction("Smart Busy Auto-Reply Mode", "ঘুমানোর বা ব্যস্ত থাকার সময় অটো রিপ্লাই মোড", "Busy auto reply mode on koro", Icons.AutoMirrored.Rounded.Chat),
+            QuickToolAction("Screen Highlight & Clipboard Genie", "স্ক্রিনের লেখা বা কপি করা লিংক মেমোরিতে সেভ করো", "Clipboard-e ki copy kora ache poro", Icons.Rounded.Translate),
+            QuickToolAction("Secret Voice Vault & Time Capsule", "গোপন পাসওয়ার্ড বা ডায়েরি ভল্টে সেভ করে রাখো", "Amar secret vault-e ki ki save ache bolo", Icons.Rounded.Key),
+            QuickToolAction("Emergency Danger SOS", "বিপদে পড়লে এক কথায় SOS সাইরেন ও ইমার্জেন্সি অ্যালার্ট", "Zoya Emergency SOS", Icons.Rounded.NotificationsActive),
             QuickToolAction("Find My Phone Siren", "Flashlight জ্বালিয়ে full volume-e alarm বাজাবে", "Zoya tumi kothay? Find my phone", Icons.Rounded.NotificationsActive),
             QuickToolAction("Live Weather & Rain Alert", "Ajker live tapmatra ও brishtir khobor", "Ajker abohawa kemon aar brishti hobe ki na bolo", Icons.Rounded.Cloud),
             QuickToolAction("Screen Reader & Translator", "Screen-er lekha Bangla-y onubad kore porbe", "Screen-e ki lekha ache banglay translate kore poro", Icons.Rounded.Translate),
@@ -2017,13 +2205,7 @@ private fun ToolsTabContent(
             QuickToolAction("Namaz & Prayer Schedule", "Ajker 5 Waqt Namaz ও Iftar-er somoy", "Ajker namajer somoy bolo", Icons.Rounded.CalendarToday),
             QuickToolAction("Voice Reminder & Alarm", "Voice diye reminder ও alarm set koro", "10 minute por pani khawar reminder set koro", Icons.Rounded.Timer),
             QuickToolAction("Battery & Charging Alert", "Battery charge ও temperature check koro", "Amar phone-e charge koto ache bolo", Icons.Rounded.BatteryChargingFull),
-            QuickToolAction("Good Night Routine", "Ek kothay brightness, volume ও alarm set", "Good Night routine chalu koro", Icons.Rounded.Bedtime),
-            QuickToolAction("Call Contact", "Call a contact", "Open phone dialer", Icons.Rounded.Call),
-            QuickToolAction("WhatsApp", "Send a quick message", "Open WhatsApp", Icons.AutoMirrored.Rounded.Chat),
-            QuickToolAction("YouTube", "Search & watch videos", "Open YouTube", Icons.Rounded.PlayArrow),
-            QuickToolAction("Torch", "Toggle camera flashlight", "Turn on torch", Icons.Rounded.FlashlightOn),
-            QuickToolAction("Volume", "Adjust media level", "Set volume to 70 percent", Icons.AutoMirrored.Rounded.VolumeUp),
-            QuickToolAction("Notifications", "Pull down shade", "Open notification panel", Icons.Rounded.NotificationsActive)
+            QuickToolAction("Good Night Routine", "Ek kothay brightness, volume ও alarm set", "Good Night routine chalu koro", Icons.Rounded.Bedtime)
         )
     }
 
