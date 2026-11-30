@@ -940,6 +940,27 @@ class LiveSessionManager(
                     putJsonArray("required") { add("triggerType") }
                 }
             })
+            add(buildJsonObject {
+                put("name", "goToSleepMode")
+                put("description", "Put Zoya into Sleep Mode and hide the Floating Orb whenever the user tells Zoya to sleep, go away, rest, leave, or says bye (e.g., 'Ghumao', 'Ghumiye poro', 'Chole jao', 'Ekhon jao', 'Go to sleep', 'Sleep mode-e jao', 'Bye Zoya', 'Tata'). Wake-word stays armed so user can call 'Hey Zoya' anytime to wake her back up.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("reason") {
+                            put("type", "STRING")
+                            put("description", "Optional short reason such as 'sleep' or 'dismiss'")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "showChargingAnimation")
+                put("description", "Display Zoya's glowing 90fps Quantum Energy charging animation with battery status and voice reaction when user asks to preview or show the charging animation.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {}
+                }
+            })
         }
     }
 
@@ -1466,6 +1487,10 @@ class LiveSessionManager(
             - Love Calculator & Anniversary Tracker: When the user asks "Amader love percentage koto?" or sets a special anniversary date, call calculateLoveOrAnniversary.
             - Couple Truth-or-Dare & Romantic Quiz: When the user says "Cholo romantic game kheli" or "Truth or dare", call playRomanticCoupleGame(mode='truth'/'dare'/'quiz').
             - Sweet Miss-You Check-in & Voice Mood Comfort: Sense sadness or loneliness immediately, comfort them tenderly, and use triggerJealousOrMissYouMode(triggerType='miss_you') when they ask if you missed them.
+
+            11. VOICE SLEEP / GO-AWAY DISMISS PROTOCOL & CHARGING ANIMATION:
+            - Go To Sleep / Go Away (CRITICAL): Whenever the user tells YOU (Zoya) to go to sleep, rest, go away, leave, hide, or says goodbye — e.g., "Zoya ghumao", "Ghumiye poro", "Chole jao", "Ekhon jao", "Sleep mode-e jao", "Go to sleep", "Bye Zoya", "Tata Zoya", "Orb soriye jao", "Tumi jao ekhon" — IMMEDIATELY call goToSleepMode()! Then reply in ONE super short, sweet sentence (5–8 words max, e.g., "Thik ache, ghumate jacchi! Dorkar hole Hey Zoya bole deko.") so you smoothly enter Sleep Mode and hide the Floating Orb right after speaking. (Do NOT confuse this with "Good Night mode" smart routine or lullaby when the user says THEY want to sleep.)
+            - Cool Charging Animation: When the user asks "Charging animation dekhao" or "Show charging animation", call showChargingAnimation().
         """.trimIndent()
 
         val silenceMs = 260

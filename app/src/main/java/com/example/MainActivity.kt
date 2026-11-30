@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ZoyaOverlayManager.onAppForegroundChanged(this, inForeground = true)
+        com.example.overlay.ZoyaChargingAnimationManager.registerForegroundMonitor(this)
     }
 
     override fun onResume() {
@@ -128,6 +129,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        com.example.overlay.ZoyaChargingAnimationManager.unregisterForegroundMonitor(this)
         if (!isChangingConfigurations) {
             ZoyaOverlayManager.onAppForegroundChanged(this, inForeground = false)
         }

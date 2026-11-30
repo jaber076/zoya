@@ -117,21 +117,33 @@ object ZoyaOnboardingPrefs {
     }
 }
 
+private data class OnboardingVoiceScript(
+    val banglish: String,
+    val bengali: String,
+    val english: String
+)
+
 private class OnboardingVoiceController(
     private val context: Context,
     private val onSpeakingChanged: (Boolean) -> Unit
 ) {
     var enabled: Boolean = true
 
-    fun speak(cacheKey: String, text: String) {
+    fun warmUp() {
+        VoicePreviewPlayer.warmUpTts(context)
+    }
+
+    fun speak(cacheKey: String, script: OnboardingVoiceScript) {
         if (!enabled) return
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val preferredVoice = prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
         VoicePreviewPlayer.speakGuideText(
             context = context,
             cacheKey = "${preferredVoice}_clean_$cacheKey",
-            spokenText = text,
+            spokenText = script.banglish,
             voiceName = preferredVoice,
+            bengaliText = script.bengali,
+            englishText = script.english,
             onStarted = { onSpeakingChanged(true) },
             onAudioLevel = {},
             onFinished = { onSpeakingChanged(false) }
@@ -144,10 +156,22 @@ private class OnboardingVoiceController(
     }
 }
 
-private fun voiceScriptForStep(step: Int): String = when (step) {
-    1 -> "Welcome to Zoya Assistant! Ami Zoya. Prothome free Gemini API key paste koro, ba chaile ekhon skip-o korte paro."
-    2 -> "Ebar microphone ar phone access allow koro, jeno ami tomar kotha shune sob kaj korte pari."
-    else -> "Last step! Battery ar Floating Orb on kore Start Zoya tap koro."
+private fun voiceScriptForStep(step: Int): OnboardingVoiceScript = when (step) {
+    1 -> OnboardingVoiceScript(
+        banglish = "Welcome to Zoya Assistant! Ami Zoya. Prothome free Gemini API key paste koro, ba chaile ekhon skip-o korte paro.",
+        bengali = "জোয়া অ্যাসিস্ট্যান্টে স্বাগতম! আমি জোয়া। প্রথমে ফ্রি জেমিনি এপিআই কি পেস্ট করো, অথবা চাইলে এখন স্কিপ করেও শুরু করতে পারো।",
+        english = "Welcome to Zoya Assistant! I am Zoya. First, paste your free Gemini API key, or you can skip for now."
+    )
+    2 -> OnboardingVoiceScript(
+        banglish = "Ebar microphone ar phone access allow koro, jeno ami tomar kotha shune sob kaj korte pari.",
+        bengali = "এবার মাইক্রোফোন আর ফোনের পারমিশন অ্যালাউ করো, যেন আমি তোমার কথা শুনে সব কাজ করতে পারি।",
+        english = "Now allow microphone and phone permissions so I can hear you and help with everything."
+    )
+    else -> OnboardingVoiceScript(
+        banglish = "Last step! Battery ar Floating Orb on kore Start Zoya tap koro.",
+        bengali = "শেষ ধাপ! ব্যাটারি আনরেস্ট্রিক্টেড আর ফ্লোটিং অর্ব চালু করে স্টার্ট জোয়া ট্যাপ করো।",
+        english = "Final step! Enable battery unrestricted and floating orb, then tap Start Zoya."
+    )
 }
 
 @Composable
@@ -170,12 +194,13 @@ fun ZoyaOnboardingScreen(
     }
 
     DisposableEffect(voiceController) {
+        voiceController.warmUp()
         onDispose { voiceController.stop() }
     }
 
     LaunchedEffect(currentStep) {
         if (isVoiceEnabled) {
-            delay(if (currentStep == 1) 240L else 140L)
+            delay(if (currentStep == 1) 260L else 140L)
             voiceController.speak("step_$currentStep", voiceScriptForStep(currentStep))
         }
     }

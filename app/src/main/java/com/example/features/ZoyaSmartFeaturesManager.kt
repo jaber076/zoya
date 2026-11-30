@@ -346,28 +346,36 @@ object ZoyaSmartFeaturesManager {
         if (batteryReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
-                if (!isBatteryVoiceAlertEnabled(ctx)) return
-                val service = ZoyaForegroundService.activeService ?: return
-                if (ZoyaForegroundService.currentState != ZoyaState.LISTENING) return
-
                 val now = System.currentTimeMillis()
                 when (intent.action) {
                     Intent.ACTION_POWER_CONNECTED -> {
-                        if (now - lastPowerConnectToggleMs > 8_000L) {
+                        if (now - lastPowerConnectToggleMs > 5_000L) {
                             lastPowerConnectToggleMs = now
-                            val report = getBatteryStatusReport(ctx)
-                            service.sendTextMessage(
-                                "[System Notification]: Charger was just plugged in! ($report). Give a cute, short 1-sentence voice alert to the user confirming the phone is now charging."
-                            )
+                            val animEnabled = com.example.overlay.ZoyaChargingAnimationManager.isEnabled(ctx)
+                            if (animEnabled) {
+                                com.example.overlay.ZoyaChargingAnimationManager.onPowerConnected(ctx)
+                            } else if (isBatteryVoiceAlertEnabled(ctx)) {
+                                val service = ZoyaForegroundService.activeService
+                                if (service != null && ZoyaForegroundService.currentState == ZoyaState.LISTENING) {
+                                    val report = getBatteryStatusReport(ctx)
+                                    service.sendTextMessage(
+                                        "[System Notification]: Charger was just plugged in! ($report). Give a cute, short 1-sentence voice alert to the user confirming the phone is now charging."
+                                    )
+                                }
+                            }
                         }
                     }
                     Intent.ACTION_POWER_DISCONNECTED -> {
-                        if (now - lastPowerConnectToggleMs > 8_000L) {
+                        com.example.overlay.ZoyaChargingAnimationManager.dismiss()
+                        if (isBatteryVoiceAlertEnabled(ctx) && now - lastPowerConnectToggleMs > 8_000L) {
                             lastPowerConnectToggleMs = now
-                            val report = getBatteryStatusReport(ctx)
-                            service.sendTextMessage(
-                                "[System Notification]: Charger was unplugged ($report). Briefly mention it in 1 short sentence."
-                            )
+                            val service = ZoyaForegroundService.activeService
+                            if (service != null && ZoyaForegroundService.currentState == ZoyaState.LISTENING) {
+                                val report = getBatteryStatusReport(ctx)
+                                service.sendTextMessage(
+                                    "[System Notification]: Charger was unplugged ($report). Briefly mention it in 1 short sentence."
+                                )
+                            }
                         }
                     }
                     Intent.ACTION_BATTERY_CHANGED -> {
@@ -380,14 +388,24 @@ object ZoyaSmartFeaturesManager {
 
                         if (pct >= 100 && isCharging && (now - lastFullBatteryAlertMs) > 15 * 60_000L) {
                             lastFullBatteryAlertMs = now
-                            service.sendTextMessage(
-                                "[System Notification]: Phone battery has reached 100% Full Charge! Tell the user warmly to unplug the charger."
-                            )
-                        } else if (pct in 1..20 && !isCharging && (now - lastLowBatteryAlertMs) > 15 * 60_000L) {
+                            if (com.example.overlay.ZoyaChargingAnimationManager.isEnabled(ctx)) {
+                                com.example.overlay.ZoyaChargingAnimationManager.onBatteryFull(ctx)
+                            } else if (isBatteryVoiceAlertEnabled(ctx)) {
+                                val service = ZoyaForegroundService.activeService
+                                if (service != null && ZoyaForegroundService.currentState == ZoyaState.LISTENING) {
+                                    service.sendTextMessage(
+                                        "[System Notification]: Phone battery has reached 100% Full Charge! Tell the user warmly to unplug the charger."
+                                    )
+                                }
+                            }
+                        } else if (pct in 1..20 && !isCharging && isBatteryVoiceAlertEnabled(ctx) && (now - lastLowBatteryAlertMs) > 15 * 60_000L) {
                             lastLowBatteryAlertMs = now
-                            service.sendTextMessage(
-                                "[System Notification]: Phone battery is low ($pct%)! Remind the user kindly to plug in their charger."
-                            )
+                            val service = ZoyaForegroundService.activeService
+                            if (service != null && ZoyaForegroundService.currentState == ZoyaState.LISTENING) {
+                                service.sendTextMessage(
+                                    "[System Notification]: Phone battery is low ($pct%)! Remind the user kindly to plug in their charger."
+                                )
+                            }
                         }
                     }
                 }

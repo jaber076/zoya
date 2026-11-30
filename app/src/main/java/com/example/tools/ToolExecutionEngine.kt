@@ -297,6 +297,20 @@ class ToolExecutionEngine(private val context: Context) {
                     val query = args["query"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing query"
                     removeBrainMemory(query)
                 }
+                "goToSleepMode" -> {
+                    val service = com.example.ZoyaForegroundService.activeService
+                    com.example.overlay.ZoyaOverlayManager.hide()
+                    if (service != null) {
+                        service.scheduleSleepAfterGoodbye(hideOrbImmediately = true, maxWaitMs = 4600L)
+                        "Floating orb hidden and Sleep Mode armed with wake-word ('Hey Zoya' / 'Wake up Zoya' / 'Hey Arohi'). Say one very short sweet goodbye (under 8 words) now, then you will immediately enter sleep mode."
+                    } else {
+                        "Zoya is already sleeping and floating orb is hidden."
+                    }
+                }
+                "showChargingAnimation" -> {
+                    com.example.overlay.ZoyaChargingAnimationManager.showPreview(context)
+                    "Showing Zoya's glowing charging animation right now."
+                }
                 else -> "Error: Tool $name not found."
             }
         } catch (e: Exception) {

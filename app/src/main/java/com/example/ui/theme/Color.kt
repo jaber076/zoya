@@ -2,32 +2,32 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Midnight Indigo & Luminous Sky-Blue Soft-Glass Palette
-val ObsidianDeep = Color(0xFF080D1E)
-val ObsidianSurface = Color(0xFF111833)
-val ObsidianSurfaceVariant = Color(0xFF1A2447)
-val ObsidianElevated = Color(0xFF222E58)
+// Luxury Midnight Obsidian & Luminous Sapphire-Aurora Palette
+val ObsidianDeep = Color(0xFF050814)
+val ObsidianSurface = Color(0xFF0B1124)
+val ObsidianSurfaceVariant = Color(0xFF131B36)
+val ObsidianElevated = Color(0xFF1B264A)
 
-val CardTopHighlight = Color(0xFF25325E)
-val CardBottomShade = Color(0xFF141C3A)
-val DockSurface = Color(0xFF141D3B)
+val CardTopHighlight = Color(0xFF1A2548)
+val CardBottomShade = Color(0xFF0D142B)
+val DockSurface = Color(0xFF0B1125)
 
-val SkyGlowLight = Color(0xFF7CC6FF)
-val SkyGlowPrimary = Color(0xFF3B9BFF)
-val SkyGlowDeep = Color(0xFF1D6CE0)
+val SkyGlowLight = Color(0xFF7CD4FF)
+val SkyGlowPrimary = Color(0xFF3B9EFF)
+val SkyGlowDeep = Color(0xFF1A65E8)
 
-val ChampagneGold = SkyGlowLight
-val ChampagneMuted = SkyGlowPrimary
-val RoseSilk = Color(0xFFEC6B9E)
-val AuroraViolet = Color(0xFF7C8CFF)
-val AuroraTeal = Color(0xFF4FD1C5)
+val ChampagneGold = Color(0xFFF6D28B)
+val ChampagneMuted = Color(0xFFD9AE64)
+val RoseSilk = Color(0xFFF472B6)
+val AuroraViolet = Color(0xFF8B7CFF)
+val AuroraTeal = Color(0xFF2DD4BF)
 val EmeraldGlow = Color(0xFF34D399)
 val AmberWarm = Color(0xFFFBBF24)
-val CrimsonSoft = Color(0xFFF87171)
+val CrimsonSoft = Color(0xFFFB7185)
 
-val PearlWhite = Color(0xFFF4F7FF)
-val SilverMuted = Color(0xFF9AA7CC)
-val HairlineBorder = Color(0x22FFFFFF)
+val PearlWhite = Color(0xFFF6F9FF)
+val SilverMuted = Color(0xFF96A4C8)
+val HairlineBorder = Color(0x28FFFFFF)
 
 // Light fallback tokens
 val IvoryLight = Color(0xFFF6F8FD)

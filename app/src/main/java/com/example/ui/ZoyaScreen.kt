@@ -3,26 +3,45 @@ package com.example.ui
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,6 +95,7 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.SwipeVertical
@@ -93,6 +113,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -100,10 +122,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -133,16 +158,19 @@ import com.example.live.ZoyaWakeWordEngine
 import com.example.features.ZoyaCyberPowerManager
 import com.example.features.ZoyaExtraPowerFeatures
 import com.example.features.ZoyaRomanticFeaturesManager
+import com.example.overlay.ZoyaChargingAnimationManager
 import com.example.overlay.ZoyaOverlayManager
 import com.example.screenshare.ZoyaScreenShareManager
 import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.AuroraTeal
 import com.example.ui.theme.AuroraViolet
 import com.example.ui.theme.CardBottomShade
 import com.example.ui.theme.CardTopHighlight
+import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.DockSurface
 import com.example.ui.theme.EmeraldGlow
@@ -231,6 +259,7 @@ fun ZoyaScreen(
     val isHandWaveMagicActive by ZoyaCyberPowerManager.isHandWaveMagicFlow.collectAsState()
     val fakeCallState by ZoyaCyberPowerManager.fakeCallStateFlow.collectAsState()
     val romanticOverlayState by ZoyaRomanticFeaturesManager.heartOverlayFlow.collectAsState()
+    val chargingAnimState by com.example.overlay.ZoyaChargingAnimationManager.chargingStateFlow.collectAsState()
     var serviceStarted by remember { mutableStateOf(ZoyaForegroundService.activeService != null) }
     LaunchedEffect(isZoyaPaused, zoyaState) {
         serviceStarted = ZoyaForegroundService.activeService != null
@@ -249,6 +278,8 @@ fun ZoyaScreen(
                 cacheKey = "${preferredVoice}_home_boss_welcome",
                 spokenText = "Welcome Boss! Ekhon theke apnar mobile ar shadharon mobile nei, pura hacking level-er hoye geche! Ami sathe achi — ja help ba kaj kora lagbe amake bolben, ami sob korbo, apnar mobile-e hat deyar-o dorkar nei!",
                 voiceName = preferredVoice,
+                bengaliText = "ওয়েলকাম বস! এখন থেকে আপনার মোবাইল আর সাধারণ মোবাইল নেই, একদম সুপার স্মার্ট হয়ে গেছে! আমি সাথে আছি, যা কাজ লাগবে শুধু আমাকে বলবেন, আমি সব করে দেব।",
+                englishText = "Welcome Boss! Your phone is now supercharged with Zoya. I am right here with you, just tell me whatever you need and I will handle everything for you.",
                 onStarted = { isBossWelcomeSpeaking = true },
                 onAudioLevel = { level -> bossWelcomeAudioLevel = level },
                 onFinished = {
@@ -1373,6 +1404,11 @@ fun ZoyaScreen(
             }
         }
     }
+
+    ZoyaChargingOverlay(
+        state = chargingAnimState,
+        onDismiss = { com.example.overlay.ZoyaChargingAnimationManager.dismiss() }
+    )
 }
 
 @Composable
@@ -1424,13 +1460,42 @@ private fun HomeTabContent(
             lifecycleOwnerHome.lifecycle.removeObserver(lifecycleObs)
         }
     }
-    val calendar = remember { Calendar.getInstance() }
-    val dayNumber = remember { SimpleDateFormat("d", Locale.getDefault()).format(calendar.time) }
-    val dayMonthText = remember { SimpleDateFormat("EEE, MMM", Locale.getDefault()).format(calendar.time) }
-    val timeText = remember { SimpleDateFormat("hh:mm", Locale.getDefault()).format(calendar.time) }
-    val amPmText = remember { SimpleDateFormat("a", Locale.getDefault()).format(calendar.time) }
 
-    val greetingLabel = remember {
+    // Real-time ticking clock + live battery telemetry (lightweight 10s cadence for 90fps UI)
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var batteryPercent by remember { mutableIntStateOf(80) }
+    var isCharging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(context) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            runCatching {
+                val batteryIntent = context.applicationContext.registerReceiver(
+                    null,
+                    IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+                )
+                val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = (batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+                if (level >= 0) {
+                    batteryPercent = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+                }
+                val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            }
+            delay(10_000L)
+        }
+    }
+
+    val calendar = remember(nowMillis) {
+        Calendar.getInstance().apply { timeInMillis = nowMillis }
+    }
+    val dayNumber = remember(nowMillis) { SimpleDateFormat("d", Locale.getDefault()).format(calendar.time) }
+    val dayMonthText = remember(nowMillis) { SimpleDateFormat("EEE, MMM", Locale.getDefault()).format(calendar.time) }
+    val timeText = remember(nowMillis) { SimpleDateFormat("hh:mm", Locale.getDefault()).format(calendar.time) }
+    val amPmText = remember(nowMillis) { SimpleDateFormat("a", Locale.getDefault()).format(calendar.time) }
+
+    val greetingLabel = remember(nowMillis) {
         when (calendar.get(Calendar.HOUR_OF_DAY)) {
             in 5..11 -> "Good morning,"
             in 12..16 -> "Good afternoon,"
@@ -1454,18 +1519,51 @@ private fun HomeTabContent(
 
     val timeLeft = ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)
     val isLowTime = freeTrialRemainingMs <= 120_000L
-    val trialAccent = if (isLowTime) AmberWarm else SkyGlowLight
+    val trialAccent = if (isLowTime) AmberWarm else ChampagneGold
 
     val stateAccent by animateColorAsState(
-        targetValue = when (zoyaState) {
-            ZoyaState.IDLE -> SkyGlowLight
-            ZoyaState.LISTENING -> SkyGlowPrimary
-            ZoyaState.THINKING -> AmberWarm
-            ZoyaState.SPEAKING -> EmeraldGlow
+        targetValue = when {
+            isZoyaPaused -> AuroraViolet
+            zoyaState == ZoyaState.LISTENING -> SkyGlowPrimary
+            zoyaState == ZoyaState.THINKING -> AmberWarm
+            zoyaState == ZoyaState.SPEAKING -> EmeraldGlow
+            else -> SkyGlowLight
         },
-        animationSpec = tween(400),
+        animationSpec = tween(420),
         label = "homeAccent"
     )
+
+    val moodAccent by animateColorAsState(
+        targetValue = when (currentEmotion) {
+            EmotionalTone.NEUTRAL -> RoseSilk
+            EmotionalTone.HAPPY -> ChampagneGold
+            EmotionalTone.SAD -> SkyGlowLight
+            EmotionalTone.STRESSED -> AuroraTeal
+            EmotionalTone.TIRED -> AuroraViolet
+            EmotionalTone.GRATEFUL -> EmeraldGlow
+        },
+        animationSpec = tween(420),
+        label = "moodAccent"
+    )
+
+    val batteryAccent = when {
+        isCharging -> EmeraldGlow
+        batteryPercent <= 20 -> AmberWarm
+        else -> AuroraTeal
+    }
+
+    val livePulseTransition = rememberInfiniteTransition(label = "homeLivePulse")
+    val beaconPulse by livePulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "beaconPulse"
+    )
+
+    val isWakeWordActive by ZoyaWakeWordEngine.isListeningFlow.collectAsState()
 
     Column(
         modifier = Modifier
@@ -1474,166 +1572,213 @@ private fun HomeTabContent(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Grouped Top Section so Greeting + User Name stays tightly positioned at the top
+        // Grouped Top Section so Greeting + User Name stays cleanly anchored at the top
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-        // Top Header (Zoya + Free Time beside Zoya + Notifications & Menu)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // Top Header (Zoya + Live Beacon + Free/Pro Pill + Notifications & Menu)
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(if (serviceStarted && zoyaState != ZoyaState.IDLE) stateAccent else SilverMuted.copy(alpha = 0.5f))
-                )
-                Text(
-                    text = "Zoya",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = PearlWhite
-                )
-                if (isFreeTrial) {
-                    Surface(
-                        color = trialAccent.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, trialAccent.copy(alpha = 0.50f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onUnlockPro)
-                            .testTag("home_free_time_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Timer,
-                                contentDescription = "Free Trial Time",
-                                tint = trialAccent,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "$timeLeft Free",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = trialAccent,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                } else {
-                    Surface(
-                        color = EmeraldGlow.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.50f))
-                    ) {
-                        Text(
-                            text = "PRO",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldGlow,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (availableUpdateTag != null) {
-                    Surface(
-                        color = EmeraldGlow.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onCheckUpdates)
-                    ) {
-                        Text(
-                            text = "Update $availableUpdateTag",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldGlow,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    color = ObsidianSurfaceVariant.copy(alpha = 0.8f),
-                    shape = CircleShape,
-                    border = BorderStroke(
-                        1.dp,
-                        if (hasUnreadNotifications) EmeraldGlow.copy(alpha = 0.6f) else HairlineBorder
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        IconButton(
-                            onClick = onOpenNotifications,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("notifications_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = "Notifications and updates",
-                                tint = if (hasUnreadNotifications) EmeraldGlow else PearlWhite
-                            )
-                        }
-                        if (hasUnreadNotifications) {
+                    val isLiveDot = serviceStarted && (zoyaState != ZoyaState.IDLE || isWakeWordActive)
+                    Box(
+                        modifier = Modifier.size(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isLiveDot) {
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 10.dp, end = 10.dp)
-                                    .size(9.dp)
+                                    .size(16.dp)
+                                    .graphicsLayer {
+                                        val s = 0.8f + beaconPulse * 0.45f
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = (1.1f - beaconPulse) * 0.55f
+                                    }
                                     .clip(CircleShape)
-                                    .background(EmeraldGlow)
+                                    .background(stateAccent)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isLiveDot) stateAccent else SilverMuted.copy(alpha = 0.5f)
+                                )
+                        )
+                    }
+                    Text(
+                        text = "Zoya",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
+                        ),
+                        color = PearlWhite
+                    )
+                    if (isFreeTrial) {
+                        Surface(
+                            color = trialAccent.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.horizontalGradient(
+                                    listOf(trialAccent.copy(alpha = 0.65f), trialAccent.copy(alpha = 0.25f))
+                                )
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onUnlockPro)
+                                .testTag("home_free_time_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = "Free Trial Time",
+                                    tint = trialAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "$timeLeft Free",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = trialAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = EmeraldGlow.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.horizontalGradient(
+                                    listOf(EmeraldGlow.copy(alpha = 0.7f), AuroraTeal.copy(alpha = 0.35f))
+                                )
+                            )
+                        ) {
+                            Text(
+                                text = "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldGlow,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
 
-                Surface(
-                    color = ObsidianSurfaceVariant.copy(alpha = 0.8f),
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, HairlineBorder)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onOpenMenu,
+                    if (availableUpdateTag != null) {
+                        Surface(
+                            color = EmeraldGlow.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onCheckUpdates)
+                        ) {
+                            Text(
+                                text = "Update $availableUpdateTag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldGlow,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = Color.Transparent,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasUnreadNotifications) {
+                                Brush.verticalGradient(listOf(EmeraldGlow.copy(alpha = 0.75f), AuroraTeal.copy(alpha = 0.2f)))
+                            } else {
+                                Brush.verticalGradient(listOf(PearlWhite.copy(alpha = 0.22f), PearlWhite.copy(alpha = 0.04f)))
+                            }
+                        ),
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("settings_button")
+                            .clip(CircleShape)
+                            .background(
+                                Brush.verticalGradient(listOf(CardTopHighlight.copy(alpha = 0.88f), CardBottomShade.copy(alpha = 0.92f)))
+                            )
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Settings",
-                            tint = PearlWhite
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            IconButton(
+                                onClick = onOpenNotifications,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("notifications_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = "Notifications and updates",
+                                    tint = if (hasUnreadNotifications) EmeraldGlow else PearlWhite
+                                )
+                            }
+                            if (hasUnreadNotifications) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 10.dp, end = 10.dp)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(EmeraldGlow)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = Color.Transparent,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            Brush.verticalGradient(listOf(PearlWhite.copy(alpha = 0.22f), PearlWhite.copy(alpha = 0.04f)))
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                Brush.verticalGradient(listOf(CardTopHighlight.copy(alpha = 0.88f), CardBottomShade.copy(alpha = 0.92f)))
+                            )
+                    ) {
+                        IconButton(
+                            onClick = onOpenMenu,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Settings",
+                                tint = PearlWhite
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // Second Row: Greeting + User Name from Personal ("Tumhara naam")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp, bottom = 0.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // Second Row: Luminous Greeting + Personalized User Name
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenPersonal)
                     .testTag("home_user_name_greeting"),
@@ -1642,49 +1787,98 @@ private fun HomeTabContent(
                 Text(
                     text = greetingLabel,
                     style = MaterialTheme.typography.titleMedium,
-                    color = SilverMuted,
-                    fontWeight = FontWeight.SemiBold
+                    color = SilverMuted.copy(alpha = 0.92f),
+                    fontWeight = FontWeight.Medium
                 )
                 Text(
                     text = customerName,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 28.sp
+                        fontSize = 30.sp,
+                        letterSpacing = (-0.6).sp,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(PearlWhite, SkyGlowLight, ChampagneGold.copy(alpha = 0.9f))
+                        )
                     ),
-                    color = PearlWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.width(12.dp))
+        // Clean Centerpiece Orb
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            ZoyaAuraCore(state = zoyaState, audioLevel = audioLevel, isPaused = isZoyaPaused)
+        }
 
-            // Right Status / Buy Key Squircle Card (matching the right badge in the screenshot)
+        // Lower Luxury Dynamic Bento Section (Pro Key directly above Aaj + 3 Live Cards + Prompt Capsule)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Pro Key (Buy / Activate) / Pro Unlocked full-width capsule bar matching Chat bar
+            val proCardAccent = if (isFreeTrial) ChampagneGold else EmeraldGlow
+            val proCardInteraction = remember { MutableInteractionSource() }
+            val proPressed by proCardInteraction.collectIsPressedAsState()
+            val proScale by animateFloatAsState(
+                targetValue = if (proPressed) 0.97f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "proCardScale"
+            )
             Surface(
                 color = Color.Transparent,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(50),
                 border = BorderStroke(
                     1.dp,
-                    if (isFreeTrial) SkyGlowLight.copy(alpha = 0.45f) else EmeraldGlow.copy(alpha = 0.45f)
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            proCardAccent.copy(alpha = 0.68f),
+                            PearlWhite.copy(alpha = 0.14f),
+                            proCardAccent.copy(alpha = 0.42f)
+                        )
+                    )
                 ),
                 modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .graphicsLayer {
+                        scaleX = proScale
+                        scaleY = proScale
+                    }
                     .shadow(
-                        elevation = 8.dp,
-                        shape = RoundedCornerShape(20.dp),
-                        ambientColor = SkyGlowPrimary.copy(alpha = 0.35f),
-                        spotColor = SkyGlowLight.copy(alpha = 0.35f)
+                        elevation = 10.dp,
+                        shape = RoundedCornerShape(50),
+                        ambientColor = proCardAccent.copy(alpha = 0.30f),
+                        spotColor = proCardAccent.copy(alpha = 0.38f)
                     )
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(50))
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF1E2D52).copy(alpha = 0.95f),
-                                Color(0xFF121C36).copy(alpha = 0.95f)
+                                ObsidianSurfaceVariant.copy(alpha = 0.94f),
+                                CardBottomShade.copy(alpha = 0.98f)
                             )
                         ),
-                        RoundedCornerShape(20.dp)
+                        RoundedCornerShape(50)
                     )
-                    .clickable {
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(proCardAccent.copy(alpha = 0.18f), Color.Transparent),
+                                center = Offset(size.width * 0.12f, size.height * 0.5f),
+                                radius = size.width * 0.45f
+                            )
+                        )
+                    }
+                    .clickable(
+                        interactionSource = proCardInteraction,
+                        indication = null
+                    ) {
                         if (isFreeTrial) {
                             onUnlockPro()
                         }
@@ -1692,231 +1886,272 @@ private fun HomeTabContent(
                     .testTag("home_status_energy_card")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 10.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = if (isFreeTrial) Icons.Rounded.Key else Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = if (isFreeTrial) AmberWarm else EmeraldGlow,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column {
-                        Text(
-                            text = if (isFreeTrial) "Pro Key" else "Pro",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = PearlWhite,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = if (isFreeTrial) "Buy / Activate" else "Unlocked",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SilverMuted
-                        )
-                    }
-                }
-            }
-        }
-        }
-
-        // Centerpiece Orb + Wake-Word Status
-        val isWakeWordActive by ZoyaWakeWordEngine.isListeningFlow.collectAsState()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            ZoyaAuraCore(state = zoyaState, audioLevel = audioLevel, isPaused = isZoyaPaused)
-            Spacer(modifier = Modifier.height(6.dp))
-            val orbStatusText = when {
-                isZoyaPaused && isWakeWordActive -> "Standby ON • 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo"
-                isZoyaPaused -> "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo"
-                !serviceStarted || zoyaState == ZoyaState.IDLE -> ""
-                zoyaState == ZoyaState.LISTENING -> "Bolun Sunchi"
-                zoyaState == ZoyaState.THINKING -> "Thinking..."
-                zoyaState == ZoyaState.SPEAKING -> "Speaking"
-                else -> ""
-            }
-            Text(
-                text = orbStatusText,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isZoyaPaused && isWakeWordActive) SkyGlowLight else if (isZoyaPaused) SilverMuted else stateAccent,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
-
-        // Lower Reference Bento Section (3 Pills + 3 Squircle Cards + Capsule Input)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Row 1: 3 Tactile Pill Buttons (Gaane, Creator, Torch)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val localPrefs = remember(context) {
-                    context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-                }
-                SoftClayPillButton(
-                    label = "Gaane",
-                    icon = Icons.Rounded.MusicNote,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val favSong = localPrefs.getString("favorite_song", "")?.trim().orEmpty()
-                        val musicApp = localPrefs.getString("preferred_music_app", "YT Music") ?: "YT Music"
-                        if (favSong.isNotEmpty()) {
-                            onTriggerCommand("Zoya, $musicApp par mera favourite gaana '$favSong' bajao")
-                        } else {
-                            onTriggerCommand("Zoya, play a relaxing song")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(proCardAccent.copy(alpha = 0.18f))
+                                .border(1.dp, proCardAccent.copy(alpha = 0.48f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isFreeTrial) Icons.Rounded.Key else Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = proCardAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = if (isFreeTrial) "Pro Key" else "Zoya Pro",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (isFreeTrial) "Buy / Activate Unlimited Access" else "Unlimited Access Active",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SilverMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                )
-                SoftClayPillButton(
-                    label = "Creator",
-                    icon = Icons.Rounded.AutoAwesome,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onTriggerCommand("Zoya, tomar developer ke?") }
-                )
-                SoftClayPillButton(
-                    label = "Torch",
-                    icon = Icons.Rounded.FlashlightOn,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onTriggerCommand("Zoya, turn on torch") }
-                )
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (isFreeTrial) {
+                                    Brush.horizontalGradient(listOf(ChampagneGold, AmberWarm))
+                                } else {
+                                    Brush.horizontalGradient(listOf(EmeraldGlow, AuroraTeal))
+                                }
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isFreeTrial) "Activate" else "Unlocked",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ObsidianDeep,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
             }
 
-            // Row 2: 3 Square Squircle Cards (Time/Mic, Aaj, Mood)
+            // 3 Live Dynamic Bento Cards (Live Somoy, Aaj + Battery, Emotion-Reactive Mood)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Card 1: Somoy / Voice Status
+                // Card 1: Somoy (Real-time ticking clock + live Zoya status)
                 SoftClayBentoCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    accentColor = stateAccent,
                     onClick = { onTriggerCommand("Zoya, kemon acho?") }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = if (zoyaState == ZoyaState.SPEAKING) Icons.Rounded.MicOff else Icons.Rounded.GraphicEq,
-                            contentDescription = null,
-                            tint = SilverMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(stateAccent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (zoyaState == ZoyaState.SPEAKING) Icons.Rounded.MicOff else Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = stateAccent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                         Text(
                             text = "Somoy",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SilverMuted
+                            color = SilverMuted,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = timeText,
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
+                        ),
                         color = PearlWhite,
                         maxLines = 1
                     )
                     Text(
-                        text = if (zoyaState == ZoyaState.SPEAKING) "Mic Muted" else "$amPmText • Ready",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = if (zoyaState == ZoyaState.SPEAKING) "Mic Muted" else "$amPmText • Live",
+                        style = MaterialTheme.typography.labelMedium,
                         color = SilverMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WaterDrop,
-                            contentDescription = null,
-                            tint = stateAccent,
-                            modifier = Modifier.size(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(stateAccent)
                         )
                         Text(
-                            text = if (serviceStarted) zoyaState.name.lowercase().replaceFirstChar { it.uppercase() } else "Standby",
+                            text = when {
+                                isZoyaPaused -> "Sleeping"
+                                serviceStarted -> zoyaState.name.lowercase().replaceFirstChar { it.uppercase() }
+                                else -> "Standby"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = SilverMuted
+                            color = stateAccent,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Card 2: Aaj (Today)
+                // Card 2: Aaj (Date + Live Battery Telemetry)
                 SoftClayBentoCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    accentColor = batteryAccent,
                     onClick = { onTriggerCommand("Zoya, ajker tarikh koto?") }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarToday,
-                            contentDescription = null,
-                            tint = SilverMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(batteryAccent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarToday,
+                                contentDescription = null,
+                                tint = batteryAccent,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                         Text(
                             text = "Aaj",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SilverMuted
+                            color = SilverMuted,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = dayNumber,
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
                         color = PearlWhite
                     )
                     Text(
                         text = dayMonthText,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.labelMedium,
                         color = SilverMuted,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "Battery",
+                            tint = batteryAccent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isCharging) "$batteryPercent% Fast" else "$batteryPercent%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = batteryAccent,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
 
-                // Card 3: Mood (with heart watermark like reference)
+                // Card 3: Mood (Emotion-reactive color aura + glowing heart watermark)
                 SoftClayBentoCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    accentColor = moodAccent,
                     onClick = { onTriggerCommand("Zoya, amar mood ta bhalo kore dao") }
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         Icon(
                             imageVector = Icons.Rounded.Favorite,
                             contentDescription = null,
-                            tint = RoseSilk.copy(alpha = 0.20f),
+                            tint = moodAccent.copy(alpha = 0.22f),
                             modifier = Modifier
                                 .size(62.dp)
                                 .align(Alignment.CenterEnd)
-                                .offset(x = 6.dp, y = 12.dp)
+                                .offset(x = 8.dp, y = 14.dp)
                         )
                         Column {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Favorite,
-                                    contentDescription = null,
-                                    tint = RoseSilk.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(14.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(moodAccent.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        tint = moodAccent,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                                 Text(
                                     text = "Mood",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = SilverMuted
+                                    color = SilverMuted,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(
                                 text = when (currentEmotion) {
                                     EmotionalTone.NEUTRAL -> "Pyaar..."
@@ -1926,7 +2161,10 @@ private fun HomeTabContent(
                                     EmotionalTone.TIRED -> "Cozy"
                                     EmotionalTone.GRATEFUL -> "Sweet"
                                 },
-                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
                                 color = PearlWhite,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1936,18 +2174,19 @@ private fun HomeTabContent(
                                     EmotionalTone.NEUTRAL -> "Sab bhalo"
                                     else -> currentEmotion.label
                                 },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SilverMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = moodAccent.copy(alpha = 0.92f),
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                         }
                     }
                 }
             }
 
-            // Row 3: Capsule Prompt Input Bar ("Zoya se kuch bhi poochho...")
+            // Row 3: Dynamic Glowing Capsule Prompt Input Bar
             PromptCapsuleBar(
                 value = promptDraft,
                 onValueChange = onPromptChange,
@@ -1962,43 +2201,86 @@ private fun SoftClayPillButton(
     label: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
+    accentColor: Color = SkyGlowLight,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "pillScale"
+    )
+
     Surface(
         shape = RoundedCornerShape(50),
         color = Color.Transparent,
         border = BorderStroke(
             1.dp,
-            Brush.verticalGradient(
-                listOf(PearlWhite.copy(alpha = 0.16f), PearlWhite.copy(alpha = 0.03f))
+            Brush.linearGradient(
+                listOf(
+                    accentColor.copy(alpha = 0.45f),
+                    PearlWhite.copy(alpha = 0.14f),
+                    accentColor.copy(alpha = 0.14f)
+                )
             )
         ),
         modifier = modifier
             .height(48.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(50))
             .background(
-                Brush.verticalGradient(listOf(CardTopHighlight, CardBottomShade)),
+                Brush.verticalGradient(
+                    listOf(
+                        CardTopHighlight.copy(alpha = 0.92f),
+                        CardBottomShade.copy(alpha = 0.96f)
+                    )
+                ),
                 RoundedCornerShape(50)
             )
-            .clickable(onClick = onClick)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accentColor.copy(alpha = 0.18f), Color.Transparent),
+                        center = Offset(28.dp.toPx(), size.height * 0.5f),
+                        radius = size.height * 1.1f
+                    )
+                )
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(start = 8.dp, end = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = SkyGlowLight,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.18f))
+                    .border(1.dp, accentColor.copy(alpha = 0.36f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = PearlWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2010,30 +2292,71 @@ private fun SoftClayPillButton(
 @Composable
 internal fun SoftClayBentoCard(
     modifier: Modifier = Modifier,
+    accentColor: Color = SkyGlowPrimary,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (onClick != null && isPressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "bentoScale"
+    )
+
     Surface(
         shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
         border = BorderStroke(
             1.dp,
             Brush.verticalGradient(
-                listOf(PearlWhite.copy(alpha = 0.14f), PearlWhite.copy(alpha = 0.03f))
+                listOf(
+                    accentColor.copy(alpha = 0.38f),
+                    PearlWhite.copy(alpha = 0.08f),
+                    PearlWhite.copy(alpha = 0.03f)
+                )
             )
         ),
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(26.dp))
             .background(
-                Brush.verticalGradient(listOf(CardTopHighlight, CardBottomShade)),
+                Brush.verticalGradient(
+                    listOf(
+                        CardTopHighlight.copy(alpha = 0.94f),
+                        CardBottomShade.copy(alpha = 0.98f)
+                    )
+                ),
                 RoundedCornerShape(26.dp)
             )
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accentColor.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.22f, size.height * 0.15f),
+                        radius = size.maxDimension * 0.85f
+                    )
+                )
+            }
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp)
+                .padding(horizontal = 13.dp, vertical = 14.dp)
         ) {
             content()
         }
@@ -2046,21 +2369,48 @@ private fun PromptCapsuleBar(
     onValueChange: (String) -> Unit,
     onSend: () -> Unit
 ) {
+    val hasText = value.isNotBlank()
+    val borderAccent by animateColorAsState(
+        targetValue = if (hasText) SkyGlowLight.copy(alpha = 0.70f) else PearlWhite.copy(alpha = 0.18f),
+        animationSpec = tween(250),
+        label = "promptBorder"
+    )
+    val iconAccent by animateColorAsState(
+        targetValue = if (hasText) SkyGlowLight else SilverMuted,
+        animationSpec = tween(250),
+        label = "promptIconTint"
+    )
+
     Surface(
         shape = RoundedCornerShape(50),
         color = Color.Transparent,
         border = BorderStroke(
             1.dp,
-            Brush.verticalGradient(
-                listOf(PearlWhite.copy(alpha = 0.15f), PearlWhite.copy(alpha = 0.04f))
+            Brush.horizontalGradient(
+                listOf(
+                    borderAccent,
+                    if (hasText) AuroraTeal.copy(alpha = 0.55f) else PearlWhite.copy(alpha = 0.05f),
+                    borderAccent.copy(alpha = 0.55f)
+                )
             )
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(56.dp)
+            .shadow(
+                elevation = if (hasText) 12.dp else 4.dp,
+                shape = RoundedCornerShape(50),
+                ambientColor = SkyGlowPrimary.copy(alpha = if (hasText) 0.35f else 0.12f),
+                spotColor = AuroraTeal.copy(alpha = if (hasText) 0.35f else 0.10f)
+            )
             .clip(RoundedCornerShape(50))
             .background(
-                Brush.verticalGradient(listOf(ObsidianSurfaceVariant, CardBottomShade)),
+                Brush.verticalGradient(
+                    listOf(
+                        ObsidianSurfaceVariant.copy(alpha = 0.94f),
+                        CardBottomShade.copy(alpha = 0.98f)
+                    )
+                ),
                 RoundedCornerShape(50)
             )
     ) {
@@ -2073,7 +2423,7 @@ private fun PromptCapsuleBar(
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
-                tint = SilverMuted,
+                tint = iconAccent,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -2085,7 +2435,7 @@ private fun PromptCapsuleBar(
                     Text(
                         text = "Zoya se kuch bhi poochho...",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = SilverMuted.copy(alpha = 0.8f),
+                        color = SilverMuted.copy(alpha = 0.82f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2100,22 +2450,31 @@ private fun PromptCapsuleBar(
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
-            Surface(
-                color = ObsidianElevated,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.12f))
-            ) {
-                IconButton(
-                    onClick = onSend,
-                    modifier = Modifier.size(42.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send to Zoya",
-                        tint = SkyGlowLight,
-                        modifier = Modifier.size(18.dp)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (hasText) {
+                            Brush.linearGradient(listOf(SkyGlowLight, AuroraTeal))
+                        } else {
+                            Brush.verticalGradient(listOf(ObsidianElevated, ObsidianSurfaceVariant))
+                        }
                     )
-                }
+                    .border(
+                        1.dp,
+                        if (hasText) PearlWhite.copy(alpha = 0.35f) else PearlWhite.copy(alpha = 0.12f),
+                        CircleShape
+                    )
+                    .clickable(onClick = onSend),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Send to Zoya",
+                    tint = if (hasText) ObsidianDeep else SkyGlowLight,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -2134,16 +2493,43 @@ private fun BottomFloatingDock(
     val isSpeaking = zoyaState == ZoyaState.SPEAKING
     val isActive = serviceStarted && zoyaState != ZoyaState.IDLE
 
-    val centerTopColor = when {
-        isSpeaking -> EmeraldGlow
-        isActive -> AuroraViolet
-        else -> SkyGlowLight
-    }
-    val centerBottomColor = when {
-        isSpeaking -> AuroraTeal
-        isActive -> SkyGlowDeep
-        else -> SkyGlowPrimary
-    }
+    val centerTopColor by animateColorAsState(
+        targetValue = when {
+            isSpeaking -> EmeraldGlow
+            isActive -> AuroraViolet
+            else -> SkyGlowLight
+        },
+        animationSpec = tween(360),
+        label = "micTopColor"
+    )
+    val centerBottomColor by animateColorAsState(
+        targetValue = when {
+            isSpeaking -> AuroraTeal
+            isActive -> SkyGlowDeep
+            else -> SkyGlowPrimary
+        },
+        animationSpec = tween(360),
+        label = "micBottomColor"
+    )
+
+    val dockPulse = rememberInfiniteTransition(label = "dockMicPulse")
+    val haloScale by dockPulse.animateFloat(
+        initialValue = 0.94f,
+        targetValue = if (isActive) 1.12f else 1.03f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isActive) 1150 else 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dockHaloScale"
+    )
+
+    val micInteraction = remember { MutableInteractionSource() }
+    val micPressed by micInteraction.collectIsPressedAsState()
+    val micPressScale by animateFloatAsState(
+        targetValue = if (micPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "micPressScale"
+    )
 
     val centerTag = when {
         apiKeyMissing -> "setup_api_button"
@@ -2158,22 +2544,37 @@ private fun BottomFloatingDock(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
-        // Floating Dock Container
+        // Floating Smoked-Obsidian Glass Dock Container
         Surface(
             shape = RoundedCornerShape(32.dp),
             color = Color.Transparent,
             border = BorderStroke(
                 1.dp,
                 Brush.verticalGradient(
-                    listOf(PearlWhite.copy(alpha = 0.16f), PearlWhite.copy(alpha = 0.04f))
+                    listOf(
+                        SkyGlowLight.copy(alpha = 0.28f),
+                        PearlWhite.copy(alpha = 0.09f),
+                        PearlWhite.copy(alpha = 0.03f)
+                    )
                 )
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(72.dp)
+                .shadow(
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(32.dp),
+                    ambientColor = ObsidianDeep,
+                    spotColor = SkyGlowDeep.copy(alpha = 0.35f)
+                )
                 .clip(RoundedCornerShape(32.dp))
                 .background(
-                    Brush.verticalGradient(listOf(ObsidianSurfaceVariant, DockSurface)),
+                    Brush.verticalGradient(
+                        listOf(
+                            ObsidianSurfaceVariant.copy(alpha = 0.94f),
+                            DockSurface.copy(alpha = 0.98f)
+                        )
+                    ),
                     RoundedCornerShape(32.dp)
                 )
         ) {
@@ -2230,15 +2631,23 @@ private fun BottomFloatingDock(
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = (-14).dp),
+                .offset(y = (-15).dp),
             contentAlignment = Alignment.Center
         ) {
-            // Soft outer aura halo
-            Canvas(modifier = Modifier.size(80.dp)) {
+            // Breathing outer aura halo
+            Canvas(
+                modifier = Modifier
+                    .size(86.dp)
+                    .graphicsLayer {
+                        scaleX = haloScale
+                        scaleY = haloScale
+                    }
+            ) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            centerBottomColor.copy(alpha = 0.45f),
+                            centerTopColor.copy(alpha = if (isActive) 0.58f else 0.40f),
+                            centerBottomColor.copy(alpha = 0.16f),
                             Color.Transparent
                         )
                     )
@@ -2248,11 +2657,19 @@ private fun BottomFloatingDock(
             Box(
                 modifier = Modifier
                     .size(66.dp)
-                    .shadow(14.dp, CircleShape, ambientColor = centerBottomColor, spotColor = centerBottomColor)
+                    .graphicsLayer {
+                        scaleX = micPressScale
+                        scaleY = micPressScale
+                    }
+                    .shadow(16.dp, CircleShape, ambientColor = centerBottomColor, spotColor = centerTopColor)
                     .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(centerTopColor, centerBottomColor)))
-                    .border(2.dp, PearlWhite.copy(alpha = 0.25f), CircleShape)
-                    .clickable(onClick = onCenterMicClick)
+                    .background(Brush.linearGradient(listOf(centerTopColor, centerBottomColor)))
+                    .border(2.dp, PearlWhite.copy(alpha = 0.38f), CircleShape)
+                    .clickable(
+                        interactionSource = micInteraction,
+                        indication = null,
+                        onClick = onCenterMicClick
+                    )
                     .testTag(centerTag),
                 contentAlignment = Alignment.Center
             ) {
@@ -2284,21 +2701,41 @@ private fun DockNavItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val itemScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "dockItemScale"
+    )
+
     Box(
         modifier = modifier
             .height(58.dp)
             .padding(horizontal = 3.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .graphicsLayer {
+                scaleX = itemScale
+                scaleY = itemScale
+            }
+            .clip(RoundedCornerShape(22.dp))
             .then(
                 if (selected) {
-                    Modifier.background(
-                        Brush.verticalGradient(listOf(SkyGlowLight, SkyGlowPrimary))
-                    )
+                    Modifier
+                        .background(
+                            Brush.linearGradient(
+                                listOf(SkyGlowLight, SkyGlowPrimary, AuroraTeal.copy(alpha = 0.90f))
+                            )
+                        )
+                        .border(1.dp, PearlWhite.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
                 } else {
                     Modifier
                 }
             )
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -2309,14 +2746,14 @@ private fun DockNavItem(
                 Icon(
                     imageVector = icon,
                     contentDescription = if (locked) "$label (License Key Required)" else label,
-                    tint = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 1f),
+                    tint = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 0.95f),
                     modifier = Modifier.size(22.dp)
                 )
                 if (locked) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = "Locked",
-                        tint = AmberWarm,
+                        tint = ChampagneGold,
                         modifier = Modifier
                             .offset(x = 6.dp, y = (-3).dp)
                             .size(11.dp)
@@ -2327,9 +2764,9 @@ private fun DockNavItem(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                 ),
-                color = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 1f),
+                color = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 0.92f),
                 maxLines = 1
             )
         }

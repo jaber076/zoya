@@ -100,8 +100,23 @@ class ZoyaForegroundService : Service() {
     @Volatile
     private var hasStartedInitialMode = false
 
+    @Volatile
+    private var pendingSleepAfterSpeech = false
+
+    @Volatile
+    private var sawSpeakingForPendingSleep = false
+
     private val serviceHandler = Handler(Looper.getMainLooper())
     private var wakeWordEngine: ZoyaWakeWordEngine? = null
+
+    private val enterSleepAfterGoodbyeRunnable = Runnable {
+        if (pendingSleepAfterSpeech && !isPausedByUser) {
+            pendingSleepAfterSpeech = false
+            sawSpeakingForPendingSleep = false
+            playSleepChime()
+            pauseZoyaInBackground()
+        }
+    }
 
     private val startWakeWordRunnable = Runnable {
         if (isPausedByUser && ZoyaWakeWordEngine.isEnabled(this)) {
@@ -309,10 +324,20 @@ class ZoyaForegroundService : Service() {
 
             scope.launch {
                 liveSessionManager.zoyaState.collect { state ->
+                    val prevState = currentState
                     currentState = state
                     _stateFlow.value = state
                     if (state == ZoyaState.IDLE || state == ZoyaState.THINKING) {
                         _audioLevelFlow.value = 0f
+                    }
+                    if (pendingSleepAfterSpeech) {
+                        if (state == ZoyaState.SPEAKING) {
+                            sawSpeakingForPendingSleep = true
+                        } else if (sawSpeakingForPendingSleep && prevState == ZoyaState.SPEAKING && state == ZoyaState.LISTENING) {
+                            // Zoya finished speaking her goodbye — smoothly enter Sleep Mode & hide orb right away
+                            serviceHandler.removeCallbacks(enterSleepAfterGoodbyeRunnable)
+                            serviceHandler.postDelayed(enterSleepAfterGoodbyeRunnable, 180L)
+                        }
                     }
                     ZoyaOverlayManager.updateState(state)
                     onStateChange?.invoke(state)
@@ -756,8 +781,86 @@ class ZoyaForegroundService : Service() {
         }
     }
 
+    private fun playSleepChime() {
+        thread(start = true, name = "ZoyaSleepChime") {
+            var track: AudioTrack? = null
+            try {
+                val chimeRate = 24000
+                val totalSamples = (chimeRate * 0.165f).toInt()
+                val pcm = ShortArray(totalSamples)
+                val noteSplit = (totalSamples * 0.46f).toInt()
+                val twoPi = 2.0 * kotlin.math.PI
+
+                for (i in 0 until totalSamples) {
+                    val isFirst = i < noteSplit
+                    val localIdx = if (isFirst) i else (i - noteSplit)
+                    val localLen = if (isFirst) noteSplit else (totalSamples - noteSplit)
+                    val progress = localIdx.toDouble() / localLen.coerceAtLeast(1)
+                    val attack = (localIdx / (chimeRate * 0.010)).coerceAtMost(1.0)
+                    val decay = kotlin.math.exp(-progress * 3.8)
+                    val env = attack * decay
+                    // Soft descending lullaby chime: C6 (1046.5 Hz) -> G5 (784 Hz)
+                    val baseFreq = if (isFirst) 1046.5 else 784.0
+                    val t = i.toDouble() / chimeRate
+                    val wave = kotlin.math.sin(twoPi * baseFreq * t) * 0.85 +
+                        kotlin.math.sin(twoPi * (baseFreq * 2.0) * t) * 0.15
+                    pcm[i] = (wave * env * 11000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(chimeRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(190L)
+            } catch (_: Exception) {
+            } finally {
+                try { track?.stop() } catch (_: Exception) {}
+                try { track?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /**
+     * Triggered when the user tells Zoya by voice to go to sleep or go away ("Ghumao", "Chole jao").
+     * Hides the Floating Orb and lets Zoya finish her short goodbye before entering Sleep Mode
+     * with Wake-Word listening armed so the user can call her back anytime.
+     */
+    fun scheduleSleepAfterGoodbye(hideOrbImmediately: Boolean = true, maxWaitMs: Long = 4600L) {
+        if (isPausedByUser) {
+            ZoyaOverlayManager.onSleepModeChanged(this, isSleeping = true)
+            return
+        }
+        ZoyaWakeWordEngine.setEnabled(this, true)
+        pendingSleepAfterSpeech = true
+        sawSpeakingForPendingSleep = (currentState == ZoyaState.SPEAKING)
+        if (hideOrbImmediately) {
+            ZoyaOverlayManager.hide()
+        }
+        serviceHandler.removeCallbacks(enterSleepAfterGoodbyeRunnable)
+        serviceHandler.postDelayed(enterSleepAfterGoodbyeRunnable, maxWaitMs)
+    }
+
     fun pauseZoyaInBackground() {
         val hadActiveMic = isRecording || audioRecord != null
+        pendingSleepAfterSpeech = false
+        sawSpeakingForPendingSleep = false
+        serviceHandler.removeCallbacks(enterSleepAfterGoodbyeRunnable)
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
         serviceHandler.removeCallbacks(startWakeWordRunnable)
         isPausedByUser = true
@@ -785,6 +888,9 @@ class ZoyaForegroundService : Service() {
             stopSelf()
             return
         }
+        pendingSleepAfterSpeech = false
+        sawSpeakingForPendingSleep = false
+        serviceHandler.removeCallbacks(enterSleepAfterGoodbyeRunnable)
         if (!isPausedByUser && isRecording && currentState != ZoyaState.IDLE) return
         serviceHandler.removeCallbacks(startWakeWordRunnable)
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)

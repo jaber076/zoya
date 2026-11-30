@@ -205,6 +205,9 @@ fun ZoyaSettingsScreen(
     var sleepWakeWordEnabled by remember {
         mutableStateOf(ZoyaWakeWordEngine.isEnabled(context))
     }
+    var chargingAnimEnabled by remember {
+        mutableStateOf(com.example.overlay.ZoyaChargingAnimationManager.isEnabled(context))
+    }
     var romanticNickname by remember {
         mutableStateOf(ZoyaRomanticFeaturesManager.getCustomNickname(context))
     }
@@ -360,7 +363,7 @@ fun ZoyaSettingsScreen(
                 PersonalSectionCard(
                     icon = Icons.Rounded.Mic,
                     title = "Sleep Wake-Word Mode",
-                    subtitle = "'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bole sleep theke jagao"
+                    subtitle = "'Ghumao' / 'Chole jao' bolle sleep hobe o Orb lukabe • 'Hey Zoya' bole abar jagao"
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
@@ -452,6 +455,69 @@ fun ZoyaSettingsScreen(
                                             ).show()
                                         }
                                     }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // 1C. Cool Charging Animation + Voice Reaction
+                PersonalSectionCard(
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    title = "Charging Animation & Voice",
+                    subtitle = "Charger lagalei glowing animation dekhabe ar Zoya mishti golay react korbe"
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (chargingAnimEnabled) {
+                                        "Active (Plug-in & 100% Full Alert)"
+                                    } else {
+                                        "Disabled"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (chargingAnimEnabled) EmeraldGlow else SilverMuted
+                                )
+                                Text(
+                                    text = "Overlay ON thakle Home screen-eo glowing animation dekhabe",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SilverMuted
+                                )
+                            }
+                            Switch(
+                                checked = chargingAnimEnabled,
+                                onCheckedChange = { enabled ->
+                                    chargingAnimEnabled = enabled
+                                    com.example.overlay.ZoyaChargingAnimationManager.setEnabled(context, enabled)
+                                    Toast.makeText(
+                                        context,
+                                        if (enabled) "Charging Animation ON ⚡" else "Charging Animation OFF",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianDeep,
+                                    checkedTrackColor = SkyGlowLight,
+                                    uncheckedThumbColor = PearlWhite,
+                                    uncheckedTrackColor = ObsidianElevated
+                                ),
+                                modifier = Modifier.testTag("settings_charging_anim_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SelectableSoftChip(
+                                label = "Preview Animation ⚡",
+                                selected = false,
+                                onClick = {
+                                    com.example.overlay.ZoyaChargingAnimationManager.showPreview(context)
                                 }
                             )
                         }

@@ -206,13 +206,23 @@ fun ObsidianAuroraBackdrop(
         animationSpec = tween(700),
         label = "backdropSecondary"
     )
+    val tertiaryColor = animateColorAsState(
+        targetValue = when (state) {
+            ZoyaState.IDLE -> AuroraTeal
+            ZoyaState.LISTENING -> RoseSilk
+            ZoyaState.THINKING -> AuroraViolet
+            ZoyaState.SPEAKING -> SkyGlowLight
+        },
+        animationSpec = tween(700),
+        label = "backdropTertiary"
+    )
 
     val infiniteTransition = rememberInfiniteTransition(label = "auroraDrift")
     val driftState: State<Float> = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(16000, easing = LinearEasing),
+            animation = tween(18000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "driftPhase"
@@ -222,60 +232,89 @@ fun ObsidianAuroraBackdrop(
         val drift = driftState.value
         val accent = accentColor.value
         val secondary = secondaryColor.value
+        val tertiary = tertiaryColor.value
 
+        // Luxury deep midnight obsidian vertical gradient
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(ObsidianDeep, ObsidianSurface, ObsidianDeep)
+                colorStops = arrayOf(
+                    0.0f to Color(0xFF040712),
+                    0.35f to ObsidianSurface,
+                    0.72f to Color(0xFF080D1F),
+                    1.0f to ObsidianDeep
+                )
             )
         )
 
+        // Subtle precision halo rings framing the centerpiece orb
         drawCircle(
-            color = PearlWhite.copy(alpha = 0.03f),
-            radius = size.width * 0.65f,
-            center = Offset(size.width * 0.5f, size.height * 0.25f),
+            color = PearlWhite.copy(alpha = 0.032f),
+            radius = size.width * 0.56f,
+            center = Offset(size.width * 0.5f, size.height * 0.30f),
             style = Stroke(width = 1.dp.toPx())
         )
         drawCircle(
-            color = PearlWhite.copy(alpha = 0.025f),
-            radius = size.width * 0.9f,
-            center = Offset(size.width * 0.5f, size.height * 0.25f),
+            color = accent.copy(alpha = 0.045f),
+            radius = size.width * 0.84f,
+            center = Offset(size.width * 0.5f, size.height * 0.30f),
             style = Stroke(width = 1.dp.toPx())
         )
 
+        // Plume 1: Primary celestial aurora wash near top-center
         val topGlowCenter = Offset(
-            x = size.width * (0.5f + 0.12f * cos(drift)),
-            y = size.height * (0.20f + 0.04f * sin(drift))
+            x = size.width * (0.50f + 0.14f * cos(drift)),
+            y = size.height * (0.16f + 0.04f * sin(drift))
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    accent.copy(alpha = 0.18f),
-                    accent.copy(alpha = 0.05f),
+                    accent.copy(alpha = 0.24f),
+                    accent.copy(alpha = 0.08f),
                     Color.Transparent
                 ),
                 center = topGlowCenter,
-                radius = size.maxDimension * 0.55f
+                radius = size.maxDimension * 0.56f
             ),
             center = topGlowCenter,
-            radius = size.maxDimension * 0.55f
+            radius = size.maxDimension * 0.56f
         )
 
-        val bottomGlowCenter = Offset(
-            x = size.width * (0.5f + 0.10f * sin(drift)),
-            y = size.height * (0.85f + 0.04f * cos(drift))
+        // Plume 2: Secondary violet/teal rim wash on opposite side
+        val sideGlowCenter = Offset(
+            x = size.width * (0.18f + 0.10f * sin(drift)),
+            y = size.height * (0.48f + 0.06f * cos(drift))
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    secondary.copy(alpha = 0.14f),
-                    secondary.copy(alpha = 0.03f),
+                    tertiary.copy(alpha = 0.14f),
+                    tertiary.copy(alpha = 0.04f),
+                    Color.Transparent
+                ),
+                center = sideGlowCenter,
+                radius = size.maxDimension * 0.42f
+            ),
+            center = sideGlowCenter,
+            radius = size.maxDimension * 0.42f
+        )
+
+        // Plume 3: Bottom dock ambient reflection glow
+        val bottomGlowCenter = Offset(
+            x = size.width * (0.56f + 0.12f * sin(drift)),
+            y = size.height * (0.88f + 0.03f * cos(drift))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    secondary.copy(alpha = 0.20f),
+                    secondary.copy(alpha = 0.05f),
                     Color.Transparent
                 ),
                 center = bottomGlowCenter,
-                radius = size.maxDimension * 0.45f
+                radius = size.maxDimension * 0.48f
             ),
             center = bottomGlowCenter,
-            radius = size.maxDimension * 0.45f
+            radius = size.maxDimension * 0.48f
         )
     }
 }
