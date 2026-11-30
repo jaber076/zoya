@@ -51,8 +51,8 @@ data class FakeIncomingCallUiState(
     val isAnswered: Boolean = false
 )
 
-object ZoyaCyberJarvisManager {
-    private const val TAG = "ZoyaCyberJarvis"
+object ZoyaCyberPowerManager {
+    private const val TAG = "ZoyaCyberPower"
     private const val PREFS_NAME = "ZoyaPrefs"
     private const val KEY_EXPENSES_JSON = "zoya_expenses_log_json"
     private const val KEY_VAULT_JSON = "zoya_secret_vault_json"
@@ -634,8 +634,8 @@ object ZoyaCyberJarvisManager {
         return "Auto-Pilot sequence started for $appName ($searchQuery)."
     }
 
-    // --- FEATURE: JARVIS VIP BOSS WELCOME PROTOCOL ---
-    suspend fun buildJarvisBossBriefing(context: Context): String {
+    // --- FEATURE: ZOYA VIP BOSS WELCOME PROTOCOL ---
+    suspend fun buildZoyaBossBriefing(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val userName = prefs.getString("user_name", "")?.trim().orEmpty().ifEmpty { "Boss" }
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -652,13 +652,13 @@ object ZoyaCyberJarvisManager {
         val expenseReport = getExpenseSummary(context)
 
         return """
-            JARVIS VIP Executive Briefing for $userName ($greeting):
+            Zoya VIP Executive Briefing for $userName ($greeting):
             1. $systemReport
             2. $weatherReport
             3. $prayerReport
             4. $expenseReport
             5. $notifReport
-            Deliver a crisp, royal, JARVIS-style spoken briefing to $userName summarizing these highlights!
+            Deliver a crisp, royal, Zoya VIP Boss spoken briefing to $userName summarizing these highlights!
         """.trimIndent()
     }
 }

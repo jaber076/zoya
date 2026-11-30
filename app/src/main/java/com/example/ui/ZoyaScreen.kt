@@ -130,7 +130,7 @@ import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import com.example.live.ZoyaWakeWordEngine
-import com.example.features.ZoyaCyberJarvisManager
+import com.example.features.ZoyaCyberPowerManager
 import com.example.features.ZoyaExtraPowerFeatures
 import com.example.features.ZoyaRomanticFeaturesManager
 import com.example.overlay.ZoyaOverlayManager
@@ -227,9 +227,9 @@ fun ZoyaScreen(
     val screenShareFrames by ZoyaScreenShareManager.framesSentFlow.collectAsState()
     val voicePhotoReq by ZoyaExtraPowerFeatures.voicePhotoRequestFlow.collectAsState()
     val isFindMyPhoneActive by ZoyaExtraPowerFeatures.isFindMyPhoneActiveFlow.collectAsState()
-    val isAntiTheftArmed by ZoyaCyberJarvisManager.isAntiTheftArmedFlow.collectAsState()
-    val isHandWaveMagicActive by ZoyaCyberJarvisManager.isHandWaveMagicFlow.collectAsState()
-    val fakeCallState by ZoyaCyberJarvisManager.fakeCallStateFlow.collectAsState()
+    val isAntiTheftArmed by ZoyaCyberPowerManager.isAntiTheftArmedFlow.collectAsState()
+    val isHandWaveMagicActive by ZoyaCyberPowerManager.isHandWaveMagicFlow.collectAsState()
+    val fakeCallState by ZoyaCyberPowerManager.fakeCallStateFlow.collectAsState()
     val romanticOverlayState by ZoyaRomanticFeaturesManager.heartOverlayFlow.collectAsState()
     var serviceStarted by remember { mutableStateOf(ZoyaForegroundService.activeService != null) }
     LaunchedEffect(isZoyaPaused, zoyaState) {
@@ -256,6 +256,33 @@ fun ZoyaScreen(
                     isBossWelcomeSpeaking = false
                 }
             )
+        }
+    }
+
+    // Auto-arm Sleep Wake-Word standby so "Hey Zoya", "Wake up Zoya" & "Hey Arohi" work right away
+    LaunchedEffect(aiEnabledByOwner, apiKey, isBossWelcomeSpeaking) {
+        if (isBossWelcomeSpeaking) return@LaunchedEffect
+        kotlinx.coroutines.delay(550L)
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (
+            hasMic &&
+            aiEnabledByOwner &&
+            apiKey.isNotEmpty() &&
+            ZoyaWakeWordEngine.isEnabled(context) &&
+            ZoyaForegroundService.activeService == null &&
+            !ZoyaForegroundService.wasStoppedByUser &&
+            (!isFreeTrial || freeTrialRemainingMs > 0L)
+        ) {
+            try {
+                val sleepIntent = Intent(context, ZoyaForegroundService::class.java).apply {
+                    action = ZoyaForegroundService.ACTION_START_SLEEP_MODE
+                }
+                ContextCompat.startForegroundService(context, sleepIntent)
+                serviceStarted = true
+            } catch (_: Exception) {}
         }
     }
 
@@ -624,10 +651,10 @@ fun ZoyaScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 if (isAntiTheftArmed) {
-                                    ZoyaCyberJarvisManager.setAntiTheftGuard(context, false)
+                                    ZoyaCyberPowerManager.setAntiTheftGuard(context, false)
                                 }
                                 if (isHandWaveMagicActive) {
-                                    ZoyaCyberJarvisManager.setHandWaveMagicMode(context, false)
+                                    ZoyaCyberPowerManager.setHandWaveMagicMode(context, false)
                                 }
                                 Toast.makeText(context, "Sensor Guards Disarmed", Toast.LENGTH_SHORT).show()
                             }
@@ -1231,7 +1258,7 @@ fun ZoyaScreen(
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(CircleShape)
-                                .clickable { ZoyaCyberJarvisManager.dismissFakeIncomingCall() }
+                                .clickable { ZoyaCyberPowerManager.dismissFakeIncomingCall() }
                                 .testTag("fake_call_decline_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1259,7 +1286,7 @@ fun ZoyaScreen(
                                 modifier = Modifier
                                     .size(72.dp)
                                     .clip(CircleShape)
-                                    .clickable { ZoyaCyberJarvisManager.answerFakeIncomingCall() }
+                                    .clickable { ZoyaCyberPowerManager.answerFakeIncomingCall() }
                                     .testTag("fake_call_answer_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1694,6 +1721,7 @@ private fun HomeTabContent(
         }
 
         // Centerpiece Orb + Wake-Word Status
+        val isWakeWordActive by ZoyaWakeWordEngine.isListeningFlow.collectAsState()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1703,6 +1731,7 @@ private fun HomeTabContent(
             ZoyaAuraCore(state = zoyaState, audioLevel = audioLevel, isPaused = isZoyaPaused)
             Spacer(modifier = Modifier.height(6.dp))
             val orbStatusText = when {
+                isZoyaPaused && isWakeWordActive -> "Standby ON • 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo"
                 isZoyaPaused -> "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo"
                 !serviceStarted || zoyaState == ZoyaState.IDLE -> ""
                 zoyaState == ZoyaState.LISTENING -> "Bolun Sunchi"
@@ -1713,7 +1742,7 @@ private fun HomeTabContent(
             Text(
                 text = orbStatusText,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (isZoyaPaused) SilverMuted else stateAccent,
+                color = if (isZoyaPaused && isWakeWordActive) SkyGlowLight else if (isZoyaPaused) SilverMuted else stateAccent,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -2365,7 +2394,7 @@ private fun ToolsTabContent(
             QuickToolAction("Romantic Shayari & Love Note", "বাংলা/হিন্দি রোমান্টিক শায়েরি ও লাভ মেসেজ লেখো", "Zoya, ekta mishti romantic shayari bolo", Icons.Rounded.AutoAwesome),
             QuickToolAction("Couple Truth-or-Dare Game", "দুষ্টু-মিষ্টি রোমান্টিক Truth or Dare ও Love Quiz", "Zoya, cholo romantic Truth or Dare game kheli", Icons.Rounded.Favorite),
             QuickToolAction("Jealous Girlfriend & Love Meter", "অভিমানী গার্লফ্রেন্ড মোড ও লাভ ক্যালকুলেটর", "Zoya, amader love percentage koto?", Icons.Rounded.Favorite),
-            QuickToolAction("JARVIS VIP Boss Briefing", "Time, battery, RAM, khoroch ও security report এক কথায়", "Zoya, JARVIS Boss Briefing dao", Icons.Rounded.AutoAwesome),
+            QuickToolAction("Zoya VIP Boss Briefing", "Time, battery, RAM, khoroch ও security report এক কথায়", "Zoya, Boss Briefing dao", Icons.Rounded.AutoAwesome),
             QuickToolAction("Live Screen Share", "Zoya apnar mobile-er pora screen dekhbe", "Screen share on koro", Icons.Rounded.ScreenShare),
             QuickToolAction("Voice Auto-Typing Anywhere", "WhatsApp, FB, Chrome-er যেকোনো বক্সে মুখে বলে টাইপ", "Box-e type koro Assalamu Alaikum kemon achen", Icons.AutoMirrored.Rounded.Send),
             QuickToolAction("Hands-Free Auto Scroll", "Voice diye Reels, TikTok, FB scroll ও Back/Home control", "Screen niche scroll koro", Icons.Rounded.SwipeVertical),

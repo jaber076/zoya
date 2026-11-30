@@ -97,6 +97,9 @@ class ZoyaForegroundService : Service() {
     @Volatile
     private var isPausedByUser = false
 
+    @Volatile
+    private var hasStartedInitialMode = false
+
     private val serviceHandler = Handler(Looper.getMainLooper())
     private var wakeWordEngine: ZoyaWakeWordEngine? = null
 
@@ -111,7 +114,7 @@ class ZoyaForegroundService : Service() {
             ZoyaOverlayManager.onSleepModeChanged(this, isSleeping = false)
             requestVoiceAudioFocus()
             if (!isRecording) {
-                startMicrophoneLoop()
+                startMicrophoneLoop(allowRetry = true)
             }
             if (::liveSessionManager.isInitialized) {
                 liveSessionManager.startSession()
@@ -145,6 +148,9 @@ class ZoyaForegroundService : Service() {
 
         // Provide a way to send message from UI to active service if it exists
         var activeService: ZoyaForegroundService? = null
+
+        @Volatile
+        var wasStoppedByUser: Boolean = false
     }
 
     private val audioOutputQueue = LinkedBlockingQueue<ByteArray>()
@@ -319,11 +325,8 @@ class ZoyaForegroundService : Service() {
                 }
             }
 
-            requestVoiceAudioFocus()
             initAudioTrack()
-            startMicrophoneLoop()
             ZoyaSmartFeaturesManager.registerBatteryMonitor(this)
-            liveSessionManager.startSession()
         } catch (e: Exception) {
             Log.e("ZoyaService", "Error in onCreate", e)
         }
@@ -463,7 +466,8 @@ class ZoyaForegroundService : Service() {
         }
     }
 
-    private fun startMicrophoneLoop() {
+    private fun startMicrophoneLoop(allowRetry: Boolean = true) {
+        if (isPausedByUser) return
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             Log.e("ZoyaDiagnostic", "Missing RECORD_AUDIO permission")
             return
@@ -486,7 +490,14 @@ class ZoyaForegroundService : Service() {
                 ?: buildAudioRecord(ctx, MediaRecorder.AudioSource.VOICE_RECOGNITION, finalBuf)
 
             if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e("ZoyaDiagnostic", "AudioRecord initialization failed!")
+                Log.e("ZoyaDiagnostic", "AudioRecord initialization failed! allowRetry=$allowRetry")
+                if (allowRetry && !isPausedByUser) {
+                    serviceHandler.postDelayed({
+                        if (!isPausedByUser && !isRecording) {
+                            startMicrophoneLoop(allowRetry = false)
+                        }
+                    }, 420L)
+                }
                 return
             }
 
@@ -614,17 +625,41 @@ class ZoyaForegroundService : Service() {
         }
         when (intent?.action) {
             ACTION_STOP_ZOYA -> {
+                wasStoppedByUser = true
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_ZOYA,
             ACTION_START_SLEEP_MODE -> {
+                wasStoppedByUser = false
+                hasStartedInitialMode = true
                 pauseZoyaInBackground()
                 return START_STICKY
             }
             ACTION_RESUME_ZOYA -> {
+                wasStoppedByUser = false
+                hasStartedInitialMode = true
                 resumeZoyaInBackground()
                 return START_STICKY
+            }
+            else -> {
+                wasStoppedByUser = false
+                if (!hasStartedInitialMode) {
+                    hasStartedInitialMode = true
+                    isPausedByUser = false
+                    _isPausedFlow.value = false
+                    ZoyaOverlayManager.onSleepModeChanged(this, isSleeping = false)
+                    requestVoiceAudioFocus()
+                    if (!isRecording) {
+                        startMicrophoneLoop(allowRetry = true)
+                    }
+                    if (::liveSessionManager.isInitialized) {
+                        liveSessionManager.startSession()
+                    }
+                    updateForegroundNotification()
+                } else if (isPausedByUser) {
+                    resumeZoyaInBackground()
+                }
             }
         }
         return START_STICKY
@@ -722,14 +757,16 @@ class ZoyaForegroundService : Service() {
     }
 
     fun pauseZoyaInBackground() {
-        if (isPausedByUser) return
+        val hadActiveMic = isRecording || audioRecord != null
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
         serviceHandler.removeCallbacks(startWakeWordRunnable)
         isPausedByUser = true
         _isPausedFlow.value = true
         _audioLevelFlow.value = 0f
         ZoyaOverlayManager.onSleepModeChanged(this, isSleeping = true)
-        stopMicrophoneOnly()
+        if (hadActiveMic) {
+            stopMicrophoneOnly()
+        }
         flushAudioOutputImmediately()
         if (::liveSessionManager.isInitialized) {
             liveSessionManager.stopSession()
@@ -737,7 +774,9 @@ class ZoyaForegroundService : Service() {
         abandonVoiceAudioFocus()
         updateForegroundNotification()
         if (ZoyaWakeWordEngine.isEnabled(this)) {
-            serviceHandler.postDelayed(startWakeWordRunnable, 260L)
+            // If mic was active, allow AudioFlinger 450ms to release hardware before SpeechRecognizer opens
+            val delayMs = if (hadActiveMic) 450L else 120L
+            serviceHandler.postDelayed(startWakeWordRunnable, delayMs)
         }
     }
 
@@ -756,9 +795,9 @@ class ZoyaForegroundService : Service() {
         _isPausedFlow.value = false
         updateForegroundNotification()
         if (wasSleeping || fromWakeWord || wasWakeListening) {
-            // Play short crisp wake-up chime right before orb appears & live mic resumes
+            // Play short crisp wake-up chime & give SpeechRecognizer 420ms to release mic cleanly
             playWakeUpChime()
-            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 240L)
+            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 420L)
         } else {
             startLiveAudioAfterWakeRunnable.run()
         }

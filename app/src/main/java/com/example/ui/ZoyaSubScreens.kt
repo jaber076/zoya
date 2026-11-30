@@ -86,7 +86,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ZoyaForegroundService
 import com.example.live.VoicePreviewPlayer
-import com.example.live.ZoyaAssistantMode
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
@@ -379,9 +378,6 @@ fun PersonalSettingsScreen(
     var userGender by remember {
         mutableStateOf(prefs.getString("user_gender", "Ladka")?.ifBlank { "Ladka" } ?: "Ladka")
     }
-    var selectedAssistantMode by remember {
-        mutableStateOf(ZoyaAssistantMode.fromKey(prefs.getString(ZoyaAssistantMode.PREF_KEY, null)))
-    }
     var selectedLanguage by remember {
         mutableStateOf(ZoyaLanguage.fromKey(prefs.getString("preferred_language", null)))
     }
@@ -401,8 +397,6 @@ fun PersonalSettingsScreen(
         prefs.edit()
             .putString("user_name", userName.trim())
             .putString("user_gender", userGender)
-            .putString(ZoyaAssistantMode.PREF_KEY, selectedAssistantMode.key)
-            .putString("personality_mode", selectedAssistantMode.mappedPersonality.key)
             .putString("preferred_language", selectedLanguage.key)
             .putString("user_phone", userPhone.trim())
             .putString("preferred_music_app", preferredMusicApp)
@@ -451,147 +445,11 @@ fun PersonalSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Card 0: AI Assistant System (Zoya • Friday • Jarvis)
-                PersonalSectionCard(
-                    icon = Icons.Rounded.Psychology,
-                    title = "AI System Mode",
-                    subtitle = "Active: ${selectedAssistantMode.displayName} (${selectedAssistantMode.badge})"
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        ZoyaAssistantMode.entries.forEach { mode ->
-                            val isSelected = selectedAssistantMode == mode
-                            val accentColor = when (mode) {
-                                ZoyaAssistantMode.ZOYA -> RoseSilk
-                                ZoyaAssistantMode.FRIDAY -> SkyGlowLight
-                                ZoyaAssistantMode.JARVIS -> CrimsonSoft
-                            }
-                            val modeIcon = when (mode) {
-                                ZoyaAssistantMode.ZOYA -> Icons.Rounded.Favorite
-                                ZoyaAssistantMode.FRIDAY -> Icons.Rounded.AutoAwesome
-                                ZoyaAssistantMode.JARVIS -> Icons.Rounded.Security
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = Color.Transparent,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) accentColor.copy(alpha = 0.85f) else PearlWhite.copy(alpha = 0.10f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(
-                                        if (isSelected) {
-                                            Brush.horizontalGradient(
-                                                listOf(
-                                                    accentColor.copy(alpha = 0.22f),
-                                                    ObsidianSurfaceVariant.copy(alpha = 0.88f)
-                                                )
-                                            )
-                                        } else {
-                                            Brush.verticalGradient(
-                                                listOf(
-                                                    ObsidianSurface.copy(alpha = 0.78f),
-                                                    ObsidianDeep.copy(alpha = 0.72f)
-                                                )
-                                            )
-                                        },
-                                        RoundedCornerShape(18.dp)
-                                    )
-                                    .clickable {
-                                        selectedAssistantMode = mode
-                                        prefs.edit()
-                                            .putString(ZoyaAssistantMode.PREF_KEY, mode.key)
-                                            .putString("personality_mode", mode.mappedPersonality.key)
-                                            .apply()
-                                        ZoyaForegroundService.activeService?.refreshSession()
-                                        Toast.makeText(
-                                            context,
-                                            "${mode.displayName} (${mode.badge}) active!",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                    .testTag("personal_system_${mode.key.lowercase()}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = accentColor.copy(alpha = if (isSelected) 0.24f else 0.14f),
-                                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = modeIcon,
-                                                contentDescription = mode.displayName,
-                                                tint = accentColor,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = mode.displayName,
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = PearlWhite
-                                            )
-                                            Surface(
-                                                color = accentColor.copy(alpha = 0.20f),
-                                                shape = RoundedCornerShape(50),
-                                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
-                                            ) {
-                                                Text(
-                                                    text = mode.badge,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = accentColor,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = mode.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SilverMuted
-                                        )
-                                    }
-
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = "${mode.displayName} selected",
-                                            tint = accentColor,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Card 1: Tumhara naam
                 PersonalSectionCard(
                     icon = Icons.Rounded.Person,
                     title = "Tumhara naam",
-                    subtitle = "${selectedAssistantMode.displayName} tumhe kya bulaye (khaali = \"${selectedAssistantMode.callName}\")"
+                    subtitle = "Zoya tumhe kya bulaye (khaali = \"Boss\")"
                 ) {
                     RecessedInputBox(
                         value = userName,
@@ -599,7 +457,7 @@ fun PersonalSettingsScreen(
                             userName = it
                             prefs.edit().putString("user_name", it.trim()).apply()
                         },
-                        placeholder = selectedAssistantMode.callName
+                        placeholder = "Boss"
                     )
                 }
 
@@ -607,7 +465,7 @@ fun PersonalSettingsScreen(
                 PersonalSectionCard(
                     icon = Icons.Rounded.Person,
                     title = "Tum ho",
-                    subtitle = "Taaki ${selectedAssistantMode.displayName} tumhare liye sahi shabd bole"
+                    subtitle = "Taaki Zoya tumhare liye sahi shabd bole"
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf("Ladka", "Ladki").forEach { option ->

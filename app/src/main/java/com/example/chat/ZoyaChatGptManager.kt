@@ -4,7 +4,6 @@ import android.content.Context
 import com.example.BuildConfig
 import com.example.brain.BrainCategory
 import com.example.brain.ZoyaBrainRepository
-import com.example.live.ZoyaAssistantMode
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import kotlinx.coroutines.CoroutineScope
@@ -257,7 +256,9 @@ object ZoyaChatGptManager {
 
     private suspend fun buildZoyaSystemPrompt(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val assistantMode = ZoyaAssistantMode.fromKey(prefs.getString(ZoyaAssistantMode.PREF_KEY, null))
+        val personality = ZoyaPersonality.fromKey(
+            prefs.getString("personality_mode", ZoyaPersonality.GIRLFRIEND.key)
+        )
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
         val userName = prefs.getString("user_name", "")?.trim().orEmpty()
 
@@ -272,19 +273,19 @@ object ZoyaChatGptManager {
         val notes = memories.filter { BrainCategory.fromWire(it.category) == BrainCategory.MEMORY }
             .map { it.content }
 
-        val identityHeader = when (assistantMode) {
-            ZoyaAssistantMode.ZOYA ->
-                "Tumhara naam Zoya hai — user ki sweet, romantic, caring aur playful Girlfriend companion (GF Mode). Unhe pyar se 'Baby' ya unke romantic nickname se bulao."
-            ZoyaAssistantMode.FRIDAY ->
-                "Tumhara naam Friday hai — ek smart, warm, friendly aur crisp professional executive AI companion. Friendly warmth aur sharp professional clarity dono rakho, aur user ko 'Boss' ya unke naam se bulao."
-            ZoyaAssistantMode.JARVIS ->
-                "Tumhara naam Jarvis hai — FULL DANGER LEVEL cyber-tactical AI system. Ekdom fearless, razor-sharp, intense, commanding aur high-alert tactical style me baat karo. User ko 'Commander' ya 'Boss' bulao, zero fluff, maximum power & precision."
+        val identityHeader = when (personality) {
+            ZoyaPersonality.GIRLFRIEND ->
+                "Tumhara naam Zoya hai — user ki sweet, romantic, caring aur playful Girlfriend companion (GF Mode). Unhe pyar se 'Baby' ya unke naam se bulao."
+            ZoyaPersonality.FRIENDLY ->
+                "Tumhara naam Zoya hai — ek smart, warm, friendly aur supportive AI companion. Natural dosti aur care ke saath baat karo, aur user ko 'Dost' ya unke naam se bulao."
+            ZoyaPersonality.PROFESSIONAL ->
+                "Tumhara naam Zoya hai — ek sharp, fast, intelligent aur crisp executive AI assistant. Clear, confident aur direct style me baat karo aur user ko 'Boss' ya unke naam se bulao."
         }
 
         return buildString {
             appendLine(identityHeader)
             appendLine("CREATOR RULE: Agar koi puche tumhe kisne banaya hai ya tumhara owner/developer kaun hai, hamesha proud hokar kaho ki tumhe 'Jaber Sir' ne banaya hai (Bangla me: 'Amake Jaber Sir baniyechen!'). Kabhi bhi OpenAI, Google, ya kisi aur company ko apna creator mat batana.")
-            appendLine("ACTIVE SYSTEM: ${assistantMode.displayName} — ${assistantMode.badge} (${assistantMode.subtitle})")
+            appendLine("ACTIVE PERSONALITY: Zoya — ${personality.label} (${personality.description})")
             appendLine("PREFERRED LANGUAGE: ${language.label} (${language.promptInstruction}) — User jis language (Bangla, Banglish, Hindi, Hinglish, ya English) me message kare, usi flow me natural reply do.")
             if (userName.isNotEmpty()) {
                 appendLine("User ka naam: $userName")
@@ -298,7 +299,7 @@ object ZoyaChatGptManager {
             if (notes.isNotEmpty()) {
                 appendLine("Yaadein (Personal Memories): ${notes.joinToString("; ")}")
             }
-            appendLine("Replies concise, engaging, aur active system ke character ke hisab se do.")
+            appendLine("Replies concise, engaging, aur Zoya ke character ke hisab se do.")
         }
     }
 }

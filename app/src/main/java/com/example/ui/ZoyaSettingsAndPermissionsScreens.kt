@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -39,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -66,6 +68,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,9 +96,8 @@ import com.example.ZoyaForegroundService
 import com.example.accessibility.ZoyaAccessibilityService
 import androidx.compose.ui.draw.alpha
 import com.example.chat.ZoyaChatGptManager
-import com.example.features.ZoyaCyberJarvisManager
+import com.example.features.ZoyaCyberPowerManager
 import com.example.features.ZoyaRomanticFeaturesManager
-import com.example.live.ZoyaAssistantMode
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
@@ -155,8 +157,16 @@ internal fun countGrantedPermissions(context: Context): Pair<Int, Int> {
     val overlayGranted = if (ZoyaOverlayManager.canDrawOverlays(context)) 1 else 0
     val accessGranted = if (isAccessibilityEnabled(context)) 1 else 0
     val writeSettingsGranted = if (Settings.System.canWrite(context)) 1 else 0
-    val total = runtimePerms.size + 3
-    val granted = runtimeGranted + overlayGranted + accessGranted + writeSettingsGranted
+    val batteryGranted = if (
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.isIgnoringBatteryOptimizations(context.packageName) == true
+    ) 1 else 0
+    val notifListenerGranted = if (
+        (Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: "")
+            .contains(context.packageName)
+    ) 1 else 0
+    val total = runtimePerms.size + 5
+    val granted = runtimeGranted + overlayGranted + accessGranted + writeSettingsGranted + batteryGranted + notifListenerGranted
     return granted to total
 }
 
@@ -181,8 +191,10 @@ fun ZoyaSettingsScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
 
-    var selectedAssistantMode by remember {
-        mutableStateOf(ZoyaAssistantMode.fromKey(prefs.getString(ZoyaAssistantMode.PREF_KEY, null)))
+    var selectedPersonality by remember {
+        mutableStateOf(
+            ZoyaPersonality.fromKey(prefs.getString("personality_mode", ZoyaPersonality.GIRLFRIEND.key))
+        )
     }
     var selectedLanguage by remember {
         mutableStateOf(ZoyaLanguage.fromKey(prefs.getString("preferred_language", null)))
@@ -211,8 +223,8 @@ fun ZoyaSettingsScreen(
     var heartbeatHapticsEnabled by remember {
         mutableStateOf(ZoyaRomanticFeaturesManager.isHeartbeatHapticsEnabled(context))
     }
-    val isAntiTheftArmed = ZoyaCyberJarvisManager.isAntiTheftArmedFlow.value
-    val isHandWaveActive = ZoyaCyberJarvisManager.isHandWaveMagicFlow.value
+    val isAntiTheftArmed = ZoyaCyberPowerManager.isAntiTheftArmedFlow.value
+    val isHandWaveActive = ZoyaCyberPowerManager.isHandWaveMagicFlow.value
     var busyAutoReplyEnabled by remember {
         mutableStateOf(prefs.getBoolean("zoya_auto_reply_enabled", false))
     }
@@ -343,6 +355,8 @@ fun ZoyaSettingsScreen(
                 }
 
                 // 1B. Sleep Mode & Background Wake-Word
+                val isWakeListeningLive by ZoyaWakeWordEngine.isListeningFlow.collectAsState()
+                val lastHeardWakeText by ZoyaWakeWordEngine.lastHeardTextFlow.collectAsState()
                 PersonalSectionCard(
                     icon = Icons.Rounded.Mic,
                     title = "Sleep Wake-Word Mode",
@@ -356,10 +370,10 @@ fun ZoyaSettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (sleepWakeWordEnabled) {
-                                        "Active in Sleep Notification"
-                                    } else {
-                                        "Disabled (Manual 'Chalu koro' only)"
+                                    text = when {
+                                        !sleepWakeWordEnabled -> "Disabled (Manual 'Chalu koro' only)"
+                                        isWakeListeningLive -> "Live Mic Listening (Ready to Wake!)"
+                                        else -> "Active in Sleep Mode"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (sleepWakeWordEnabled) EmeraldGlow else SilverMuted
@@ -369,6 +383,13 @@ fun ZoyaSettingsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SilverMuted
                                 )
+                                if (sleepWakeWordEnabled && !lastHeardWakeText.isNullOrBlank()) {
+                                    Text(
+                                        text = "Last heard: \"$lastHeardWakeText\"",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SkyGlowLight
+                                    )
+                                }
                             }
                             Switch(
                                 checked = sleepWakeWordEnabled,
@@ -437,29 +458,28 @@ fun ZoyaSettingsScreen(
                     }
                 }
 
-                // 2. AI System Mode (Zoya • Friday • Jarvis)
+                // 2. Zoya Personality Mode
                 PersonalSectionCard(
                     icon = Icons.Rounded.Psychology,
-                    title = "AI System Mode",
-                    subtitle = "${selectedAssistantMode.displayName} • ${selectedAssistantMode.badge}"
+                    title = "Zoya Personality",
+                    subtitle = "${selectedPersonality.label} • ${selectedPersonality.description}"
                 ) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        ZoyaAssistantMode.entries.forEach { mode ->
+                        ZoyaPersonality.entries.forEach { personality ->
                             SelectableSoftChip(
-                                label = "${mode.displayName} (${mode.badge})",
-                                selected = selectedAssistantMode == mode,
+                                label = personality.label,
+                                selected = selectedPersonality == personality,
                                 onClick = {
-                                    selectedAssistantMode = mode
+                                    selectedPersonality = personality
                                     prefs.edit()
-                                        .putString(ZoyaAssistantMode.PREF_KEY, mode.key)
-                                        .putString("personality_mode", mode.mappedPersonality.key)
+                                        .putString("personality_mode", personality.key)
                                         .apply()
                                     ZoyaForegroundService.activeService?.refreshSession()
-                                    Toast.makeText(context, "${mode.displayName} (${mode.badge}) active!", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Zoya (${personality.label}) active!", Toast.LENGTH_SHORT).show()
                                 }
                             )
                         }
@@ -774,10 +794,10 @@ fun ZoyaSettingsScreen(
                     }
                 }
 
-                // 4C. Category 2: Cyber, JARVIS & Security Guards
+                // 4C. Category 2: Cyber & Zoya Security Guards
                 PersonalSectionCard(
                     icon = Icons.Rounded.Security,
-                    title = "Cyber & JARVIS Security",
+                    title = "Cyber & Zoya Security",
                     subtitle = if (isFreeTrial) {
                         "Pro Subscription Required • Anti-Theft, Hand-Wave & Auto-Reply"
                     } else {
@@ -797,7 +817,7 @@ fun ZoyaSettingsScreen(
                                 title = "Pro Subscription Required",
                                 subtitle = "Cyber Security ও Sensor Guards আনলক করতে Pro অ্যাক্টিভ করুন।",
                                 buttonLabel = "Unlock",
-                                onClick = { onUnlockPro("Cyber & JARVIS Security") },
+                                onClick = { onUnlockPro("Cyber & Zoya Security") },
                                 modifier = Modifier.testTag("settings_cyber_locked_banner")
                             )
                         }
@@ -818,7 +838,7 @@ fun ZoyaSettingsScreen(
                                 onLockedClick = { onUnlockPro("Anti-Theft Pocket & Charger Guard") },
                                 onCheckedChange = {
                                     localAntiTheft = it
-                                    val msg = ZoyaCyberJarvisManager.setAntiTheftGuard(context, it)
+                                    val msg = ZoyaCyberPowerManager.setAntiTheftGuard(context, it)
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
                             )
@@ -831,7 +851,7 @@ fun ZoyaSettingsScreen(
                                 onLockedClick = { onUnlockPro("Hand-Wave Proximity Sensor Magic") },
                                 onCheckedChange = {
                                     localHandWave = it
-                                    val msg = ZoyaCyberJarvisManager.setHandWaveMagicMode(context, it)
+                                    val msg = ZoyaCyberPowerManager.setHandWaveMagicMode(context, it)
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
                             )
@@ -844,7 +864,7 @@ fun ZoyaSettingsScreen(
                                 onLockedClick = { onUnlockPro("Smart Busy Auto-Reply") },
                                 onCheckedChange = {
                                     busyAutoReplyEnabled = it
-                                    ZoyaCyberJarvisManager.setAutoReplyBotMode(context, it, "")
+                                    ZoyaCyberPowerManager.setAutoReplyBotMode(context, it, "")
                                 }
                             )
                         }
@@ -1260,6 +1280,52 @@ fun AllPermissionsScreen(
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         context.startActivity(intent)
+                    }
+                )
+            )
+            add(
+                PermissionEntry(
+                    id = "battery",
+                    title = "Battery Unrestricted",
+                    subtitle = "Screen off thakleo background-e wake-word active rakhar jonno",
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    isGranted = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                        ?.isIgnoringBatteryOptimizations(context.packageName) == true,
+                    onOpenSpecialSettings = {
+                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { context.startActivity(intent) }.onFailure {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}")
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    }
+                )
+            )
+            add(
+                PermissionEntry(
+                    id = "notif_reader",
+                    title = "Notification Reader",
+                    subtitle = "WhatsApp, call ar SMS notification pore shonanor jonno",
+                    icon = Icons.Rounded.NotificationsActive,
+                    isGranted = (Settings.Secure.getString(
+                        context.contentResolver,
+                        "enabled_notification_listeners"
+                    ) ?: "").contains(context.packageName),
+                    onOpenSpecialSettings = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }
                     }
                 )
             )

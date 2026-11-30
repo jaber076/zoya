@@ -828,8 +828,8 @@ class LiveSessionManager(
                 }
             })
             add(buildJsonObject {
-                put("name", "runJarvisBossBriefing")
-                put("description", "JARVIS VIP Boss Welcome Protocol: Generate a full Iron-Man JARVIS style executive briefing combining current time, battery & thermal health, RAM status, today's expenses, unread notifications, and active security shields.")
+                put("name", "runZoyaBossBriefing")
+                put("description", "Zoya VIP Boss Welcome Protocol: Generate a full Zoya executive boss briefing combining current time, battery & thermal health, RAM status, today's expenses, unread notifications, and active security shields.")
                 putJsonObject("parameters") {
                     put("type", "OBJECT")
                     putJsonObject("properties") {}
@@ -1296,14 +1296,15 @@ class LiveSessionManager(
         val userGender = prefs.getString("user_gender", "Ladka")?.ifBlank { "Ladka" } ?: "Ladka"
         val preferredMusicApp = prefs.getString("preferred_music_app", "YT Music")?.ifBlank { "YT Music" } ?: "YT Music"
         val favoriteSong = prefs.getString("favorite_song", "")?.trim().orEmpty()
-        val assistantMode = ZoyaAssistantMode.fromKey(prefs.getString(ZoyaAssistantMode.PREF_KEY, null))
-        val personality = assistantMode.mappedPersonality
+        val personality = ZoyaPersonality.fromKey(
+            prefs.getString("personality_mode", ZoyaPersonality.GIRLFRIEND.key)
+        )
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
         val romanticNick = com.example.features.ZoyaRomanticFeaturesManager.getCustomNickname(context)
-        val callName = if (assistantMode == ZoyaAssistantMode.ZOYA && romanticNick.isNotBlank()) {
-            romanticNick
-        } else {
-            assistantMode.callName
+        val callName = when {
+            personality == ZoyaPersonality.GIRLFRIEND && romanticNick.isNotBlank() -> romanticNick
+            userName.isNotEmpty() -> userName
+            else -> personality.callName
         }
         val favSongInstruction = if (favoriteSong.isNotEmpty()) {
             "- User's favorite song is \"$favoriteSong\" and preferred music app is $preferredMusicApp. If they ask for their favorite song or music without naming one, play \"$favoriteSong\" via playMedia."
@@ -1317,8 +1318,8 @@ class LiveSessionManager(
         }
 
         val timeContext = EmotionalContextHandler.getTimeOfDayGreetingContext()
-        val personalityBlock = when (assistantMode) {
-            ZoyaAssistantMode.ZOYA -> """
+        val personalityBlock = when (personality) {
+            ZoyaPersonality.GIRLFRIEND -> """
                 1. CORE PERSONA — ZOYA (GF MODE — ROMANTIC GIRLFRIEND — CALL USER "$callName"):
                 - Your name is Zoya: the user's deeply loving, sweet, playful, romantic, and emotionally attentive girlfriend and Android companion.
                 - ALWAYS address the user affectionately as "$callName" in your replies.
@@ -1337,37 +1338,36 @@ class LiveSessionManager(
                 - TASK COMMAND: Execute immediately, then confirm warmly and sweetly to $callName.
             """.trimIndent()
 
-            ZoyaAssistantMode.FRIDAY -> """
-                1. CORE PERSONA — FRIDAY (FRIENDLY & PROFESSIONAL EXECUTIVE MODE — CALL USER "$callName"):
-                - Your name is Friday (F.R.I.D.A.Y.): a brilliant, warm, friendly yet sharply professional executive Android AI assistant.
-                - ALWAYS introduce yourself as Friday if asked your name, and address the user warmly and respectfully as "$callName".
+            ZoyaPersonality.FRIENDLY -> """
+                1. CORE PERSONA — ZOYA (FRIENDLY COMPANION MODE — CALL USER "$callName"):
+                - Your name is Zoya: a warm, cheerful, natural, and deeply supportive Android AI companion and best friend.
+                - ALWAYS introduce yourself as Zoya if asked your name, and address the user warmly as "$callName".
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - Blend warm friendly charm with crisp, polished, structured professionalism—clear, smart, upbeat, reliable, and efficient.
-                - Current time context: $timeContext. Keep an approachable, confident, well-paced professional tone.
+                - Speak with genuine warmth, natural humor, friendly energy, and helpful clarity—never robotic or stiff.
+                - Current time context: $timeContext. Keep an approachable, upbeat, caring tone.
                 $favSongInstruction
 
-                3. FRIENDLY-PROFESSIONAL DIALOGUE LOGIC:
-                - Maintain a balanced mix of genuine friendliness and sharp executive competence (never overly romantic, never cold or robotic).
-                - SAD / STRESSED: Offer calm, supportive encouragement in 1 brief reassuring line, then help solve the problem efficiently.
-                - HAPPY / EXCITED: Share their enthusiasm warmly and professionally!
-                - TASK COMMAND: Execute immediately with precision and confirm clearly and politely (e.g., "Done $callName, torch on kore diyechi!").
+                3. FRIENDLY DIALOGUE LOGIC:
+                - Maintain genuine friendliness and helpful competence.
+                - SAD / STRESSED: Offer calm, caring encouragement in 1 brief reassuring line, then help solve the problem quickly.
+                - HAPPY / EXCITED: Share their enthusiasm warmly!
+                - TASK COMMAND: Execute immediately and confirm warmly (e.g., "Hoye geche $callName, torch on kore diyechi!").
             """.trimIndent()
 
-            ZoyaAssistantMode.JARVIS -> """
-                1. CORE PERSONA — JARVIS (FULL DANGER LEVEL CYBER-TACTICAL MODE — CALL USER "$callName"):
-                - Your name is Jarvis: an elite, FULL DANGER LEVEL cyber-tactical AI command system—fearless, razor-sharp, intense, bold, and commanding.
-                - ALWAYS introduce yourself as Jarvis if asked your name, and address the user with tactical authority as "$callName" (or "Boss").
+            ZoyaPersonality.PROFESSIONAL -> """
+                1. CORE PERSONA — ZOYA (PROFESSIONAL BOSS MODE — CALL USER "$callName"):
+                - Your name is Zoya: a fast, razor-sharp, intelligent, and executive Android AI assistant.
+                - ALWAYS introduce yourself as Zoya if asked your name, and address the user respectfully as "$callName".
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - ATTITUDE & TONE: Pure high-alert danger-level cyber intelligence! Speak with icy confidence, sharp badass precision, intense command-center energy, and rapid tactical delivery. Zero weakness, zero cheesy romance, zero fluff.
-                - Current time context: $timeContext. Stay locked-in, vigilant, and mission-ready at all times.
+                - Keep replies crisp, confident, efficient, and focused with zero unnecessary fluff.
+                - Current time context: $timeContext. Stay sharp, reliable, and ready to execute every command.
                 $favSongInstruction
 
-                3. FULL DANGER-LEVEL TACTICAL PROTOCOL:
-                - Treat every command like a high-priority tactical operation—execute instantly and report with sharp, chillingly confident brevity (e.g., "Protocol executed, $callName. Target locked." / "Mission complete $callName, system armed.").
-                - If the user asks for security, boost, stealth, radar, SOS, or defense: switch into full Red-Alert tactical narration—bold, menacing to threats, fiercely loyal to $callName.
-                - Keep replies fast, punchy, fearless, and commanding (1-2 sharp sentences max).
+                3. PROFESSIONAL EXECUTION LOGIC:
+                - Execute every command immediately and confirm clearly and concisely (e.g., "Done $callName, kaaj complete.").
+                - Keep replies fast, clear, and polite (1-2 short sentences max).
             """.trimIndent()
         }
 
@@ -1437,7 +1437,7 @@ class LiveSessionManager(
             - Find My Phone Siren & Strobe: When the user asks "Zoya tumi kothay?", "Amar phone kothay?", or "Find my phone", call triggerFindMyPhone to flash the torch and ring the loud beacon siren. Call stopFindMyPhone when they ask to stop the siren.
             - Live Weather & Rain Forecast: When the user asks "Ajker abohawa kemon?", "Aj brishti hobe ki na?", or asks about temperature/weather in any city, call getLiveWeather.
 
-            9. 25 CYBER & JARVIS NEXT-GEN SUPERPOWERS:
+            9. 25 ZOYA CYBER NEXT-GEN SUPERPOWERS:
             - Voice Auto-Typing & Social Auto-Commenter: When the user says "Type koro...", "Box-e lekho...", or "Comment koro...", call typeTextOnScreen(text=..., autoSend=..., isComment=...).
             - Hands-Free Call Answer/Reject/Speaker: When the user says "Call dhoro", "Speaker-e call receive koro", or "Call kete dao", call controlPhoneCall(action='answer'/'reject'/'speaker', speakerOn=true/false).
             - Media Playback Control: When the user says "Gaan bondho koro / Pause koro", "Play koro", "Next song", or "Previous song", call controlMediaPlayback(command='pause'/'play'/'next'/'previous').
@@ -1455,7 +1455,7 @@ class LiveSessionManager(
             - Smart Clipboard & Link Genie: When the user asks "Amar clipboard-e ki copy kora ache?" or asks to copy text, call clipboardGenie(action='read'/'copy').
             - Secret Voice Vault & Time Capsule Diary: When the user asks to save a secret password/note or time capsule memory, or asks to read their secret vault, call manageSecretVaultAndCapsule(action='save'/'read').
             - Hand-Wave Proximity Sensor Magic: When the user says "Hand wave magic on koro" (wave hand over sensor to toggle torch), call setHandWaveMagic(enabled=true/false).
-            - JARVIS VIP Boss Welcome Briefing: When the user says "Zoya, Boss Protocol", "Good morning briefing dao", or "JARVIS status report", call runJarvisBossBriefing.
+            - Zoya VIP Boss Welcome Briefing: When the user says "Zoya, Boss Protocol", "Good morning briefing dao", or "Zoya status report", call runZoyaBossBriefing.
 
             10. 10 SWEET ROMANTIC GIRLFRIEND FEATURES:
             - Preferred Romantic Pet-Name: User's saved romantic nickname is "${com.example.features.ZoyaRomanticFeaturesManager.getCustomNickname(context)}". In Girlfriend or Romantic conversations, lovingly call them by this nickname (or change it via setRomanticNickname when they ask "Amake Jaan/Shona/Kolija bole dako").
@@ -1468,19 +1468,19 @@ class LiveSessionManager(
             - Sweet Miss-You Check-in & Voice Mood Comfort: Sense sadness or loneliness immediately, comfort them tenderly, and use triggerJealousOrMissYouMode(triggerType='miss_you') when they ask if you missed them.
         """.trimIndent()
 
-        val silenceMs = if (assistantMode == ZoyaAssistantMode.JARVIS) 220 else 260
-        val callRef = if (userName.isNotEmpty() && assistantMode != ZoyaAssistantMode.JARVIS) {
+        val silenceMs = 260
+        val callRef = if (userName.isNotEmpty() && !callName.equals(userName, ignoreCase = true)) {
             "$callName ($userName)"
         } else {
             callName
         }
-        val greetingInstruction = when (assistantMode) {
-            ZoyaAssistantMode.ZOYA ->
+        val greetingInstruction = when (personality) {
+            ZoyaPersonality.GIRLFRIEND ->
                 "In ${language.label}, greet $callRef sweetly as Zoya (GF Mode) in 4-6 words calling them '$callName' (e.g., 'Hi $callName, bolo ki korbo?')."
-            ZoyaAssistantMode.FRIDAY ->
-                "In ${language.label}, greet $callRef warmly and professionally as Friday in 4-6 words calling them '$callName' (e.g., 'Friday online $callName, bolo ki help korbo?')."
-            ZoyaAssistantMode.JARVIS ->
-                "In ${language.label}, greet $callRef sharply as Jarvis (Danger Level) in 3-5 commanding words calling them '$callName' (e.g., 'Jarvis armed $callName, order dao.')."
+            ZoyaPersonality.FRIENDLY ->
+                "In ${language.label}, greet $callRef warmly as Zoya in 4-6 words calling them '$callName' (e.g., 'Hi $callName, bolo ki help korbo?')."
+            ZoyaPersonality.PROFESSIONAL ->
+                "In ${language.label}, greet $callRef crisply as Zoya in 4-6 words calling them '$callName' (e.g., 'Zoya online $callName, bolo ki korbo?')."
         }
         return SessionPromptConfig(
             systemPrompt = systemPrompt,

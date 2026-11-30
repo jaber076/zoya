@@ -180,80 +180,80 @@ private val allZoyaFeaturesList = listOf(
         icon = Icons.Rounded.MusicNote
     ),
 
-    // 2. CYBER & JARVIS NEXT-GEN FEATURES
+    // 2. CYBER & POWER NEXT-GEN FEATURES
     ZoyaFeatureCommandItem(
-        title = "JARVIS VIP Boss Welcome Briefing",
-        category = "Cyber & JARVIS",
-        howToSayCommand = "Zoya, JARVIS Boss Briefing dao",
-        description = "Iron-Man এর JARVIS এর মতো সময়, ব্যাটারি, RAM, আজকের খরচ ও সিকিউরিটি স্ট্যাটাস এক কথায় ব্রিফ করবে।",
+        title = "Zoya VIP Boss Welcome Briefing",
+        category = "Cyber & Power",
+        howToSayCommand = "Zoya, Boss Briefing dao",
+        description = "VIP Boss স্টাইলে সময়, ব্যাটারি, RAM, আজকের খরচ ও সিকিউরিটি স্ট্যাটাস এক কথায় ব্রিফ করবে।",
         icon = Icons.Rounded.AutoAwesome
     ),
     ZoyaFeatureCommandItem(
         title = "Live Screen Share Vision",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, screen share on koro / screen share off koro",
         description = "পারমিশন নিয়ে আপনার মোবাইলের পুরো স্ক্রিন লাইভ দেখবে এবং যেকোনো সমস্যা বা লেখার সমাধান দেবে।",
         icon = Icons.Rounded.ScreenShare
     ),
     ZoyaFeatureCommandItem(
         title = "Anti-Theft Pocket & Charger Motion Guard",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, anti-theft motion security guard on koro",
         description = "পকেট বা টেবিল থেকে কেউ ফোন ধরলেই ১০০% ভলিউমে সাইরেন বাজাবে ও 'চুরি করবেন না!' বলে চিৎকার করবে।",
         icon = Icons.Rounded.Lock
     ),
     ZoyaFeatureCommandItem(
         title = "Escape Fake Incoming Call Generator",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, 5 second por Boss Office theke ekta fake call dao",
         description = "আড্ডা বা মিটিং থেকে বের হতে আসল রিংটোন ও ফুল-স্ক্রিন কলার আইডিসহ ফেইক ইনকামিং কল নিয়ে আসবে।",
         icon = Icons.Rounded.Call
     ),
     ZoyaFeatureCommandItem(
         title = "Hand-Wave Proximity Sensor Magic",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, hand wave magic mode on koro",
         description = "ফোন না ছুঁয়ে শুধু স্ক্রিনের ওপর দিয়ে হাত নাড়লেই (Wave) ম্যাজিকের মতো ফ্ল্যাশলাইট জ্বলবে ও নিভবে!",
         icon = Icons.Rounded.FlashlightOn
     ),
     ZoyaFeatureCommandItem(
         title = "Cyber System Radar & Thermal Booster",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, phone-er cyber system report dao / phone boost koro",
         description = "ফোনের RAM, Storage, CPU তাপমাত্রা, ব্যাটারি ভোল্টেজ ও Wi-Fi স্পিড স্ক্যান করবে এবং ফোন ঠান্ডা ও ফাস্ট করবে।",
         icon = Icons.Rounded.GraphicEq
     ),
     ZoyaFeatureCommandItem(
         title = "Instant Stealth Blackout Mode",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, stealth blackout mode on koro",
         description = "১ সেকেন্ডে স্ক্রিন ব্রাইটনেস ১%, মিডিয়া মিউট ও ফ্ল্যাশ অফ করে পুরো ফোন ডার্ক সিক্রেট মোডে নিয়ে যাবে।",
         icon = Icons.Rounded.Bedtime
     ),
     ZoyaFeatureCommandItem(
         title = "Cyber Voice FX & DJ Mimicry Mode",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, Robot / Anime / Deep Boss voice-e kotha bolo",
         description = "রোবট, কিউট অ্যানিমে, ডিপ বস বা এলিয়েন গলায় ডায়লগ ও মিমিক্রি করে শোনাবে।",
         icon = Icons.Rounded.GraphicEq
     ),
     ZoyaFeatureCommandItem(
         title = "Multi-Step Auto-Pilot Chain",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, YouTube khule Arijit Singh search kore play koro",
         description = "এক কমান্ডেই অ্যাপ ওপেন করা, সার্চ বক্সে টাইপ করা এবং বাটনে ক্লিক করার পুরো কাজ অটোমেটিক করবে।",
         icon = Icons.Rounded.PlayArrow
     ),
     ZoyaFeatureCommandItem(
         title = "Emergency Danger SOS Alert",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya Bachao! / Zoya Emergency SOS",
         description = "বিপদে পড়লে সাথে সাথে বিপদ সাইরেন, ফ্ল্যাশলাইট স্ট্রোব ও ইমার্জেন্সি কন্টাক্টে সাহায্য চেয়ে মেসেজ/কল রেডি করবে।",
         icon = Icons.Rounded.NotificationsActive
     ),
     ZoyaFeatureCommandItem(
         title = "Secret Voice Vault & Time Capsule Diary",
-        category = "Cyber & JARVIS",
+        category = "Cyber & Power",
         howToSayCommand = "Zoya, amar secret vault-e WiFi password save rakho",
         description = "আপনার গোপন পাসওয়ার্ড, পার্সোনাল ডায়েরি বা টাইম ক্যাপসুল মেমোরি সিক্রেট ভল্টে সেভ রাখবে।",
         icon = Icons.Rounded.Key
@@ -373,7 +373,7 @@ fun ZoyaAllFeaturesGuideScreen(
     var selectedCategory by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
     val categories = remember {
-        listOf("All", "Romantic", "Cyber & JARVIS", "Mobile Control", "Smart Utility", "Free Talk")
+        listOf("All", "Romantic", "Cyber & Power", "Mobile Control", "Smart Utility", "Free Talk")
     }
 
     val filteredFeatures = remember(selectedCategory, searchQuery) {
@@ -536,7 +536,7 @@ fun ZoyaAllFeaturesGuideScreen(
                     val isLocked = isFreeTrial && feature.isProRequired
                     val badgeColor = when (feature.category) {
                         "Romantic" -> RoseSilk
-                        "Cyber & JARVIS" -> AuroraViolet
+                        "Cyber & Power" -> AuroraViolet
                         "Mobile Control" -> SkyGlowLight
                         "Smart Utility" -> AuroraTeal
                         else -> EmeraldGlow
