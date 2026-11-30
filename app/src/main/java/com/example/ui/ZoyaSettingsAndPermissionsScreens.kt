@@ -95,6 +95,7 @@ import androidx.compose.ui.draw.alpha
 import com.example.chat.ZoyaChatGptManager
 import com.example.features.ZoyaCyberJarvisManager
 import com.example.features.ZoyaRomanticFeaturesManager
+import com.example.live.ZoyaAssistantMode
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
@@ -180,8 +181,8 @@ fun ZoyaSettingsScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
 
-    var selectedPersonality by remember {
-        mutableStateOf(ZoyaPersonality.fromKey(prefs.getString("personality_mode", null)))
+    var selectedAssistantMode by remember {
+        mutableStateOf(ZoyaAssistantMode.fromKey(prefs.getString(ZoyaAssistantMode.PREF_KEY, null)))
     }
     var selectedLanguage by remember {
         mutableStateOf(ZoyaLanguage.fromKey(prefs.getString("preferred_language", null)))
@@ -436,26 +437,29 @@ fun ZoyaSettingsScreen(
                     }
                 }
 
-                // 2. Personality
+                // 2. AI System Mode (Zoya • Friday • Jarvis)
                 PersonalSectionCard(
                     icon = Icons.Rounded.Psychology,
-                    title = "Personality",
-                    subtitle = "Zoya ka baat karne ka andaaz (${selectedPersonality.label})"
+                    title = "AI System Mode",
+                    subtitle = "${selectedAssistantMode.displayName} • ${selectedAssistantMode.badge}"
                 ) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        ZoyaPersonality.entries.forEach { mode ->
+                        ZoyaAssistantMode.entries.forEach { mode ->
                             SelectableSoftChip(
-                                label = mode.label,
-                                selected = selectedPersonality == mode,
+                                label = "${mode.displayName} (${mode.badge})",
+                                selected = selectedAssistantMode == mode,
                                 onClick = {
-                                    selectedPersonality = mode
-                                    prefs.edit().putString("personality_mode", mode.key).apply()
+                                    selectedAssistantMode = mode
+                                    prefs.edit()
+                                        .putString(ZoyaAssistantMode.PREF_KEY, mode.key)
+                                        .putString("personality_mode", mode.mappedPersonality.key)
+                                        .apply()
                                     ZoyaForegroundService.activeService?.refreshSession()
-                                    Toast.makeText(context, "Personality: ${mode.label}", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "${mode.displayName} (${mode.badge}) active!", Toast.LENGTH_SHORT).show()
                                 }
                             )
                         }
@@ -930,11 +934,6 @@ fun ZoyaSettingsScreen(
                                         context.startActivity(intent)
                                     }
                                 )
-                                SelectableSoftChip(
-                                    label = "Zoya Sob Features Guide",
-                                    selected = true,
-                                    onClick = onOpenAllFeaturesGuide
-                                )
                             }
                         }
                     }
@@ -951,11 +950,6 @@ fun ZoyaSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        SelectableSoftChip(
-                            label = if (isFreeTrial) "Zoya Sob Features (PRO)" else "Zoya Sob Features",
-                            selected = true,
-                            onClick = onOpenAllFeaturesGuide
-                        )
                         SelectableSoftChip(
                             label = "Voice engine",
                             selected = false,

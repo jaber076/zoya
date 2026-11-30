@@ -109,7 +109,14 @@ class ZoyaWakeWordEngine(
             "হে আরহি" to "Hey Arohi",
             "হাই আরোহী" to "Hey Arohi",
             "हे आरोही" to "Hey Arohi",
-            "हे अरोही" to "Hey Arohi"
+            "हे अरोही" to "Hey Arohi",
+
+            // Bonus support when Friday or Jarvis system mode is active
+            "hey friday" to "Hey Friday",
+            "wake up friday" to "Wake up Friday",
+            "hey jarvis" to "Hey Jarvis",
+            "wake up jarvis" to "Wake up Jarvis",
+            "hey jarvish" to "Hey Jarvis"
         )
 
         fun matchWakePhrase(rawText: String): String? {

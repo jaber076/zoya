@@ -34,6 +34,48 @@ enum class ZoyaPersonality(
     }
 }
 
+enum class ZoyaAssistantMode(
+    val key: String,
+    val displayName: String,
+    val badge: String,
+    val callName: String,
+    val subtitle: String,
+    val mappedPersonality: ZoyaPersonality
+) {
+    ZOYA(
+        key = "Zoya",
+        displayName = "Zoya",
+        badge = "GF Mode",
+        callName = "Baby",
+        subtitle = "Romantic, sweet, caring & playful Girlfriend companion",
+        mappedPersonality = ZoyaPersonality.GIRLFRIEND
+    ),
+    FRIDAY(
+        key = "Friday",
+        displayName = "Friday",
+        badge = "Friendly & Pro",
+        callName = "Boss",
+        subtitle = "Warm, smart, friendly & crisp professional executive AI",
+        mappedPersonality = ZoyaPersonality.FRIENDLY
+    ),
+    JARVIS(
+        key = "Jarvis",
+        displayName = "Jarvis",
+        badge = "Danger Level",
+        callName = "Commander",
+        subtitle = "Full danger-level cyber tactical AI — fearless, sharp & badass",
+        mappedPersonality = ZoyaPersonality.PROFESSIONAL
+    );
+
+    companion object {
+        const val PREF_KEY = "assistant_system"
+
+        fun fromKey(key: String?): ZoyaAssistantMode {
+            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: ZOYA
+        }
+    }
+}
+
 enum class ZoyaLanguage(
     val key: String,
     val label: String,

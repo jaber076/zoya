@@ -17,6 +17,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -25,6 +27,8 @@ import com.example.license.ZoyaLicenseController
 import com.example.notifications.ZoyaNotificationHelper
 import com.example.overlay.ZoyaOverlayManager
 import com.example.ui.ZoyaLicenseGateRoot
+import com.example.ui.ZoyaOnboardingPrefs
+import com.example.ui.ZoyaOnboardingScreen
 import com.example.ui.ZoyaScreen
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
@@ -60,16 +64,29 @@ class MainActivity : ComponentActivity() {
         ZoyaLicenseController.startLaunchVerification(applicationContext)
 
         setContent {
+            var onboardingDone by remember {
+                mutableStateOf(ZoyaOnboardingPrefs.isCompleted(applicationContext))
+            }
+
             MyApplicationTheme(darkTheme = true) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    ZoyaLicenseGateRoot { accessMode ->
-                        ZoyaScreen(
-                            openNotificationsTrigger = openNotificationsTrigger,
-                            accessMode = accessMode
+                    if (!onboardingDone) {
+                        ZoyaOnboardingScreen(
+                            onCompleted = {
+                                ZoyaOnboardingPrefs.markCompleted(applicationContext)
+                                onboardingDone = true
+                            }
                         )
+                    } else {
+                        ZoyaLicenseGateRoot { accessMode ->
+                            ZoyaScreen(
+                                openNotificationsTrigger = openNotificationsTrigger,
+                                accessMode = accessMode
+                            )
+                        }
                     }
                 }
             }
@@ -80,10 +97,13 @@ class MainActivity : ComponentActivity() {
             ZoyaNotificationHelper.ensureUpdatesChannel(applicationContext)
         }
 
-        // Launch runtime permission sheet only after MainActivity finishes its initial SurfaceSyncGroup frame
-        lifecycleScope.launch {
-            delay(450L)
-            checkPermissions()
+        // Launch runtime permission sheet only after MainActivity finishes its initial frame
+        // and only if first-time voice-guided onboarding is already completed.
+        if (ZoyaOnboardingPrefs.isCompleted(applicationContext)) {
+            lifecycleScope.launch {
+                delay(450L)
+                checkPermissions()
+            }
         }
     }
 

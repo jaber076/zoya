@@ -43,16 +43,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -110,7 +111,9 @@ import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.PearlWhite
+import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.SilverMuted
+import com.example.ui.theme.SkyGlowDeep
 import com.example.ui.theme.SkyGlowLight
 import com.example.ui.theme.SkyGlowPrimary
 
@@ -225,7 +228,7 @@ internal fun openLicenseWebsite(context: Context) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }.onFailure {
-        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Browser khola jacche na", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -243,18 +246,18 @@ private fun CosmicGateBackdrop(
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            accentColor.copy(alpha = 0.22f),
-                            secondaryAccent.copy(alpha = 0.12f),
+                            accentColor.copy(alpha = 0.20f),
+                            secondaryAccent.copy(alpha = 0.10f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.5f, size.height * 0.16f),
+                        center = Offset(size.width * 0.5f, size.height * 0.24f),
                         radius = size.maxDimension * 0.65f
                     )
                 )
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            AuroraTeal.copy(alpha = 0.12f),
+                            AuroraTeal.copy(alpha = 0.10f),
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.85f, size.height * 0.88f),
@@ -313,21 +316,21 @@ private fun LicenseCheckingScreen() {
             ) {
                 Icon(
                     imageVector = Icons.Rounded.VerifiedUser,
-                    contentDescription = "Verifying Zoya license",
+                    contentDescription = "License verify hocche",
                     tint = SkyGlowLight,
                     modifier = Modifier.size(40.dp)
                 )
             }
 
             Text(
-                text = "Verifying License",
+                text = "License Check Hocche",
                 style = MaterialTheme.typography.headlineMedium,
                 color = PearlWhite,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
 
             Text(
-                text = "Connecting live with Zoya Server...",
+                text = "Zoya Server-er sathe live connect hocche...",
                 style = MaterialTheme.typography.bodyMedium,
                 color = SilverMuted,
                 textAlign = TextAlign.Center
@@ -361,326 +364,472 @@ private fun LicenseActivationScreen(
     var licenseKey by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable(prefillEmail) { mutableStateOf(prefillEmail) }
 
+    val heartPulse = rememberInfiniteTransition(label = "licenseHeartPulse")
+    val heartScale by heartPulse.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "heartScale"
+    )
+
     BackHandler(enabled = canTryFreeVoice && !isBusy) {
         onContinueFreeVoice()
     }
 
     CosmicGateBackdrop {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Column(
-                modifier = Modifier.widthIn(max = 460.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Top bar matching the clean minimal header (Back circle + "License" + Right circular icon)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    SkyGlowPrimary.copy(alpha = 0.25f),
-                                    AuroraViolet.copy(alpha = 0.28f)
-                                )
-                            )
-                        )
-                        .border(1.2.dp, SkyGlowLight.copy(alpha = 0.48f), CircleShape),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Zoya license lock",
-                        tint = SkyGlowLight,
-                        modifier = Modifier.size(34.dp)
+                    if (canTryFreeVoice) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianSurface.copy(alpha = 0.95f))
+                                .border(1.dp, HairlineBorder, CircleShape)
+                                .clickable(enabled = !isBusy) { onContinueFreeVoice() }
+                                .testTag("license_back_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = PearlWhite,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "License",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PearlWhite
+                        )
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Text(
-                    text = "Activate Zoya Pro",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = PearlWhite,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = "Full Zoya (Voice, Scan, Yaadein, Chat & Tools) unlock korte apnar License Key ar registered email din.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SilverMuted,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Surface(
-                    color = ObsidianSurface.copy(alpha = 0.94f),
-                    shape = RoundedCornerShape(26.dp),
-                    border = BorderStroke(1.dp, HairlineBorder),
-                    modifier = Modifier.fillMaxWidth()
+                // Top-right circular status pill with rose dot (tapping copies Device ID)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("copy_device_id_button")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        if (!errorMessage.isNullOrBlank()) {
-                            Surface(
-                                color = CrimsonSoft.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, CrimsonSoft.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
-                                        contentDescription = "License error",
-                                        tint = CrimsonSoft,
-                                        modifier = Modifier.size(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(ObsidianSurface.copy(alpha = 0.95f))
+                            .border(1.dp, HairlineBorder, CircleShape)
+                            .clickable {
+                                if (deviceShortId.isNotBlank()) {
+                                    val clipboard =
+                                        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("Zoya Device ID", deviceShortId)
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Toast.makeText(
+                                        context,
+                                        "Device ID copy hoyeche: $deviceShortId",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Zoya Pro License active korle sob feature khule jabe",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsNone,
+                            contentDescription = "Device ID & License Info",
+                            tint = PearlWhite,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .align(Alignment.TopEnd)
+                            .clip(CircleShape)
+                            .background(RoseSilk)
+                    )
+                }
+            }
+
+            // Centered minimal airy layout matching the reference screenshot in Zoya dark style
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 74.dp, bottom = 24.dp, start = 24.dp, end = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(max = 430.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Iconic glowing sky-blue Heart center mark
+                    Box(
+                        modifier = Modifier
+                            .size(74.dp)
+                            .graphicsLayer {
+                                scaleX = heartScale
+                                scaleY = heartScale
+                            }
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        SkyGlowPrimary.copy(alpha = 0.30f),
+                                        Color.Transparent
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = "Zoya Pro Heart",
+                            tint = SkyGlowPrimary,
+                            modifier = Modifier.size(46.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = "Zoya Pro unlock koro",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Black,
+                            color = PearlWhite
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "Free mode-e protidin kichu minute kotha bola jay.\nSob pro tools, smart phone control ar unlimited kothar jonno ekbar license activate koro — zoyaowner.ai.studio theke key nao ar niche diye dao.",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = SilverMuted,
+                            lineHeight = 22.sp
+                        ),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(26.dp))
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        Surface(
+                            color = CrimsonSoft.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, CrimsonSoft.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = "License error",
+                                    tint = CrimsonSoft,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PearlWhite
+                                    )
+                                    if (!errorCode.isNullOrBlank()) {
                                         Text(
-                                            text = errorMessage,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = PearlWhite
+                                            text = "Code: $errorCode",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CrimsonSoft.copy(alpha = 0.85f)
                                         )
-                                        if (!errorCode.isNullOrBlank()) {
-                                            Text(
-                                                text = "Code: $errorCode",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = CrimsonSoft.copy(alpha = 0.85f)
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        OutlinedTextField(
-                            value = licenseKey,
-                            onValueChange = { licenseKey = it.uppercase().take(80) },
-                            label = { Text("License Key") },
-                            placeholder = { Text("ZOYA-XXXX-XXXX-XXXX") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Key,
-                                    contentDescription = "License key",
-                                    tint = SkyGlowLight
-                                )
-                            },
-                            singleLine = true,
-                            enabled = !isBusy,
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Characters,
-                                autoCorrectEnabled = false,
-                                imeAction = ImeAction.Next
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = SkyGlowLight,
-                                unfocusedBorderColor = HairlineBorder,
-                                focusedTextColor = PearlWhite,
-                                unfocusedTextColor = PearlWhite,
-                                focusedLabelColor = SkyGlowLight,
-                                unfocusedLabelColor = SilverMuted,
-                                cursorColor = SkyGlowLight,
-                                focusedContainerColor = ObsidianElevated.copy(alpha = 0.65f),
-                                unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("license_key_input")
-                        )
+                    // Recessed pill input 1: License Key
+                    OutlinedTextField(
+                        value = licenseKey,
+                        onValueChange = { licenseKey = it.uppercase().take(80) },
+                        placeholder = {
+                            Text(
+                                text = "ZOYA-XXXX-XXXX-XXXX",
+                                color = SilverMuted.copy(alpha = 0.72f),
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = "License key",
+                                tint = SkyGlowLight
+                            )
+                        },
+                        singleLine = true,
+                        enabled = !isBusy,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Next
+                        ),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SkyGlowPrimary,
+                            unfocusedBorderColor = HairlineBorder,
+                            focusedTextColor = PearlWhite,
+                            unfocusedTextColor = PearlWhite,
+                            cursorColor = SkyGlowLight,
+                            focusedContainerColor = ObsidianSurface.copy(alpha = 0.92f),
+                            unfocusedContainerColor = ObsidianSurface.copy(alpha = 0.78f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("license_key_input")
+                    )
 
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it.take(120) },
-                            label = { Text("Registered Email") },
-                            placeholder = { Text("you@example.com") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Email,
-                                    contentDescription = "Registered email",
-                                    tint = SkyGlowLight
-                                )
-                            },
-                            singleLine = true,
-                            enabled = !isBusy,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Email,
-                                autoCorrectEnabled = false,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    keyboardController?.hide()
-                                    if (!isBusy) onActivate(licenseKey, email)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Recessed pill input 2: Registered Email
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it.take(120) },
+                        placeholder = {
+                            Text(
+                                text = "Tomar registered email dao",
+                                color = SilverMuted.copy(alpha = 0.72f)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Email,
+                                contentDescription = "Registered email",
+                                tint = SkyGlowLight
+                            )
+                        },
+                        singleLine = true,
+                        enabled = !isBusy,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboardController?.hide()
+                                if (!isBusy && licenseKey.isNotBlank() && email.isNotBlank()) {
+                                    onActivate(licenseKey, email)
                                 }
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = SkyGlowLight,
-                                unfocusedBorderColor = HairlineBorder,
-                                focusedTextColor = PearlWhite,
-                                unfocusedTextColor = PearlWhite,
-                                focusedLabelColor = SkyGlowLight,
-                                unfocusedLabelColor = SilverMuted,
-                                cursorColor = SkyGlowLight,
-                                focusedContainerColor = ObsidianElevated.copy(alpha = 0.65f),
-                                unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("license_email_input")
-                        )
+                            }
+                        ),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SkyGlowPrimary,
+                            unfocusedBorderColor = HairlineBorder,
+                            focusedTextColor = PearlWhite,
+                            unfocusedTextColor = PearlWhite,
+                            cursorColor = SkyGlowLight,
+                            focusedContainerColor = ObsidianSurface.copy(alpha = 0.92f),
+                            unfocusedContainerColor = ObsidianSurface.copy(alpha = 0.78f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("license_email_input")
+                    )
 
-                        Button(
-                            onClick = {
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Primary sky-blue gradient pill button: "Activate koro"
+                    val canSubmit = !isBusy && licenseKey.isNotBlank() && email.isNotBlank()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (canSubmit) {
+                                    Brush.horizontalGradient(
+                                        listOf(SkyGlowLight, SkyGlowPrimary, SkyGlowDeep)
+                                    )
+                                } else {
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            SkyGlowPrimary.copy(alpha = 0.42f),
+                                            SkyGlowDeep.copy(alpha = 0.42f)
+                                        )
+                                    )
+                                }
+                            )
+                            .border(
+                                1.dp,
+                                if (canSubmit) PearlWhite.copy(alpha = 0.30f) else HairlineBorder,
+                                RoundedCornerShape(18.dp)
+                            )
+                            .clickable(enabled = canSubmit) {
                                 keyboardController?.hide()
                                 onActivate(licenseKey, email)
-                            },
-                            enabled = !isBusy && licenseKey.isNotBlank() && email.isNotBlank(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SkyGlowPrimary,
-                                contentColor = ObsidianDeep,
-                                disabledContainerColor = ObsidianSurfaceVariant,
-                                disabledContentColor = SilverMuted
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("activate_license_button")
-                        ) {
-                            if (isBusy) {
+                            }
+                            .testTag("activate_license_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isBusy) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 CircularProgressIndicator(
                                     color = ObsidianDeep,
                                     strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Activating...",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            } else {
-                                Text(
-                                    text = "Activate License Key",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
+                                    text = "Activate hocche...",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        color = ObsidianDeep,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
                                 )
                             }
-                        }
-
-                        OutlinedButton(
-                            onClick = onBuyLicenseKey,
-                            enabled = !isBusy,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("buy_license_key_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
-                                contentDescription = "Buy license key",
-                                tint = EmeraldGlow,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        } else {
                             Text(
-                                text = "Buy License Key",
-                                color = EmeraldGlow,
-                                fontWeight = FontWeight.SemiBold
+                                text = "Activate koro",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    color = if (canSubmit) ObsidianDeep else PearlWhite.copy(alpha = 0.7f),
+                                    fontWeight = FontWeight.Black
+                                )
                             )
                         }
                     }
-                }
 
-                if (canTryFreeVoice) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedButton(
-                        onClick = onContinueFreeVoice,
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, SkyGlowLight.copy(alpha = 0.45f)),
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Secondary elevated pill button: "License kino — zoyaowner.ai.studio"
+                    Surface(
+                        color = ObsidianElevated.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.16f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("continue_free_voice_trial_button")
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(enabled = !isBusy, onClick = onBuyLicenseKey)
+                            .testTag("buy_license_key_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = "Continue free voice trial",
-                            tint = SkyGlowLight,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Free Voice Trial (${ZoyaFreeTrialManager.formatCountdown(remainingTrialMs)} left)",
-                            color = SkyGlowLight,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "License kino — zoyaowner.ai.studio",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = PearlWhite,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    if (canTryFreeVoice) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        TextButton(
+                            onClick = onContinueFreeVoice,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("continue_free_voice_trial_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Free Voice Trial",
+                                tint = SkyGlowLight,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Free Voice Trial (${ZoyaFreeTrialManager.formatCountdown(remainingTrialMs)} baki)",
+                                color = SkyGlowLight,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
 
-                if (deviceShortId.isNotBlank()) {
-                    Surface(
-                        color = ObsidianSurfaceVariant.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, HairlineBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .minimumInteractiveComponentSize()
-                            .clickable {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("Zoya Device ID", deviceShortId))
-                                Toast.makeText(context, "Device ID copied: $deviceShortId", Toast.LENGTH_SHORT).show()
-                            }
-                            .testTag("copy_device_id_button")
-                    ) {
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // Clean 2-line Banglish footer matching screenshot
+                    Text(
+                        text = "Ekta license = ekta phone • Phone change korcho?\nWebsite dashboard theke unlink koro",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = SilverMuted.copy(alpha = 0.82f),
+                            lineHeight = 18.sp
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (deviceShortId.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianSurfaceVariant.copy(alpha = 0.6f))
+                                .border(0.8.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val clipboard =
+                                        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("Zoya Device ID", deviceShortId)
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        "Device ID copy hoyeche: $deviceShortId",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = "Device ID: $deviceShortId",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                color = SilverMuted
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    color = SilverMuted
+                                )
                             )
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy device ID",
+                                contentDescription = "Device ID copy koro",
                                 tint = SkyGlowLight,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Zoya v${BuildConfig.VERSION_NAME} • Server-Verified License Protection",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SilverMuted.copy(alpha = 0.7f),
-                    textAlign = TextAlign.Center
-                )
             }
         }
     }
@@ -719,7 +868,7 @@ private fun LicenseNetworkErrorScreen(
             }
 
             Text(
-                text = "Server Verification Required",
+                text = "Server Verify Kora Lagbe",
                 style = MaterialTheme.typography.headlineSmall,
                 color = PearlWhite,
                 fontWeight = FontWeight.Bold,
@@ -759,7 +908,7 @@ private fun LicenseNetworkErrorScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Retry Verification", fontWeight = FontWeight.Bold)
+                    Text("Abar Try Koro", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -773,7 +922,7 @@ private fun LicenseNetworkErrorScreen(
                     .height(48.dp)
                     .testTag("switch_license_key_button")
             ) {
-                Text("Enter Different License Key", color = PearlWhite)
+                Text("Onno License Key Dao", color = PearlWhite)
             }
 
             if (deviceShortId.isNotBlank()) {
@@ -820,7 +969,7 @@ private fun LicenseMaintenanceScreen(
             }
 
             Text(
-                text = "Maintenance Mode",
+                text = "Maintenance Cholche",
                 style = MaterialTheme.typography.headlineSmall,
                 color = PearlWhite,
                 fontWeight = FontWeight.Bold
@@ -867,7 +1016,7 @@ private fun LicenseMaintenanceScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Check Status Again", fontWeight = FontWeight.Bold)
+                    Text("Abar Check Koro", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -886,7 +1035,7 @@ private fun LicenseMaintenanceScreen(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (userEmail.isNotBlank()) "Logout ($userEmail)" else "Logout",
+                    text = if (userEmail.isNotBlank()) "Logout koro ($userEmail)" else "Logout koro",
                     color = SilverMuted
                 )
             }

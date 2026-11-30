@@ -237,6 +237,27 @@ fun ZoyaScreen(
     }
     var promptDraft by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
+    var isBossWelcomeSpeaking by remember { mutableStateOf(false) }
+    var bossWelcomeAudioLevel by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(Unit) {
+        if (ZoyaOnboardingPrefs.consumePendingBossWelcome(context)) {
+            kotlinx.coroutines.delay(320L)
+            val preferredVoice = prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
+            VoicePreviewPlayer.speakGuideText(
+                context = context,
+                cacheKey = "${preferredVoice}_home_boss_welcome",
+                spokenText = "Welcome Boss! Ekhon theke apnar mobile ar shadharon mobile nei, pura hacking level-er hoye geche! Ami sathe achi — ja help ba kaj kora lagbe amake bolben, ami sob korbo, apnar mobile-e hat deyar-o dorkar nei!",
+                voiceName = preferredVoice,
+                onStarted = { isBossWelcomeSpeaking = true },
+                onAudioLevel = { level -> bossWelcomeAudioLevel = level },
+                onFinished = {
+                    bossWelcomeAudioLevel = 0f
+                    isBossWelcomeSpeaking = false
+                }
+            )
+        }
+    }
 
     fun requireFullLicenseOrRun(featureName: String, action: () -> Unit) {
         if (isFreeTrial) {
@@ -641,6 +662,46 @@ fun ZoyaScreen(
                     }
                 }
 
+                if (isBossWelcomeSpeaking) {
+                    Surface(
+                        color = SkyGlowPrimary.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.2.dp, SkyGlowLight.copy(alpha = 0.72f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 5.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                VoicePreviewPlayer.stopPreview()
+                                bossWelcomeAudioLevel = 0f
+                                isBossWelcomeSpeaking = false
+                            }
+                            .testTag("home_boss_welcome_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = EmeraldGlow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Welcome Boss! Apnar mobile ekhon pura hacking level-er — ja kaj lagbe sudhu amake bolben, mobile-e hat deyar-o dorkar nei!",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
                 // Main Content Area above the Floating Dock
                 Box(
                     modifier = Modifier
@@ -649,10 +710,14 @@ fun ZoyaScreen(
                 ) {
                     when (currentTab) {
                         ZoyaTab.HOME -> HomeTabContent(
-                            zoyaState = zoyaState,
-                            audioLevel = audioLevel,
+                            zoyaState = if (isBossWelcomeSpeaking) ZoyaState.SPEAKING else zoyaState,
+                            audioLevel = if (isBossWelcomeSpeaking) {
+                                maxOf(bossWelcomeAudioLevel, 0.36f)
+                            } else {
+                                audioLevel
+                            },
                             serviceStarted = serviceStarted,
-                            isZoyaPaused = isZoyaPaused,
+                            isZoyaPaused = if (isBossWelcomeSpeaking) false else isZoyaPaused,
                             currentEmotion = currentEmotion,
                             isFreeTrial = isFreeTrial,
                             freeTrialRemainingMs = freeTrialRemainingMs,
@@ -673,6 +738,7 @@ fun ZoyaScreen(
                             onOpenNotifications = { activeSubScreen = ZoyaSubScreen.NOTIFICATIONS },
                             hasUnreadNotifications = hasUnreadNotifications,
                             onOpenMenu = { showMenu = true },
+                            onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
                             onCheckUpdates = { triggerUpdateCheck() },
                             availableUpdateTag = availableUpdateTag
                         )
@@ -746,7 +812,14 @@ fun ZoyaScreen(
                     apiKeyMissing = apiKey.isEmpty(),
                     isFreeTrialLocked = false,
                     onSelectTab = { tab -> currentTab = tab },
-                    onCenterMicClick = { handleCenterMicTap() }
+                    onCenterMicClick = {
+                        if (isBossWelcomeSpeaking) {
+                            VoicePreviewPlayer.stopPreview()
+                            bossWelcomeAudioLevel = 0f
+                            isBossWelcomeSpeaking = false
+                        }
+                        handleCenterMicTap()
+                    }
                 )
             }
         }
@@ -759,7 +832,6 @@ fun ZoyaScreen(
             onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
             onOpenVoiceEngine = { activeSubScreen = ZoyaSubScreen.VOICE_ENGINE },
             onOpenSettings = { activeSubScreen = ZoyaSubScreen.SETTINGS },
-            onOpenAllFeatures = { activeSubScreen = ZoyaSubScreen.ALL_FEATURES_GUIDE },
             onOpenApiKey = { showApiKeyDialog = true },
             onOpenAppUpdate = {
                 if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
@@ -1294,12 +1366,36 @@ private fun HomeTabContent(
     onOpenNotifications: () -> Unit,
     hasUnreadNotifications: Boolean,
     onOpenMenu: () -> Unit,
+    onOpenPersonal: () -> Unit = {},
     onCheckUpdates: () -> Unit,
     availableUpdateTag: String?
 ) {
     val context = LocalContext.current
     val localPrefs = remember(context) {
         context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+    }
+    var savedUserName by remember {
+        mutableStateOf(localPrefs.getString("user_name", "")?.trim().orEmpty())
+    }
+    val lifecycleOwnerHome = LocalLifecycleOwner.current
+    DisposableEffect(localPrefs, lifecycleOwnerHome) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "user_name") {
+                savedUserName = prefs.getString("user_name", "")?.trim().orEmpty()
+            }
+        }
+        val lifecycleObs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                savedUserName = localPrefs.getString("user_name", "")?.trim().orEmpty()
+            }
+        }
+        localPrefs.registerOnSharedPreferenceChangeListener(listener)
+        lifecycleOwnerHome.lifecycle.addObserver(lifecycleObs)
+        savedUserName = localPrefs.getString("user_name", "")?.trim().orEmpty()
+        onDispose {
+            localPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+            lifecycleOwnerHome.lifecycle.removeObserver(lifecycleObs)
+        }
     }
     val calendar = remember { Calendar.getInstance() }
     val dayNumber = remember { SimpleDateFormat("d", Locale.getDefault()).format(calendar.time) }
@@ -1316,16 +1412,15 @@ private fun HomeTabContent(
         }
     }
 
-    val customerName = remember(proUserEmail, isFreeTrial) {
-        val savedName = localPrefs.getString("user_name", "")?.trim().orEmpty()
-        if (savedName.isNotEmpty()) {
-            savedName
+    val customerName = remember(savedUserName, proUserEmail) {
+        if (savedUserName.isNotEmpty()) {
+            savedUserName
         } else {
             val emailPrefix = proUserEmail?.substringBefore("@")?.trim().orEmpty()
             if (emailPrefix.isNotEmpty()) {
                 emailPrefix.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
             } else {
-                "Pro User"
+                "Boss"
             }
         }
     }
@@ -1352,7 +1447,7 @@ private fun HomeTabContent(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Grouped Top Section so Greeting / Unlock Premium stays tightly positioned at the top
+        // Grouped Top Section so Greeting + User Name stays tightly positioned at the top
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1501,7 +1596,7 @@ private fun HomeTabContent(
             }
         }
 
-        // Second Row: Greeting + Customer Name (if Pro) OR Unlock Premium (if Free), matching reference screenshot
+        // Second Row: Greeting + User Name from Personal ("Tumhara naam")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1512,16 +1607,9 @@ private fun HomeTabContent(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .then(
-                        if (isFreeTrial) {
-                            Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(onClick = onUnlockPro)
-                                .testTag("free_trial_unlock_button")
-                        } else {
-                            Modifier
-                        }
-                    ),
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenPersonal)
+                    .testTag("home_user_name_greeting"),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
@@ -1530,38 +1618,16 @@ private fun HomeTabContent(
                     color = SilverMuted,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (isFreeTrial) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Unlock Premium",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 26.sp
-                            ),
-                            color = PearlWhite
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = "Unlock Premium",
-                            tint = AmberWarm,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        text = customerName,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 28.sp
-                        ),
-                        color = PearlWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = customerName,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 28.sp
+                    ),
+                    color = PearlWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Spacer(modifier = Modifier.width(12.dp))

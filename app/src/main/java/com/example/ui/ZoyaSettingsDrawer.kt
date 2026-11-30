@@ -106,7 +106,6 @@ fun ZoyaSettingsDrawer(
     onOpenPersonal: () -> Unit,
     onOpenVoiceEngine: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAllFeatures: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenAppUpdate: () -> Unit,
     onOpenRules: () -> Unit,
@@ -120,18 +119,6 @@ fun ZoyaSettingsDrawer(
 
     val allItems = remember(availableUpdateTag, isFreeTrial) {
         listOf(
-            DrawerMenuItemData(
-                title = "Zoya Sob Features",
-                section = "TOP",
-                icon = Icons.Rounded.AutoAwesome,
-                badge = "PRO",
-                isProBadge = true,
-                isLocked = isFreeTrial,
-                onClick = {
-                    onDismiss()
-                    onOpenAllFeatures()
-                }
-            ),
             DrawerMenuItemData(
                 title = "Personal",
                 section = "TOP",

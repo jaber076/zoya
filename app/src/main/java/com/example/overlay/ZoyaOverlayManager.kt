@@ -106,6 +106,22 @@ object ZoyaOverlayManager {
         }
     }
 
+    private fun isCurrentlySleeping(): Boolean {
+        return ZoyaForegroundService.isPausedFlow.value
+    }
+
+    fun onSleepModeChanged(context: Context, isSleeping: Boolean) {
+        appContext = context.applicationContext
+        if (isSleeping) {
+            hide()
+        } else {
+            manuallyDismissedInSession = false
+            if (!isAppInForeground && isServiceCurrentlyActive() && isFloatingOrbEnabled(context) && canDrawOverlays(context)) {
+                show(context)
+            }
+        }
+    }
+
     fun setServiceActive(context: Context, active: Boolean) {
         appContext = context.applicationContext
         isZoyaStarted = active
@@ -113,7 +129,7 @@ object ZoyaOverlayManager {
             manuallyDismissedInSession = false
             currentState = ZoyaState.IDLE
             hide()
-        } else if (!isAppInForeground && isFloatingOrbEnabled(context) && canDrawOverlays(context) && !manuallyDismissedInSession) {
+        } else if (!isCurrentlySleeping() && !isAppInForeground && isFloatingOrbEnabled(context) && canDrawOverlays(context) && !manuallyDismissedInSession) {
             show(context)
         }
     }
@@ -125,7 +141,7 @@ object ZoyaOverlayManager {
             manuallyDismissedInSession = false
             hide()
         } else {
-            if (isServiceCurrentlyActive() && isFloatingOrbEnabled(context) && canDrawOverlays(context) && !manuallyDismissedInSession) {
+            if (!isCurrentlySleeping() && isServiceCurrentlyActive() && isFloatingOrbEnabled(context) && canDrawOverlays(context) && !manuallyDismissedInSession) {
                 show(context)
             }
         }
@@ -143,6 +159,7 @@ object ZoyaOverlayManager {
         appContext = ctx
         mainHandler.post {
             if (isAppInForeground ||
+                isCurrentlySleeping() ||
                 !isServiceCurrentlyActive() ||
                 !isFloatingOrbEnabled(ctx) ||
                 !canDrawOverlays(ctx) ||

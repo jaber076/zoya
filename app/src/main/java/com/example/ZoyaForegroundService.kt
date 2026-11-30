@@ -108,6 +108,7 @@ class ZoyaForegroundService : Service() {
 
     private val startLiveAudioAfterWakeRunnable = Runnable {
         if (!isPausedByUser && ZoyaLicenseController.isAiCurrentlyAllowed()) {
+            ZoyaOverlayManager.onSleepModeChanged(this, isSleeping = false)
             requestVoiceAudioFocus()
             if (!isRecording) {
                 startMicrophoneLoop()
@@ -660,6 +661,66 @@ class ZoyaForegroundService : Service() {
         }
     }
 
+    private fun playWakeUpChime() {
+        thread(start = true, name = "ZoyaWakeChime") {
+            var track: AudioTrack? = null
+            try {
+                val chimeRate = 24000
+                val totalSamples = (chimeRate * 0.175f).toInt() // ~175ms short pleasant two-note chime
+                val pcm = ShortArray(totalSamples)
+                val noteSplit = (totalSamples * 0.44f).toInt()
+                val twoPi = 2.0 * kotlin.math.PI
+
+                for (i in 0 until totalSamples) {
+                    val isFirst = i < noteSplit
+                    val localIdx = if (isFirst) i else (i - noteSplit)
+                    val localLen = if (isFirst) noteSplit else (totalSamples - noteSplit)
+                    val progress = localIdx.toDouble() / localLen.coerceAtLeast(1)
+
+                    // Smooth bell envelope: rapid soft attack + silky exponential decay
+                    val attack = (localIdx / (chimeRate * 0.008)).coerceAtMost(1.0)
+                    val decay = kotlin.math.exp(-progress * 3.6)
+                    val env = attack * decay
+
+                    // Soft ascending chime: G5 (784 Hz) -> C6 (1046.5 Hz) with subtle octave shimmer
+                    val baseFreq = if (isFirst) 784.0 else 1046.5
+                    val t = i.toDouble() / chimeRate
+                    val wave = kotlin.math.sin(twoPi * baseFreq * t) * 0.78 +
+                        kotlin.math.sin(twoPi * (baseFreq * 2.0) * t) * 0.22
+                    pcm[i] = (wave * env * 13500.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+
+                val byteCount = pcm.size * 2
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(chimeRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(byteCount)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(210L)
+            } catch (e: Exception) {
+                Log.w("ZoyaDiagnostic", "Wake chime playback skipped: ${e.message}")
+            } finally {
+                try { track?.stop() } catch (_: Exception) {}
+                try { track?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun pauseZoyaInBackground() {
         if (isPausedByUser) return
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
@@ -667,6 +728,7 @@ class ZoyaForegroundService : Service() {
         isPausedByUser = true
         _isPausedFlow.value = true
         _audioLevelFlow.value = 0f
+        ZoyaOverlayManager.onSleepModeChanged(this, isSleeping = true)
         stopMicrophoneOnly()
         flushAudioOutputImmediately()
         if (::liveSessionManager.isInitialized) {
@@ -687,14 +749,16 @@ class ZoyaForegroundService : Service() {
         if (!isPausedByUser && isRecording && currentState != ZoyaState.IDLE) return
         serviceHandler.removeCallbacks(startWakeWordRunnable)
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
+        val wasSleeping = isPausedByUser
         val wasWakeListening = ZoyaWakeWordEngine.isListeningFlow.value
         wakeWordEngine?.stopListening()
         isPausedByUser = false
         _isPausedFlow.value = false
         updateForegroundNotification()
-        if (fromWakeWord || wasWakeListening) {
-            // Brief handoff delay so SpeechRecognizer releases hardware mic cleanly before AudioRecord starts
-            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 220L)
+        if (wasSleeping || fromWakeWord || wasWakeListening) {
+            // Play short crisp wake-up chime right before orb appears & live mic resumes
+            playWakeUpChime()
+            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 240L)
         } else {
             startLiveAudioAfterWakeRunnable.run()
         }

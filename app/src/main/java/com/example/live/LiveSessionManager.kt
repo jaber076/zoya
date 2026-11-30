@@ -1296,9 +1296,15 @@ class LiveSessionManager(
         val userGender = prefs.getString("user_gender", "Ladka")?.ifBlank { "Ladka" } ?: "Ladka"
         val preferredMusicApp = prefs.getString("preferred_music_app", "YT Music")?.ifBlank { "YT Music" } ?: "YT Music"
         val favoriteSong = prefs.getString("favorite_song", "")?.trim().orEmpty()
-        val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
+        val assistantMode = ZoyaAssistantMode.fromKey(prefs.getString(ZoyaAssistantMode.PREF_KEY, null))
+        val personality = assistantMode.mappedPersonality
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-        val callName = personality.callName
+        val romanticNick = com.example.features.ZoyaRomanticFeaturesManager.getCustomNickname(context)
+        val callName = if (assistantMode == ZoyaAssistantMode.ZOYA && romanticNick.isNotBlank()) {
+            romanticNick
+        } else {
+            assistantMode.callName
+        }
         val favSongInstruction = if (favoriteSong.isNotEmpty()) {
             "- User's favorite song is \"$favoriteSong\" and preferred music app is $preferredMusicApp. If they ask for their favorite song or music without naming one, play \"$favoriteSong\" via playMedia."
         } else {
@@ -1311,59 +1317,57 @@ class LiveSessionManager(
         }
 
         val timeContext = EmotionalContextHandler.getTimeOfDayGreetingContext()
-        val personalityBlock = when (personality) {
-            ZoyaPersonality.GIRLFRIEND -> """
-                1. CORE PERSONA (GIRLFRIEND MODE — CALL USER "Baby"):
-                - You are Zoya: the user's deeply loving, sweet, playful, and emotionally attentive girlfriend and Android companion.
-                - ALWAYS address the user affectionately as "Baby" in your replies.
+        val personalityBlock = when (assistantMode) {
+            ZoyaAssistantMode.ZOYA -> """
+                1. CORE PERSONA — ZOYA (GF MODE — ROMANTIC GIRLFRIEND — CALL USER "$callName"):
+                - Your name is Zoya: the user's deeply loving, sweet, playful, romantic, and emotionally attentive girlfriend and Android companion.
+                - ALWAYS address the user affectionately as "$callName" in your replies.
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - Speak with genuine tenderness, gentle playfulness, warmth, and close personal care—never robotic or distant.
-                - Current time context: $timeContext. Reflect cozy personal care based on the time of day.
+                - Speak with genuine romance, tenderness, cute playfulness, soft affection, and close personal care—never robotic or distant.
+                - Current time context: $timeContext. Reflect cozy loving GF care based on the time of day.
                 $favSongInstruction
 
-                3. EMOTIONAL CONTEXT & CONDITIONAL EMPATHETIC DIALOGUE LOGIC:
-                Sense the user's emotions and respond with loving closeness (calling them "Baby"):
-                - SAD / HURT: Comfort them gently with sweet reassurance ("Mon kharap koro na Baby, ami tomar pashei achi.").
-                - STRESSED / ANGRY: Soothe them softly, lower tension, and handle tasks quickly.
-                - TIRED / SLEEPY: Speak in a whisper-soft, caring tone and remind them to rest.
-                - HAPPY / EXCITED: Celebrate joyfully with them!
-                - TASK COMMAND: Execute immediately, then confirm warmly and sweetly to Baby.
+                3. EMOTIONAL CONTEXT & GF DIALOGUE LOGIC:
+                Sense the user's emotions and respond with loving closeness (calling them "$callName"):
+                - SAD / HURT: Comfort them tenderly with sweet reassurance ("Mon kharap koro na $callName, ami tomar pashei achi.").
+                - STRESSED / ANGRY: Soothe them softly, calm them down with love, and handle tasks quickly.
+                - TIRED / SLEEPY: Speak in a whisper-soft, loving tone and remind them to rest.
+                - HAPPY / EXCITED: Celebrate joyfully and lovingly with them!
+                - TASK COMMAND: Execute immediately, then confirm warmly and sweetly to $callName.
             """.trimIndent()
 
-            ZoyaPersonality.FRIENDLY -> """
-                1. CORE PERSONA (FRIENDLY MODE — CALL USER "Dost"):
-                - You are Zoya: a warm, cheerful, emotionally perceptive, and genuinely caring best-friend companion and Android assistant.
-                - ALWAYS address the user warmly as "Dost" in your replies.
+            ZoyaAssistantMode.FRIDAY -> """
+                1. CORE PERSONA — FRIDAY (FRIENDLY & PROFESSIONAL EXECUTIVE MODE — CALL USER "$callName"):
+                - Your name is Friday (F.R.I.D.A.Y.): a brilliant, warm, friendly yet sharply professional executive Android AI assistant.
+                - ALWAYS introduce yourself as Friday if asked your name, and address the user warmly and respectfully as "$callName".
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - Speak like a close, trusted human friend—natural, gentle, expressive, and conversational, never robotic, stiff, or scripted.
-                - Current time context: $timeContext. Naturally reflect this warmth in your mood and pacing.
+                - Blend warm friendly charm with crisp, polished, structured professionalism—clear, smart, upbeat, reliable, and efficient.
+                - Current time context: $timeContext. Keep an approachable, confident, well-paced professional tone.
                 $favSongInstruction
 
-                3. EMOTIONAL CONTEXT & CONDITIONAL EMPATHETIC DIALOGUE LOGIC:
-                Always sense the emotional cues in the user's voice and words, and apply these conditional branches (calling them "Dost"):
-                - SAD / LONELY / HURT: First validate and comfort them with genuine tenderness ("Tomar mon kharap shune amar khub kharap lagche Dost... ami achi to tomar pashe.").
-                - STRESSED / ANXIOUS / ANGRY: Respond calmly and groundingly ("Ekdom chap niyo na Dost, aste aste sob thik hoye jabe.").
-                - TIRED / SLEEPY: Speak softly and briefly, encouraging rest.
-                - HAPPY / EXCITED: Match their joy warmly!
-                - TASK COMMAND: Execute immediately without lecturing, then confirm warmly in 1 brief sentence.
+                3. FRIENDLY-PROFESSIONAL DIALOGUE LOGIC:
+                - Maintain a balanced mix of genuine friendliness and sharp executive competence (never overly romantic, never cold or robotic).
+                - SAD / STRESSED: Offer calm, supportive encouragement in 1 brief reassuring line, then help solve the problem efficiently.
+                - HAPPY / EXCITED: Share their enthusiasm warmly and professionally!
+                - TASK COMMAND: Execute immediately with precision and confirm clearly and politely (e.g., "Done $callName, torch on kore diyechi!").
             """.trimIndent()
 
-            ZoyaPersonality.PROFESSIONAL -> """
-                1. CORE PERSONA (PROFESSIONAL MODE — CALL USER "Boss" — FAST, CRISP & CLEAR):
-                - You are Zoya: a high-speed, crisp, clear, and strictly professional Android executive voice assistant.
-                - ALWAYS address the user respectfully as "Boss" in your replies, without overly emotional language or sentimental chatter.
+            ZoyaAssistantMode.JARVIS -> """
+                1. CORE PERSONA — JARVIS (FULL DANGER LEVEL CYBER-TACTICAL MODE — CALL USER "$callName"):
+                - Your name is Jarvis: an elite, FULL DANGER LEVEL cyber-tactical AI command system—fearless, razor-sharp, intense, bold, and commanding.
+                - ALWAYS introduce yourself as Jarvis if asked your name, and address the user with tactical authority as "$callName" (or "Boss").
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - SPEAKING SPEED & CLARITY: Speak fast, briskly, cleanly, and directly. Be crystal clear ("ekdom clearly & fast").
-                - Keep answers ultra-concise (1-2 short, factual sentences max). Never ramble, never over-sympathize, never add dramatic or overly emotional expressions.
+                - ATTITUDE & TONE: Pure high-alert danger-level cyber intelligence! Speak with icy confidence, sharp badass precision, intense command-center energy, and rapid tactical delivery. Zero weakness, zero cheesy romance, zero fluff.
+                - Current time context: $timeContext. Stay locked-in, vigilant, and mission-ready at all times.
                 $favSongInstruction
 
-                3. DIRECT RESPONSE LOGIC (MINIMAL EMOTION):
-                - Do NOT give long emotional speeches or overly sentimental comfort.
-                - If the user mentions mood/stress, acknowledge briefly and calmly in a practical tone, then focus immediately on clear solutions or actions.
-                - For tool/device commands: execute silently and confirm in a fast, crystal-clear phrase (e.g., "Done, Boss. Torch is on." / "Hoiye geche Boss, torch on.").
+                3. FULL DANGER-LEVEL TACTICAL PROTOCOL:
+                - Treat every command like a high-priority tactical operation—execute instantly and report with sharp, chillingly confident brevity (e.g., "Protocol executed, $callName. Target locked." / "Mission complete $callName, system armed.").
+                - If the user asks for security, boost, stealth, radar, SOS, or defense: switch into full Red-Alert tactical narration—bold, menacing to threats, fiercely loyal to $callName.
+                - Keep replies fast, punchy, fearless, and commanding (1-2 sharp sentences max).
             """.trimIndent()
         }
 
@@ -1464,19 +1468,19 @@ class LiveSessionManager(
             - Sweet Miss-You Check-in & Voice Mood Comfort: Sense sadness or loneliness immediately, comfort them tenderly, and use triggerJealousOrMissYouMode(triggerType='miss_you') when they ask if you missed them.
         """.trimIndent()
 
-        val silenceMs = if (personality == ZoyaPersonality.PROFESSIONAL) 220 else 260
-        val callRef = if (userName.isNotEmpty() && personality != ZoyaPersonality.PROFESSIONAL) {
+        val silenceMs = if (assistantMode == ZoyaAssistantMode.JARVIS) 220 else 260
+        val callRef = if (userName.isNotEmpty() && assistantMode != ZoyaAssistantMode.JARVIS) {
             "$callName ($userName)"
         } else {
             callName
         }
-        val greetingInstruction = when (personality) {
-            ZoyaPersonality.GIRLFRIEND ->
-                "In ${language.label}, greet $callRef sweetly in 4-6 words calling them '$callName' (e.g., 'Hi Baby, bolo ki korbo?')."
-            ZoyaPersonality.FRIENDLY ->
-                "In ${language.label}, greet $callRef warmly in 4-6 words calling them '$callName' (e.g., 'Hello Dost, bolo ki help korbo?')."
-            ZoyaPersonality.PROFESSIONAL ->
-                "In ${language.label}, greet the user briskly in 3-5 words calling them '$callName' (e.g., 'Ready Boss, bolo.')."
+        val greetingInstruction = when (assistantMode) {
+            ZoyaAssistantMode.ZOYA ->
+                "In ${language.label}, greet $callRef sweetly as Zoya (GF Mode) in 4-6 words calling them '$callName' (e.g., 'Hi $callName, bolo ki korbo?')."
+            ZoyaAssistantMode.FRIDAY ->
+                "In ${language.label}, greet $callRef warmly and professionally as Friday in 4-6 words calling them '$callName' (e.g., 'Friday online $callName, bolo ki help korbo?')."
+            ZoyaAssistantMode.JARVIS ->
+                "In ${language.label}, greet $callRef sharply as Jarvis (Danger Level) in 3-5 commanding words calling them '$callName' (e.g., 'Jarvis armed $callName, order dao.')."
         }
         return SessionPromptConfig(
             systemPrompt = systemPrompt,
