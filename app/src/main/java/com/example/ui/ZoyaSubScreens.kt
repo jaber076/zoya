@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -88,6 +89,7 @@ import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import com.example.live.ZoyaVoiceOption
 import com.example.live.ZoyaVoices
+import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CardBottomShade
 import com.example.ui.theme.CardTopHighlight
 import com.example.ui.theme.CrimsonSoft
@@ -888,21 +890,79 @@ internal fun SubScreenTopBar(
 }
 
 @Composable
+internal fun ProBadgePill(
+    isLocked: Boolean,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (isLocked) AmberWarm else EmeraldGlow
+    val bgBrush = if (isLocked) {
+        Brush.horizontalGradient(
+            listOf(AmberWarm.copy(alpha = 0.24f), AmberWarm.copy(alpha = 0.12f))
+        )
+    } else {
+        Brush.horizontalGradient(
+            listOf(EmeraldGlow.copy(alpha = 0.22f), SkyGlowPrimary.copy(alpha = 0.16f))
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(bgBrush, RoundedCornerShape(50))
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 10.dp,
+                vertical = if (compact) 2.5.dp else 4.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.AutoAwesome,
+                contentDescription = if (isLocked) "Pro feature locked" else "Pro feature unlocked",
+                tint = accent,
+                modifier = Modifier.size(if (compact) 10.dp else 12.dp)
+            )
+            Text(
+                text = "PRO",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp,
+                    fontSize = if (compact) 10.sp else 11.sp
+                ),
+                color = accent
+            )
+        }
+    }
+}
+
+@Composable
 internal fun PersonalSectionCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    isLocked: Boolean = false,
+    badge: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val borderBrush = if (isLocked) {
+        Brush.verticalGradient(
+            listOf(AmberWarm.copy(alpha = 0.45f), AmberWarm.copy(alpha = 0.12f))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(PearlWhite.copy(alpha = 0.14f), PearlWhite.copy(alpha = 0.03f))
+        )
+    }
+
     Surface(
         shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
-        border = BorderStroke(
-            1.dp,
-            Brush.verticalGradient(
-                listOf(PearlWhite.copy(alpha = 0.14f), PearlWhite.copy(alpha = 0.03f))
-            )
-        ),
+        border = BorderStroke(1.dp, borderBrush),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
@@ -928,13 +988,17 @@ internal fun PersonalSectionCard(
                         .background(
                             Brush.verticalGradient(listOf(ObsidianElevated, ObsidianDeep))
                         )
-                        .border(1.dp, PearlWhite.copy(alpha = 0.10f), CircleShape),
+                        .border(
+                            1.dp,
+                            if (isLocked) AmberWarm.copy(alpha = 0.45f) else PearlWhite.copy(alpha = 0.10f),
+                            CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = icon,
+                        imageVector = if (isLocked) Icons.Rounded.Lock else icon,
                         contentDescription = title,
-                        tint = SkyGlowLight,
+                        tint = if (isLocked) AmberWarm else SkyGlowLight,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -943,7 +1007,7 @@ internal fun PersonalSectionCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = PearlWhite
+                        color = if (isLocked) PearlWhite.copy(alpha = 0.85f) else PearlWhite
                     )
                     Text(
                         text = subtitle,
@@ -951,6 +1015,8 @@ internal fun PersonalSectionCard(
                         color = SilverMuted
                     )
                 }
+
+                badge?.invoke()
             }
 
             content()

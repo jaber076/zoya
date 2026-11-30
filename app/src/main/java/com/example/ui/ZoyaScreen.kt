@@ -129,8 +129,10 @@ import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
+import com.example.live.ZoyaWakeWordEngine
 import com.example.features.ZoyaCyberJarvisManager
 import com.example.features.ZoyaExtraPowerFeatures
+import com.example.features.ZoyaRomanticFeaturesManager
 import com.example.overlay.ZoyaOverlayManager
 import com.example.screenshare.ZoyaScreenShareManager
 import com.example.update.GitHubUpdateChecker
@@ -173,7 +175,8 @@ private enum class ZoyaSubScreen {
     SETTINGS,
     ALL_PERMISSIONS,
     TOOLS,
-    NOTIFICATIONS
+    NOTIFICATIONS,
+    ALL_FEATURES_GUIDE
 }
 
 private data class QuickToolAction(
@@ -227,7 +230,11 @@ fun ZoyaScreen(
     val isAntiTheftArmed by ZoyaCyberJarvisManager.isAntiTheftArmedFlow.collectAsState()
     val isHandWaveMagicActive by ZoyaCyberJarvisManager.isHandWaveMagicFlow.collectAsState()
     val fakeCallState by ZoyaCyberJarvisManager.fakeCallStateFlow.collectAsState()
+    val romanticOverlayState by ZoyaRomanticFeaturesManager.heartOverlayFlow.collectAsState()
     var serviceStarted by remember { mutableStateOf(ZoyaForegroundService.activeService != null) }
+    LaunchedEffect(isZoyaPaused, zoyaState) {
+        serviceStarted = ZoyaForegroundService.activeService != null
+    }
     var promptDraft by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
 
@@ -360,34 +367,42 @@ fun ZoyaScreen(
             }
             apiKey.isEmpty() -> showApiKeyDialog = true
             !serviceStarted -> launchZoyaService()
+            isZoyaPaused -> {
+                val active = ZoyaForegroundService.activeService
+                if (active != null) active.resumeZoyaInBackground() else launchZoyaService()
+            }
             zoyaState == ZoyaState.IDLE -> {
                 val active = ZoyaForegroundService.activeService
                 if (active != null) active.reconnectSession() else launchZoyaService()
             }
             else -> {
-                context.stopService(Intent(context, ZoyaForegroundService::class.java))
-                serviceStarted = false
+                val active = ZoyaForegroundService.activeService
+                if (active != null && ZoyaWakeWordEngine.isEnabled(context)) {
+                    active.pauseZoyaInBackground()
+                    Toast.makeText(
+                        context,
+                        "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    context.stopService(Intent(context, ZoyaForegroundService::class.java))
+                    serviceStarted = false
+                }
             }
         }
     }
 
-    fun isMobileControlCommand(command: String): Boolean {
+    fun isFreeConversationCommand(command: String): Boolean {
         val lower = command.lowercase()
-        return lower.contains("torch") ||
-            lower.contains("gaana") ||
-            lower.contains("bajao") ||
-            lower.contains("play a relaxing song") ||
-            lower.contains("open phone dialer") ||
-            lower.contains("open whatsapp") ||
-            lower.contains("open youtube") ||
-            lower.contains("set volume") ||
-            lower.contains("notification panel") ||
-            lower.contains("call ")
+        return lower.contains("kemon acho") ||
+            lower.contains("developer ke") ||
+            lower.contains("গল্প koro") ||
+            lower.contains("website")
     }
 
     fun sendCommandOrWake(command: String) {
-        if (isFreeTrial && isMobileControlCommand(command)) {
-            lockedFeaturePrompt = "Mobile Control Commands"
+        if (isFreeTrial && !isFreeConversationCommand(command)) {
+            lockedFeaturePrompt = "Zoya Pro Features (Kotha bola chara baki sob feature)"
             return
         }
         if (!aiEnabledByOwner) {
@@ -399,6 +414,10 @@ fun ZoyaScreen(
         if (normalized.isEmpty()) return
         val lower = normalized.lowercase()
         if (lower == "screen share on koro" || lower == "start screen share") {
+            if (isFreeTrial) {
+                lockedFeaturePrompt = "Live Screen Share (Pro Feature)"
+                return
+            }
             if (apiKey.isEmpty()) {
                 showApiKeyDialog = true
                 return
@@ -633,6 +652,7 @@ fun ZoyaScreen(
                             zoyaState = zoyaState,
                             audioLevel = audioLevel,
                             serviceStarted = serviceStarted,
+                            isZoyaPaused = isZoyaPaused,
                             currentEmotion = currentEmotion,
                             isFreeTrial = isFreeTrial,
                             freeTrialRemainingMs = freeTrialRemainingMs,
@@ -734,10 +754,12 @@ fun ZoyaScreen(
         ZoyaSettingsDrawer(
             visible = showMenu,
             availableUpdateTag = availableUpdateTag,
+            isFreeTrial = isFreeTrial,
             onDismiss = { showMenu = false },
             onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
             onOpenVoiceEngine = { activeSubScreen = ZoyaSubScreen.VOICE_ENGINE },
             onOpenSettings = { activeSubScreen = ZoyaSubScreen.SETTINGS },
+            onOpenAllFeatures = { activeSubScreen = ZoyaSubScreen.ALL_FEATURES_GUIDE },
             onOpenApiKey = { showApiKeyDialog = true },
             onOpenAppUpdate = {
                 if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
@@ -751,6 +773,24 @@ fun ZoyaScreen(
         )
 
         when (activeSubScreen) {
+            ZoyaSubScreen.ALL_FEATURES_GUIDE -> ZoyaAllFeaturesGuideScreen(
+                isFreeTrial = isFreeTrial,
+                onRunCommand = { cmd ->
+                    if (isFreeTrial && !isFreeConversationCommand(cmd)) {
+                        lockedFeaturePrompt = "Zoya Pro Features (Kotha bola chara baki sob feature)"
+                    } else {
+                        activeSubScreen = ZoyaSubScreen.NONE
+                        sendCommandOrWake(cmd)
+                    }
+                },
+                onUnlockPro = {
+                    ZoyaLicenseController.openLicenseActivation(
+                        context,
+                        reason = "Kotha bola chara Zoya-r baki sob Romantic, Cyber o Control feature use korte Pro License Key activate korun."
+                    )
+                },
+                onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+            )
             ZoyaSubScreen.VOICE_ENGINE -> VoiceEngineScreen(
                 onBack = { activeSubScreen = ZoyaSubScreen.NONE }
             )
@@ -765,6 +805,10 @@ fun ZoyaScreen(
                 floatingOrbEnabled = floatingOrbEnabled,
                 hasOverlayPermission = hasOverlayPermission,
                 permissionsSummary = permissionsSummary,
+                isFreeTrial = isFreeTrial,
+                onUnlockPro = { featureName ->
+                    lockedFeaturePrompt = featureName
+                },
                 onToggleFloatingOrb = { next ->
                     floatingOrbEnabled = next
                     ZoyaOverlayManager.setFloatingOrbEnabled(context, next)
@@ -775,6 +819,7 @@ fun ZoyaScreen(
                 onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
                 onOpenVoiceEngine = { activeSubScreen = ZoyaSubScreen.VOICE_ENGINE },
                 onOpenAllPermissions = { activeSubScreen = ZoyaSubScreen.ALL_PERMISSIONS },
+                onOpenAllFeaturesGuide = { activeSubScreen = ZoyaSubScreen.ALL_FEATURES_GUIDE },
                 onOpenApiKey = { showApiKeyDialog = true },
                 onOpenAppUpdate = {
                     if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
@@ -793,6 +838,7 @@ fun ZoyaScreen(
                 }
             )
             ZoyaSubScreen.TOOLS -> ToolsSubScreen(
+                isFreeTrial = isFreeTrial,
                 onRunCommand = { cmd -> sendCommandOrWake(cmd) },
                 onOpenAccessibility = {
                     val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -1004,12 +1050,12 @@ fun ZoyaScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "$featureTitle (Call, App Open, WhatsApp, Torch, Volume, Brightness) use korte Zoya License Key buy kore activate korte hobe.",
+                        text = "Free trial-e shudhu Zoya-r sathe kotha bola free. Kotha bola chara baki sob Romantic, Cyber, Screen Share o Mobile Control feature shudhu Zoya Pro License Key-te paben.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = PearlWhite
                     )
                     Text(
-                        text = "Free 10-minute trial-e shudhu mobile control command chara baki shob kaj korbe (${ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)} baki ache).",
+                        text = "Free 10-minute voice trial (${ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)} baki ache). Pro License Key activate kore sob 38+ feature unlock korun!",
                         style = MaterialTheme.typography.bodySmall,
                         color = SilverMuted
                     )
@@ -1165,6 +1211,69 @@ fun ZoyaScreen(
             }
         }
     }
+
+    romanticOverlayState?.let { romanticState ->
+        Surface(
+            color = ObsidianDeep.copy(alpha = 0.88f),
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable { ZoyaRomanticFeaturesManager.dismissRomanticOverlay() }
+                .testTag("romantic_heart_overlay")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                RoseSilk.copy(alpha = if (romanticState.isCandlelightDate) 0.42f else 0.34f),
+                                AmberWarm.copy(alpha = if (romanticState.isCandlelightDate) 0.22f else 0.08f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(30.dp),
+                    color = ObsidianElevated.copy(alpha = 0.94f),
+                    border = BorderStroke(1.5.dp, RoseSilk.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = "Romantic Heartbeat",
+                            tint = RoseSilk,
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Text(
+                            text = romanticState.title,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = PearlWhite
+                        )
+                        Text(
+                            text = romanticState.subtitle,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = SilverMuted
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        SoftClayPillButton(
+                            label = "Close Love Mode",
+                            icon = Icons.Rounded.Favorite,
+                            modifier = Modifier.width(190.dp),
+                            onClick = { ZoyaRomanticFeaturesManager.dismissRomanticOverlay() }
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1172,6 +1281,7 @@ private fun HomeTabContent(
     zoyaState: ZoyaState,
     audioLevel: Float,
     serviceStarted: Boolean,
+    isZoyaPaused: Boolean,
     currentEmotion: EmotionalTone,
     isFreeTrial: Boolean,
     freeTrialRemainingMs: Long,
@@ -1524,9 +1634,10 @@ private fun HomeTabContent(
                 .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ZoyaAuraCore(state = zoyaState, audioLevel = audioLevel)
+            ZoyaAuraCore(state = zoyaState, audioLevel = audioLevel, isPaused = isZoyaPaused)
             Spacer(modifier = Modifier.height(6.dp))
             val orbStatusText = when {
+                isZoyaPaused -> "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo"
                 !serviceStarted || zoyaState == ZoyaState.IDLE -> ""
                 zoyaState == ZoyaState.LISTENING -> "Bolun Sunchi"
                 zoyaState == ZoyaState.THINKING -> "Thinking..."
@@ -1536,7 +1647,9 @@ private fun HomeTabContent(
             Text(
                 text = orbStatusText,
                 style = MaterialTheme.typography.labelLarge,
-                color = stateAccent
+                color = if (isZoyaPaused) SilverMuted else stateAccent,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
 
@@ -2130,6 +2243,7 @@ private fun DockNavItem(
 
 @Composable
 private fun ToolsSubScreen(
+    isFreeTrial: Boolean = false,
     onRunCommand: (String) -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenApiKey: () -> Unit,
@@ -2159,6 +2273,7 @@ private fun ToolsSubScreen(
             )
             Box(modifier = Modifier.weight(1f)) {
                 ToolsTabContent(
+                    isFreeTrial = isFreeTrial,
                     onRunCommand = onRunCommand,
                     onOpenAccessibility = onOpenAccessibility,
                     onOpenApiKey = onOpenApiKey,
@@ -2171,6 +2286,7 @@ private fun ToolsSubScreen(
 
 @Composable
 private fun ToolsTabContent(
+    isFreeTrial: Boolean = false,
     onRunCommand: (String) -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenApiKey: () -> Unit,
@@ -2178,6 +2294,11 @@ private fun ToolsTabContent(
 ) {
     val tools = remember {
         listOf(
+            QuickToolAction("Virtual Hug & Heartbeat", "আসল হার্টবিট ভাইব্রেশনসহ রোমান্টিক আদর ও হাগ", "Zoya, amake ektu ador koro aar hug dao", Icons.Rounded.Favorite),
+            QuickToolAction("Candlelight Date & Lullaby", "রোমান্টিক ক্যান্ডেল-লাইট ডেট বা রাতের ঘুম পাড়ানি ফিসফিসানি", "Zoya, cholo candlelight date-e jai", Icons.Rounded.Favorite),
+            QuickToolAction("Romantic Shayari & Love Note", "বাংলা/হিন্দি রোমান্টিক শায়েরি ও লাভ মেসেজ লেখো", "Zoya, ekta mishti romantic shayari bolo", Icons.Rounded.AutoAwesome),
+            QuickToolAction("Couple Truth-or-Dare Game", "দুষ্টু-মিষ্টি রোমান্টিক Truth or Dare ও Love Quiz", "Zoya, cholo romantic Truth or Dare game kheli", Icons.Rounded.Favorite),
+            QuickToolAction("Jealous Girlfriend & Love Meter", "অভিমানী গার্লফ্রেন্ড মোড ও লাভ ক্যালকুলেটর", "Zoya, amader love percentage koto?", Icons.Rounded.Favorite),
             QuickToolAction("JARVIS VIP Boss Briefing", "Time, battery, RAM, khoroch ও security report এক কথায়", "Zoya, JARVIS Boss Briefing dao", Icons.Rounded.AutoAwesome),
             QuickToolAction("Live Screen Share", "Zoya apnar mobile-er pora screen dekhbe", "Screen share on koro", Icons.Rounded.ScreenShare),
             QuickToolAction("Voice Auto-Typing Anywhere", "WhatsApp, FB, Chrome-er যেকোনো বক্সে মুখে বলে টাইপ", "Box-e type koro Assalamu Alaikum kemon achen", Icons.AutoMirrored.Rounded.Send),
@@ -2215,44 +2336,153 @@ private fun ToolsTabContent(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text(
-                text = "Zoya Tools",
-                style = MaterialTheme.typography.displayMedium,
-                color = PearlWhite
-            )
-            Text(
-                text = "Tap any tool or speak your command naturally.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = SilverMuted
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Zoya Tools",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = PearlWhite
+                    )
+                    Text(
+                        text = if (isFreeTrial) {
+                            "Free mode-e shudhu kotha bola jay. Tools unlock korte Pro lagbe."
+                        } else {
+                            "Tap any tool or speak your command naturally."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SilverMuted
+                    )
+                }
+                ProBadgePill(isLocked = isFreeTrial)
+            }
+            if (isFreeTrial) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.48f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Pro Tools Locked",
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "All Zoya Tools are Pro-only. Tap any locked tool to unlock your Pro subscription.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFDE68A),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(6.dp))
         }
 
         items(tools) { tool ->
-            SoftClayBentoCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onRunCommand(tool.command) }
+            val cardBg = if (isFreeTrial) ObsidianSurface.copy(alpha = 0.72f) else ObsidianSurface
+            val cardBorder = if (isFreeTrial) {
+                Color(0xFFF59E0B).copy(alpha = 0.36f)
+            } else {
+                HairlineBorder
+            }
+            Surface(
+                onClick = { onRunCommand(tool.command) },
+                color = cardBg,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tool_card_${tool.label.lowercase().replace(" ", "_")}")
             ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Surface(
-                        color = SkyGlowPrimary.copy(alpha = 0.18f),
-                        shape = CircleShape
-                    ) {
-                        Icon(
-                            imageVector = tool.icon,
-                            contentDescription = tool.label,
-                            tint = SkyGlowLight,
-                            modifier = Modifier
-                                .padding(10.dp)
-                                .size(22.dp)
-                        )
+                    Box(contentAlignment = Alignment.Center) {
+                        Surface(
+                            color = if (isFreeTrial) {
+                                Color(0xFFF59E0B).copy(alpha = 0.14f)
+                            } else {
+                                SkyGlowPrimary.copy(alpha = 0.18f)
+                            },
+                            shape = CircleShape
+                        ) {
+                            Icon(
+                                imageVector = tool.icon,
+                                contentDescription = tool.label,
+                                tint = if (isFreeTrial) {
+                                    SilverMuted.copy(alpha = 0.75f)
+                                } else {
+                                    SkyGlowLight
+                                },
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .size(22.dp)
+                            )
+                        }
+                        if (isFreeTrial) {
+                            Surface(
+                                color = Color(0xFF1F1607),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.8f)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(18.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Locked",
+                                        tint = Color(0xFFFBBF24),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(tool.label, style = MaterialTheme.typography.titleMedium, color = PearlWhite)
-                        Text(tool.subtitle, style = MaterialTheme.typography.bodyMedium, color = SilverMuted)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = tool.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (isFreeTrial) PearlWhite.copy(alpha = 0.78f) else PearlWhite,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            ProBadgePill(isLocked = isFreeTrial, compact = true)
+                        }
+                        Text(
+                            text = tool.subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isFreeTrial) SilverMuted.copy(alpha = 0.72f) else SilverMuted
+                        )
+                        if (isFreeTrial) {
+                            Text(
+                                text = "Pro subscription required • Tap to unlock",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFBBF24)
+                            )
+                        }
                     }
                 }
             }

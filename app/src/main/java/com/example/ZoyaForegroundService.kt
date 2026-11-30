@@ -19,14 +19,20 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.Process
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.license.ZoyaLicenseController
 import com.example.live.LiveSessionManager
 import com.example.live.MicrophoneAudioProcessor
 import com.example.live.ZoyaState
+import com.example.live.ZoyaWakeWordEngine
 import com.example.features.ZoyaSmartFeaturesManager
 import com.example.notifications.ZoyaNotificationHelper
 import com.example.overlay.ZoyaOverlayManager
@@ -91,9 +97,32 @@ class ZoyaForegroundService : Service() {
     @Volatile
     private var isPausedByUser = false
 
+    private val serviceHandler = Handler(Looper.getMainLooper())
+    private var wakeWordEngine: ZoyaWakeWordEngine? = null
+
+    private val startWakeWordRunnable = Runnable {
+        if (isPausedByUser && ZoyaWakeWordEngine.isEnabled(this)) {
+            wakeWordEngine?.startListening()
+        }
+    }
+
+    private val startLiveAudioAfterWakeRunnable = Runnable {
+        if (!isPausedByUser && ZoyaLicenseController.isAiCurrentlyAllowed()) {
+            requestVoiceAudioFocus()
+            if (!isRecording) {
+                startMicrophoneLoop()
+            }
+            if (::liveSessionManager.isInitialized) {
+                liveSessionManager.startSession()
+            }
+            updateForegroundNotification()
+        }
+    }
+
     companion object {
         const val ACTION_PAUSE_ZOYA = "com.example.action.PAUSE_ZOYA"
         const val ACTION_RESUME_ZOYA = "com.example.action.RESUME_ZOYA"
+        const val ACTION_START_SLEEP_MODE = "com.example.action.START_SLEEP_MODE"
         const val ACTION_STOP_ZOYA = "STOP"
         private const val FOREGROUND_NOTIFICATION_ID = 1
 
@@ -249,6 +278,14 @@ class ZoyaForegroundService : Service() {
                 onInterrupt = onInterruptOut,
                 isAudioPlaybackBusy = { isAudioPlaybackBusy() }
             )
+
+            wakeWordEngine = ZoyaWakeWordEngine(this) { matchedPhrase ->
+                Log.i("ZoyaDiagnostic", "Wake-word detected: '$matchedPhrase' — waking Zoya!")
+                if (ZoyaLicenseController.isAiCurrentlyAllowed()) {
+                    triggerWakeHapticFeedback()
+                    resumeZoyaInBackground(fromWakeWord = true)
+                }
+            }
 
             createNotificationChannel()
             ZoyaNotificationHelper.ensureUpdatesChannel(this)
@@ -579,7 +616,8 @@ class ZoyaForegroundService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_PAUSE_ZOYA -> {
+            ACTION_PAUSE_ZOYA,
+            ACTION_START_SLEEP_MODE -> {
                 pauseZoyaInBackground()
                 return START_STICKY
             }
@@ -591,8 +629,41 @@ class ZoyaForegroundService : Service() {
         return START_STICKY
     }
 
+    private fun triggerWakeHapticFeedback() {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator != null && vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(45L)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun onSleepWakeWordPreferenceChanged(enabled: Boolean) {
+        if (isPausedByUser) {
+            serviceHandler.removeCallbacks(startWakeWordRunnable)
+            if (enabled) {
+                serviceHandler.postDelayed(startWakeWordRunnable, 200L)
+            } else {
+                wakeWordEngine?.stopListening()
+            }
+            updateForegroundNotification()
+        }
+    }
+
     fun pauseZoyaInBackground() {
         if (isPausedByUser) return
+        serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
+        serviceHandler.removeCallbacks(startWakeWordRunnable)
         isPausedByUser = true
         _isPausedFlow.value = true
         _audioLevelFlow.value = 0f
@@ -603,24 +674,30 @@ class ZoyaForegroundService : Service() {
         }
         abandonVoiceAudioFocus()
         updateForegroundNotification()
+        if (ZoyaWakeWordEngine.isEnabled(this)) {
+            serviceHandler.postDelayed(startWakeWordRunnable, 260L)
+        }
     }
 
-    fun resumeZoyaInBackground() {
+    fun resumeZoyaInBackground(fromWakeWord: Boolean = false) {
         if (!ZoyaLicenseController.isAiCurrentlyAllowed()) {
             stopSelf()
             return
         }
         if (!isPausedByUser && isRecording && currentState != ZoyaState.IDLE) return
+        serviceHandler.removeCallbacks(startWakeWordRunnable)
+        serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
+        val wasWakeListening = ZoyaWakeWordEngine.isListeningFlow.value
+        wakeWordEngine?.stopListening()
         isPausedByUser = false
         _isPausedFlow.value = false
-        requestVoiceAudioFocus()
-        if (!isRecording) {
-            startMicrophoneLoop()
-        }
-        if (::liveSessionManager.isInitialized) {
-            liveSessionManager.startSession()
-        }
         updateForegroundNotification()
+        if (fromWakeWord || wasWakeListening) {
+            // Brief handoff delay so SpeechRecognizer releases hardware mic cleanly before AudioRecord starts
+            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 220L)
+        } else {
+            startLiveAudioAfterWakeRunnable.run()
+        }
     }
 
     private fun stopMicrophoneOnly() {
@@ -686,6 +763,9 @@ class ZoyaForegroundService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        serviceHandler.removeCallbacksAndMessages(null)
+        wakeWordEngine?.destroy()
+        wakeWordEngine = null
         activeService = null
         ZoyaSmartFeaturesManager.unregisterBatteryMonitor(this)
         ZoyaScreenShareManager.stopScreenShare(notifyAi = false)
@@ -773,33 +853,41 @@ class ZoyaForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (isPausedByUser) {
-            "Zoya OFF (Background Standby)"
+        val wakeWordEnabled = ZoyaWakeWordEngine.isEnabled(this)
+        val title = "Zoya"
+        val subtitle = if (isPausedByUser) {
+            if (wakeWordEnabled) {
+                "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bole jagao"
+            } else {
+                "Zoya ghumacche \uD83D\uDE34 — Chalu korte niche 'Chalu koro' tap koro"
+            }
         } else {
             when (currentState) {
-                ZoyaState.LISTENING -> "Zoya ON • Listening..."
-                ZoyaState.THINKING -> "Zoya ON • Thinking..."
-                ZoyaState.SPEAKING -> "Zoya ON • Speaking..."
-                ZoyaState.IDLE -> "Zoya ON • Connecting..."
+                ZoyaState.LISTENING -> "Zoya jege ache • Listening... (Ghumate 'Ghumao' tap koro)"
+                ZoyaState.THINKING -> "Zoya jege ache • Thinking..."
+                ZoyaState.SPEAKING -> "Zoya jege ache • Speaking..."
+                ZoyaState.IDLE -> "Zoya jege ache • Connecting..."
             }
         }
-        val subtitle = if (isPausedByUser) {
-            "Mic bondho ache. Zoya ON korte niche tap koro."
-        } else {
-            "Background-e cholche. Zoya OFF korte niche tap koro."
-        }
-        val toggleLabel = if (isPausedByUser) "Zoya ON" else "Zoya OFF"
 
-        return NotificationCompat.Builder(this, "ZOYA_CHANNEL")
+        val builder = NotificationCompat.Builder(this, "ZOYA_CHANNEL")
             .setContentTitle(title)
             .setContentText(subtitle)
-            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(subtitle))
+            .setSmallIcon(R.drawable.ic_notif_mic)
+            .setColor(0xFF4F74A6.toInt())
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppPendingIntent)
-            .addAction(0, toggleLabel, togglePendingIntent)
-            .addAction(0, "Close", stopPendingIntent)
-            .build()
+
+        if (isPausedByUser) {
+            builder.addAction(0, "Chalu koro", togglePendingIntent)
+        } else {
+            builder.addAction(0, "Ghumao", togglePendingIntent)
+            builder.addAction(0, "Bondho koro", stopPendingIntent)
+        }
+
+        return builder.build()
     }
 }

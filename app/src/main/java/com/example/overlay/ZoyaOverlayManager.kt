@@ -160,7 +160,7 @@ object ZoyaOverlayManager {
                 windowManager = wm
 
                 val density = ctx.resources.displayMetrics.density
-                val orbSizePx = (104f * density).toInt()
+                val orbSizePx = (118f * density).toInt()
                 val (screenW, screenH) = getScreenBounds(wm)
 
                 val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -393,8 +393,10 @@ object ZoyaOverlayManager {
 }
 
 /**
- * Hardware-accelerated 120 FPS floating Siri-style Zoya 3D Circuit-Maze Sphere View.
- * Precomputes Paint objects and shaders outside onDraw so frame rendering stays zero-allocation.
+ * Hardware-accelerated 120 FPS borderless Dynamic Holographic Zoya Orb for the phone Home Screen.
+ * Mirrors the in-app ZoyaAuraCore 1:1: volumetric swirling plasma core, real-time voice-reactive
+ * acoustic ripple waves, 3D rotating circuit-maze sphere with active bloom, 3 tilted precision
+ * astro-gyroscope orbital rings, and 3 orbiting luminous energy comets.
  */
 private class SiriFloatingOrbView(
     context: Context,
@@ -410,31 +412,31 @@ private class SiriFloatingOrbView(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private var state: ZoyaState = initialState
+    private var isPaused: Boolean = ZoyaForegroundService.isPausedFlow.value
     private var isRunning = false
     private var lastFrameNanos = 0L
 
     private var yaw = 0f
     private var pulse = 0f
+    private var ripplePhase = 0f
     private var entryProgress = 0f
-    private var currentSpeed = speedFor(initialState)
-    private var currentScale = scaleFor(initialState)
+    private var smoothAudioLevel = 0f
+    private var currentSpeed = speedFor(initialState, false, 0f)
+    private var currentScale = scaleFor(initialState, false)
 
-    private var currentLineColor = lineColorFor(initialState)
-    private var currentHaloColor = haloColorFor(initialState)
-    private var currentSiriEdgeColor = siriEdgeColorFor(initialState)
+    private var currentLineColor = lineColorFor(initialState, false)
+    private var currentHaloColor = haloColorFor(initialState, false)
+    private var currentSecondaryColor = secondaryColorFor(initialState, false)
 
     private val ambientPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glassFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.argb(232, 9, 13, 24)
-    }
-    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val coreDepthPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val plasmaWispPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.6f * resources.displayMetrics.density
     }
-    private val outerSiriRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val lineGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2.2f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
     }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -448,19 +450,24 @@ private class SiriFloatingOrbView(
     }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 0.9f * resources.displayMetrics.density
+        strokeWidth = 0.95f * resources.displayMetrics.density
     }
     private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeWidth = 0.8f * resources.displayMetrics.density
     }
+    private val cometPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
 
     private var cachedCenterX = 0f
     private var cachedCenterY = 0f
     private var cachedRadius = 0f
     private var lastShaderState: ZoyaState? = null
+    private var lastShaderPaused: Boolean? = null
     private var ambientShader: RadialGradient? = null
+    private var coreDepthShader: RadialGradient? = null
 
     private var downRawX = 0f
     private var downRawY = 0f
@@ -495,25 +502,44 @@ private class SiriFloatingOrbView(
         cachedCenterX = w * 0.5f
         cachedCenterY = h * 0.5f
         cachedRadius = min(w, h) * 0.5f
-        rebuildAmbientShader()
+        rebuildShaders()
     }
 
-    private fun rebuildAmbientShader() {
+    private fun rebuildShaders() {
         if (cachedRadius <= 0f) return
         lastShaderState = state
-        val halo = haloColorFor(state)
-        val siri = siriEdgeColorFor(state)
+        lastShaderPaused = isPaused
+        val halo = haloColorFor(state, isPaused)
+        val secondary = secondaryColorFor(state, isPaused)
+
+        // Soft borderless dark depth nebula behind the holographic wireframe so traces stay legible over light wallpapers
+        coreDepthShader = RadialGradient(
+            cachedCenterX,
+            cachedCenterY,
+            cachedRadius * 0.82f,
+            intArrayOf(
+                Color.argb(175, 6, 10, 22),
+                Color.argb(128, 10, 14, 30),
+                Color.argb(42, 12, 16, 34),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0.0f, 0.48f, 0.76f, 1.0f),
+            Shader.TileMode.CLAMP
+        )
+        coreDepthPaint.shader = coreDepthShader
+
+        // Volumetric holographic aurora halo matching ZoyaAuraCore
         ambientShader = RadialGradient(
             cachedCenterX,
             cachedCenterY,
             cachedRadius,
             intArrayOf(
-                withAlpha(siri, 115),
-                withAlpha(halo, 70),
-                withAlpha(siri, 20),
+                withAlpha(halo, if (isPaused) 68 else 128),
+                withAlpha(secondary, if (isPaused) 32 else 74),
+                withAlpha(halo, 18),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0.45f, 0.72f, 0.88f, 1.0f),
+            floatArrayOf(0.28f, 0.62f, 0.84f, 1.0f),
             Shader.TileMode.CLAMP
         )
         ambientPaint.shader = ambientShader
@@ -524,23 +550,31 @@ private class SiriFloatingOrbView(
         if (lastFrameNanos != 0L) {
             val dt = ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
 
+            // Zero-allocation real-time read of live audio amplitude and sleep mode
+            isPaused = ZoyaForegroundService.isPausedFlow.value
+            val rawAudio = if (isPaused) 0f else ZoyaForegroundService.audioLevelFlow.value.coerceIn(0f, 1f)
+            val audioBlend = (dt * 14f).coerceIn(0f, 1f)
+            smoothAudioLevel += (rawAudio - smoothAudioLevel) * audioBlend
+
             if (entryProgress < 1f) {
                 entryProgress = (entryProgress + dt * 3.8f).coerceAtMost(1f)
             }
 
             val blend = (dt * 6f).coerceIn(0f, 1f)
-            currentSpeed += (speedFor(state) - currentSpeed) * blend
-            currentScale += (scaleFor(state) - currentScale) * blend
+            currentSpeed += (speedFor(state, isPaused, smoothAudioLevel) - currentSpeed) * blend
+            currentScale += (scaleFor(state, isPaused) - currentScale) * blend
 
-            currentLineColor = lerpColor(currentLineColor, lineColorFor(state), blend)
-            currentHaloColor = lerpColor(currentHaloColor, haloColorFor(state), blend)
-            currentSiriEdgeColor = lerpColor(currentSiriEdgeColor, siriEdgeColorFor(state), blend)
+            currentLineColor = lerpColor(currentLineColor, lineColorFor(state, isPaused), blend)
+            currentHaloColor = lerpColor(currentHaloColor, haloColorFor(state, isPaused), blend)
+            currentSecondaryColor = lerpColor(currentSecondaryColor, secondaryColorFor(state, isPaused), blend)
 
             yaw = (yaw + dt * currentSpeed) % (200f * PI.toFloat())
-            pulse = (pulse + dt * 2.6f) % (2f * PI.toFloat())
+            pulse = (pulse + dt * 2.5f) % (2f * PI.toFloat())
+            val rippleRate = if (isPaused) 0.25f else (0.65f + smoothAudioLevel * 0.85f)
+            ripplePhase = (ripplePhase + dt * rippleRate) % 1f
 
-            if (lastShaderState != state) {
-                rebuildAmbientShader()
+            if (lastShaderState != state || lastShaderPaused != isPaused) {
+                rebuildShaders()
             }
             invalidate()
         }
@@ -563,42 +597,77 @@ private class SiriFloatingOrbView(
         }
 
         val density = resources.displayMetrics.density
-        val breathing = 1f + when (state) {
-            ZoyaState.SPEAKING -> 0.045f * sin(pulse * 2.2f)
-            ZoyaState.LISTENING -> 0.028f * sin(pulse * 1.4f)
-            else -> 0.014f * sin(pulse)
+        val isActiveVoice = !isPaused && (state == ZoyaState.LISTENING || state == ZoyaState.SPEAKING)
+        val voiceBoost = if (isActiveVoice) smoothAudioLevel * 0.13f else 0f
+
+        val breathing = 1f + voiceBoost + when {
+            isPaused -> 0.012f * sin(pulse * 0.6f)
+            state == ZoyaState.SPEAKING -> 0.028f * sin(pulse * 2.2f)
+            state == ZoyaState.LISTENING -> 0.018f * sin(pulse * 1.5f)
+            else -> 0.011f * sin(pulse)
         }
 
-        val glassRadius = minDim * 0.37f * currentScale * springEntry * breathing
-        val sphereRadius = minDim * 0.255f * currentScale * springEntry * breathing
+        val sphereRadius = minDim * 0.30f * currentScale * springEntry * breathing
 
-        // 1. Siri-style outer luminous ambient glow
-        ambientPaint.alpha = (180 + (55 * (0.5f + 0.5f * sin(pulse)))).toInt().coerceIn(120, 245)
-        canvas.drawCircle(cx, cy, cachedRadius * springEntry, ambientPaint)
+        // 1. Borderless soft depth backdrop (keeps floating holographic orb vivid over any Home wallpaper)
+        canvas.drawCircle(cx, cy, cachedRadius * 0.82f * springEntry, coreDepthPaint)
 
-        // 2. Pulsing Siri halo ring outside glass orb
-        val haloPulseRadius = glassRadius * (1.07f + 0.04f * sin(pulse * 1.5f))
-        outerSiriRingPaint.color = withAlpha(
-            currentSiriEdgeColor,
-            if (state == ZoyaState.SPEAKING || state == ZoyaState.LISTENING) 145 else 85
+        // 2. Volumetric outer aurora halo expanding dynamically with voice amplitude
+        val haloAlpha = (if (isPaused) 130f else (185f + smoothAudioLevel * 70f + 24f * sin(pulse))).toInt().coerceIn(110, 255)
+        ambientPaint.alpha = haloAlpha
+        canvas.drawCircle(cx, cy, cachedRadius * springEntry * (0.94f + smoothAudioLevel * 0.06f), ambientPaint)
+
+        // 3. Swirling dual-polar volumetric plasma wisps inside the core (matches ZoyaAuraCore)
+        val wispOrbit = sphereRadius * (0.28f + smoothAudioLevel * 0.10f)
+        val w1x = cx + cos(yaw * 1.4f) * wispOrbit
+        val w1y = cy + sin(yaw * 1.4f) * wispOrbit * 0.85f
+        val w2x = cx - cos(yaw * 1.15f + 1.2f) * wispOrbit
+        val w2y = cy + sin(yaw * 1.15f + 1.2f) * wispOrbit * 0.9f
+        val wispRadius = sphereRadius * (0.82f + smoothAudioLevel * 0.14f)
+
+        plasmaWispPaint.color = withAlpha(
+            currentHaloColor,
+            (if (isPaused) 24f else (48f + smoothAudioLevel * 42f)).toInt().coerceIn(20, 105)
         )
-        canvas.drawCircle(cx, cy, haloPulseRadius, outerSiriRingPaint)
+        canvas.drawCircle(w1x, w1y, wispRadius * 0.62f, plasmaWispPaint)
 
-        // 3. Frosted Obsidian Glass Sphere backing (keeps orb crisp over bright apps)
-        canvas.drawCircle(cx, cy, glassRadius, glassFillPaint)
-        rimPaint.color = withAlpha(currentLineColor, 165)
-        canvas.drawCircle(cx, cy, glassRadius, rimPaint)
+        plasmaWispPaint.color = withAlpha(
+            currentSecondaryColor,
+            (if (isPaused) 20f else (42f + smoothAudioLevel * 38f)).toInt().coerceIn(18, 96)
+        )
+        canvas.drawCircle(w2x, w2y, wispRadius * 0.54f, plasmaWispPaint)
 
-        // 4. 3D Rotating Circuit-Maze Sphere (Zero allocation)
-        val tiltX = 0.28f
+        // 4. Dynamic voice-reactive acoustic ripple waves expanding outward
+        if (isActiveVoice || (!isPaused && state == ZoyaState.THINKING)) {
+            val rippleCount = if (isActiveVoice) 2 else 1
+            val waveEnergy = if (state == ZoyaState.THINKING) 0.55f else (0.38f + smoothAudioLevel * 0.62f)
+            for (w in 0 until rippleCount) {
+                val progress = (ripplePhase + w * 0.5f) % 1f
+                val r = sphereRadius * (1.06f + progress * (0.44f + smoothAudioLevel * 0.14f))
+                val alphaF = ((1f - progress) * (1f - progress) * 0.50f * waveEnergy).coerceIn(0f, 0.52f)
+                if (alphaF > 0.01f && r < cachedRadius) {
+                    ripplePaint.color = withAlpha(
+                        if (w == 0) currentHaloColor else currentSecondaryColor,
+                        (alphaF * 255f).toInt()
+                    )
+                    ripplePaint.strokeWidth = (1.5f * density * (1f - progress * 0.45f))
+                    canvas.drawCircle(cx, cy, r, ripplePaint)
+                }
+            }
+        }
+
+        // 5. 3D Rotating Holographic Circuit-Maze Sphere (Zero allocation, matches ZoyaAuraCore)
+        val tiltX = 0.28f + 0.05f * sin(pulse * 0.5f)
         val cosTilt = cos(tiltX)
         val sinTilt = sin(tiltX)
         val cosYaw = cos(yaw)
         val sinYaw = sin(yaw)
 
         val segs = geometry.segments
-        val frontStroke = 1.2f * density
-        val backStroke = 0.75f * density
+        val frontStroke = (1.28f + smoothAudioLevel * 0.35f) * density
+        val glowStroke = frontStroke * 2.4f
+        val backStroke = 0.78f * density
+        val dimFactor = if (isPaused) 0.65f else 1f
 
         // Back-hemisphere traces
         linePaint.strokeWidth = backStroke
@@ -624,7 +693,7 @@ private class SiriFloatingOrbView(
 
             val avgZ = (tz1 + tz2) * 0.5f
             if (avgZ < 0f) {
-                val alphaF = (0.12f + (avgZ + 1f) * 0.14f).coerceIn(0.10f, 0.26f)
+                val alphaF = (0.11f + (avgZ + 1f) * 0.14f).coerceIn(0.09f, 0.25f) * dimFactor
                 linePaint.color = withAlpha(currentLineColor, (alphaF * 255f).toInt())
                 canvas.drawLine(
                     cx + rx1 * sphereRadius,
@@ -636,8 +705,9 @@ private class SiriFloatingOrbView(
             }
         }
 
-        // Front-hemisphere luminous traces
+        // Front-hemisphere luminous traces with voice-reactive bloom
         linePaint.strokeWidth = frontStroke
+        lineGlowPaint.strokeWidth = glowStroke
         idx = 0
         while (idx < geometry.segmentCount * 6) {
             val x1 = segs[idx]
@@ -660,19 +730,24 @@ private class SiriFloatingOrbView(
 
             val avgZ = (tz1 + tz2) * 0.5f
             if (avgZ >= 0f) {
-                val alphaF = (0.42f + avgZ * 0.55f).coerceIn(0.42f, 0.97f)
+                val sx1 = cx + rx1 * sphereRadius
+                val sy1 = cy - ty1 * sphereRadius
+                val sx2 = cx + rx2 * sphereRadius
+                val sy2 = cy - ty2 * sphereRadius
+
+                if (!isPaused && avgZ > 0.35f && (smoothAudioLevel > 0.08f || state == ZoyaState.SPEAKING)) {
+                    val glowAlpha = ((0.16f + smoothAudioLevel * 0.24f) * avgZ * 255f).toInt()
+                    lineGlowPaint.color = withAlpha(currentHaloColor, glowAlpha)
+                    canvas.drawLine(sx1, sy1, sx2, sy2, lineGlowPaint)
+                }
+
+                val alphaF = (0.42f + avgZ * 0.56f).coerceIn(0.40f, 0.98f) * dimFactor
                 linePaint.color = withAlpha(currentLineColor, (alphaF * 255f).toInt())
-                canvas.drawLine(
-                    cx + rx1 * sphereRadius,
-                    cy - ty1 * sphereRadius,
-                    cx + rx2 * sphereRadius,
-                    cy - ty2 * sphereRadius,
-                    linePaint
-                )
+                canvas.drawLine(sx1, sy1, sx2, sy2, linePaint)
             }
         }
 
-        // Glowing junction nodes
+        // 6. Glowing quantum junction nodes
         val nodes = geometry.nodes
         var nIdx = 0
         while (nIdx < geometry.nodeCount * 4) {
@@ -690,27 +765,30 @@ private class SiriFloatingOrbView(
             if (tz > -0.15f) {
                 val sx = cx + rx * sphereRadius
                 val sy = cy - ty * sphereRadius
-                val depthAlpha = ((tz + 0.15f) / 1.15f).coerceIn(0.15f, 1f)
+                val depthAlpha = ((tz + 0.15f) / 1.15f).coerceIn(0.15f, 1f) * dimFactor
                 val twinkle = 0.78f + 0.22f * sin(pulse + nIdx)
 
                 if (weight > 1.5f) {
-                    nodeHaloPaint.color = withAlpha(Color.WHITE, (0.26f * depthAlpha * twinkle * 255f).toInt())
-                    canvas.drawCircle(sx, sy, 4.8f * density, nodeHaloPaint)
-                    nodeCorePaint.color = withAlpha(Color.WHITE, (0.96f * depthAlpha * 255f).toInt())
-                    canvas.drawCircle(sx, sy, 2.0f * density, nodeCorePaint)
+                    nodeHaloPaint.color = withAlpha(
+                        currentHaloColor,
+                        ((0.30f + smoothAudioLevel * 0.18f) * depthAlpha * twinkle * 255f).toInt()
+                    )
+                    canvas.drawCircle(sx, sy, (5.2f + smoothAudioLevel * 1.8f) * density, nodeHaloPaint)
+                    nodeCorePaint.color = withAlpha(Color.WHITE, (0.97f * depthAlpha * 255f).toInt())
+                    canvas.drawCircle(sx, sy, 2.1f * density, nodeCorePaint)
                 } else {
-                    nodeCorePaint.color = withAlpha(Color.WHITE, (0.85f * depthAlpha * twinkle * 255f).toInt())
-                    canvas.drawCircle(sx, sy, 1.3f * density, nodeCorePaint)
+                    nodeCorePaint.color = withAlpha(Color.WHITE, (0.86f * depthAlpha * twinkle * 255f).toInt())
+                    canvas.drawCircle(sx, sy, 1.35f * density, nodeCorePaint)
                 }
             }
         }
 
-        // 3 Tilted precision orbital tick-mark rings
+        // 7. 3 Tilted precision astro-gyroscope orbital rings + radial ticks + orbiting energy comets
         for (rIndex in 0 until 3) {
             val ringRadius = sphereRadius * when (rIndex) {
                 0 -> 1.17f
                 1 -> 1.25f
-                else -> 1.32f
+                else -> 1.33f
             }
             val tiltA = when (rIndex) {
                 0 -> 0.98f
@@ -723,9 +801,9 @@ private class SiriFloatingOrbView(
                 else -> 0.14f
             }
             val ringSpin = yaw * when (rIndex) {
-                0 -> 0.55f
-                1 -> -0.45f
-                else -> 0.32f
+                0 -> 0.58f
+                1 -> -0.48f
+                else -> 0.36f
             }
 
             val cSpin = cos(ringSpin)
@@ -738,7 +816,11 @@ private class SiriFloatingOrbView(
             val rCos = geometry.ringCos
             val rSin = geometry.ringSin
             val steps = rCos.size - 1
-            val baseRingColor = if (rIndex == 0) currentLineColor else currentHaloColor
+            val baseRingColor = when (rIndex) {
+                0 -> currentLineColor
+                1 -> currentHaloColor
+                else -> currentSecondaryColor
+            }
 
             var prevX = 0f
             var prevY = 0f
@@ -753,7 +835,7 @@ private class SiriFloatingOrbView(
                 val sx = cx + fx * ringRadius
                 val sy = cy - fy * ringRadius
                 if (k > 0) {
-                    val depthAlpha = (0.28f + ((zA + 1f) * 0.5f) * 0.34f).coerceIn(0.20f, 0.62f)
+                    val depthAlpha = (0.28f + ((zA + 1f) * 0.5f) * 0.36f).coerceIn(0.20f, 0.64f) * dimFactor
                     ringPaint.color = withAlpha(baseRingColor, (depthAlpha * 255f).toInt())
                     canvas.drawLine(prevX, prevY, sx, sy, ringPaint)
                 }
@@ -773,7 +855,7 @@ private class SiriFloatingOrbView(
                 val fy = lx * sB + yA * cB
 
                 val innerScale = 1f - tLen[tIdx]
-                val tickAlpha = (0.24f + ((zA + 1f) * 0.5f) * 0.42f).coerceIn(0.20f, 0.66f)
+                val tickAlpha = (0.24f + ((zA + 1f) * 0.5f) * 0.42f).coerceIn(0.20f, 0.66f) * dimFactor
                 tickPaint.color = withAlpha(Color.WHITE, (tickAlpha * 255f).toInt())
                 canvas.drawLine(
                     cx + fx * ringRadius,
@@ -782,6 +864,34 @@ private class SiriFloatingOrbView(
                     cy - fy * (ringRadius * innerScale),
                     tickPaint
                 )
+            }
+
+            // Orbiting luminous energy comet riding each tilted ring (matches ZoyaAuraCore)
+            if (!isPaused) {
+                val dir = if (rIndex == 1) -1f else 1f
+                val cometAngle = yaw * (1.35f + rIndex * 0.35f) * dir + rIndex * 2.1f
+                for (tail in 0..3) {
+                    val a = cometAngle - tail * 0.09f * dir
+                    val lx = cos(a)
+                    val ly = sin(a)
+                    val yA = ly * cA
+                    val zA = ly * sA
+                    val fx = lx * cB - yA * sB
+                    val fy = lx * sB + yA * cB
+                    val sx = cx + fx * ringRadius
+                    val sy = cy - fy * ringRadius
+                    val tailFade = (1f - tail * 0.24f).coerceAtLeast(0.15f)
+                    val depthFactor = (0.45f + ((zA + 1f) * 0.5f) * 0.55f)
+                    if (tail == 0) {
+                        cometPaint.color = withAlpha(baseRingColor, (0.44f * depthFactor * 255f).toInt())
+                        canvas.drawCircle(sx, sy, (3.6f + smoothAudioLevel * 1.4f) * density, cometPaint)
+                        cometPaint.color = withAlpha(Color.WHITE, (0.96f * depthFactor * 255f).toInt())
+                        canvas.drawCircle(sx, sy, 1.55f * density, cometPaint)
+                    } else {
+                        cometPaint.color = withAlpha(baseRingColor, (0.55f * tailFade * depthFactor * 255f).toInt())
+                        canvas.drawCircle(sx, sy, 1.2f * tailFade * density, cometPaint)
+                    }
+                }
             }
         }
     }
@@ -846,39 +956,44 @@ private class SiriFloatingOrbView(
     }
 
     companion object {
-        private fun speedFor(state: ZoyaState): Float = when (state) {
-            ZoyaState.IDLE -> 0.45f
-            ZoyaState.LISTENING -> 0.92f
-            ZoyaState.THINKING -> 1.65f
-            ZoyaState.SPEAKING -> 1.32f
+        private fun speedFor(state: ZoyaState, isPaused: Boolean, audioLevel: Float): Float = when {
+            isPaused -> 0.16f
+            state == ZoyaState.IDLE -> 0.45f
+            state == ZoyaState.LISTENING -> 0.90f + audioLevel * 1.15f
+            state == ZoyaState.THINKING -> 1.75f
+            else -> 1.32f + audioLevel * 0.95f
         }
 
-        private fun scaleFor(state: ZoyaState): Float = when (state) {
-            ZoyaState.IDLE -> 0.96f
-            ZoyaState.LISTENING -> 1.02f
-            ZoyaState.THINKING -> 1.00f
-            ZoyaState.SPEAKING -> 1.06f
+        private fun scaleFor(state: ZoyaState, isPaused: Boolean): Float = when {
+            isPaused -> 0.91f
+            state == ZoyaState.IDLE -> 0.98f
+            state == ZoyaState.LISTENING -> 1.03f
+            state == ZoyaState.THINKING -> 1.02f
+            else -> 1.07f
         }
 
-        private fun lineColorFor(state: ZoyaState): Int = when (state) {
-            ZoyaState.IDLE -> Color.rgb(183, 148, 244)
-            ZoyaState.LISTENING -> Color.rgb(214, 188, 250)
-            ZoyaState.THINKING -> Color.rgb(252, 211, 77)
-            ZoyaState.SPEAKING -> Color.rgb(165, 243, 252)
+        private fun lineColorFor(state: ZoyaState, isPaused: Boolean): Int = when {
+            isPaused -> Color.rgb(148, 163, 184)
+            state == ZoyaState.IDLE -> Color.rgb(183, 148, 244)
+            state == ZoyaState.LISTENING -> Color.rgb(214, 188, 250)
+            state == ZoyaState.THINKING -> Color.rgb(253, 230, 138)
+            else -> Color.rgb(165, 243, 252)
         }
 
-        private fun haloColorFor(state: ZoyaState): Int = when (state) {
-            ZoyaState.IDLE -> Color.rgb(159, 122, 234)
-            ZoyaState.LISTENING -> Color.rgb(56, 189, 248)
-            ZoyaState.THINKING -> Color.rgb(245, 158, 11)
-            ZoyaState.SPEAKING -> Color.rgb(52, 211, 153)
+        private fun haloColorFor(state: ZoyaState, isPaused: Boolean): Int = when {
+            isPaused -> Color.rgb(99, 102, 241)
+            state == ZoyaState.IDLE -> Color.rgb(159, 122, 234)
+            state == ZoyaState.LISTENING -> Color.rgb(56, 189, 248)
+            state == ZoyaState.THINKING -> Color.rgb(245, 158, 11)
+            else -> Color.rgb(52, 211, 153)
         }
 
-        private fun siriEdgeColorFor(state: ZoyaState): Int = when (state) {
-            ZoyaState.IDLE -> Color.rgb(129, 140, 248)
-            ZoyaState.LISTENING -> Color.rgb(56, 189, 248)
-            ZoyaState.THINKING -> Color.rgb(244, 114, 182)
-            ZoyaState.SPEAKING -> Color.rgb(45, 212, 191)
+        private fun secondaryColorFor(state: ZoyaState, isPaused: Boolean): Int = when {
+            isPaused -> Color.rgb(79, 70, 229)
+            state == ZoyaState.IDLE -> Color.rgb(56, 189, 248)
+            state == ZoyaState.LISTENING -> Color.rgb(34, 211, 238)
+            state == ZoyaState.THINKING -> Color.rgb(244, 114, 182)
+            else -> Color.rgb(45, 212, 191)
         }
 
         private fun withAlpha(color: Int, alpha: Int): Int {

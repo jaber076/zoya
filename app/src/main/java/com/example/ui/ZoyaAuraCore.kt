@@ -284,65 +284,83 @@ fun ObsidianAuroraBackdrop(
 fun ZoyaAuraCore(
     state: ZoyaState,
     audioLevel: Float = 0f,
+    isPaused: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val geometry = remember { CircuitSphereGeometry() }
 
+    val effectiveLevel = if (isPaused) 0f else audioLevel.coerceIn(0f, 1f)
     val smoothLevel by animateFloatAsState(
-        targetValue = audioLevel.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 80),
+        targetValue = effectiveLevel,
+        animationSpec = tween(durationMillis = 75),
         label = "orbAudioLevel"
     )
 
     val lineAccentState = animateColorAsState(
-        targetValue = when (state) {
-            ZoyaState.IDLE -> OrbCircuitViolet
-            ZoyaState.LISTENING -> OrbCircuitLavender
-            ZoyaState.THINKING -> Color(0xFFD8B4FE)
-            ZoyaState.SPEAKING -> Color(0xFFA5F3FC)
+        targetValue = when {
+            isPaused -> Color(0xFF94A3B8)
+            state == ZoyaState.IDLE -> OrbCircuitViolet
+            state == ZoyaState.LISTENING -> OrbCircuitLavender
+            state == ZoyaState.THINKING -> Color(0xFFFDE68A)
+            else -> Color(0xFFA5F3FC)
         },
         animationSpec = tween(550),
         label = "orbCircuitAccent"
     )
     val haloTintState = animateColorAsState(
-        targetValue = when (state) {
-            ZoyaState.IDLE -> OrbRingTint
-            ZoyaState.LISTENING -> SkyGlowLight
-            ZoyaState.THINKING -> AmberWarm
-            ZoyaState.SPEAKING -> EmeraldGlow
+        targetValue = when {
+            isPaused -> Color(0xFF6366F1)
+            state == ZoyaState.IDLE -> OrbRingTint
+            state == ZoyaState.LISTENING -> SkyGlowLight
+            state == ZoyaState.THINKING -> AmberWarm
+            else -> EmeraldGlow
         },
         animationSpec = tween(550),
         label = "orbHaloTint"
     )
+    val secondaryPlasmaState = animateColorAsState(
+        targetValue = when {
+            isPaused -> Color(0xFF4F46E5)
+            state == ZoyaState.IDLE -> SkyGlowPrimary
+            state == ZoyaState.LISTENING -> Color(0xFF22D3EE)
+            state == ZoyaState.THINKING -> RoseSilk
+            else -> AuroraTeal
+        },
+        animationSpec = tween(550),
+        label = "orbSecondaryPlasma"
+    )
 
     val scaleAnim = remember { Animatable(1f) }
-    LaunchedEffect(state) {
-        val targetScale = when (state) {
-            ZoyaState.IDLE -> 0.98f
-            ZoyaState.LISTENING -> 1.03f
-            ZoyaState.THINKING -> 1.01f
-            ZoyaState.SPEAKING -> 1.07f
+    LaunchedEffect(state, isPaused) {
+        val targetScale = when {
+            isPaused -> 0.91f
+            state == ZoyaState.IDLE -> 0.98f
+            state == ZoyaState.LISTENING -> 1.03f
+            state == ZoyaState.THINKING -> 1.02f
+            else -> 1.07f
         }
         scaleAnim.animateTo(
             targetValue = targetScale,
-            animationSpec = spring(dampingRatio = 0.7f, stiffness = 200f)
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = 200f)
         )
     }
 
     val targetSpeed by animateFloatAsState(
-        targetValue = when (state) {
-            ZoyaState.IDLE -> 0.42f
-            ZoyaState.LISTENING -> 0.85f + smoothLevel * 0.75f
-            ZoyaState.THINKING -> 1.55f
-            ZoyaState.SPEAKING -> 1.25f + smoothLevel * 0.65f
+        targetValue = when {
+            isPaused -> 0.16f
+            state == ZoyaState.IDLE -> 0.45f
+            state == ZoyaState.LISTENING -> 0.90f + smoothLevel * 1.15f
+            state == ZoyaState.THINKING -> 1.75f
+            else -> 1.32f + smoothLevel * 0.95f
         },
         animationSpec = tween(220),
         label = "orbAngularSpeed"
     )
 
-    // Frame-synced delta-time accumulator: runs smoothly at 60/90/120Hz with zero state jump
+    // Frame-synced delta-time accumulators: smooth 60/90/120Hz with zero jumps
     val phaseState = remember { mutableFloatStateOf(0f) }
     val pulseState = remember { mutableFloatStateOf(0f) }
+    val rippleState = remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
         var lastNanos = 0L
@@ -351,7 +369,9 @@ fun ZoyaAuraCore(
                 if (lastNanos != 0L) {
                     val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     phaseState.floatValue = (phaseState.floatValue + dt * targetSpeed) % (200f * PI.toFloat())
-                    pulseState.floatValue = (pulseState.floatValue + dt * 2.4f) % (2f * PI.toFloat())
+                    pulseState.floatValue = (pulseState.floatValue + dt * 2.5f) % (2f * PI.toFloat())
+                    val rippleRate = if (isPaused) 0.25f else (0.65f + smoothLevel * 0.85f)
+                    rippleState.floatValue = (rippleState.floatValue + dt * rippleRate) % 1f
                 }
                 lastNanos = frameNanos
             }
@@ -359,51 +379,112 @@ fun ZoyaAuraCore(
     }
 
     Box(
-        modifier = modifier.size(198.dp),
+        modifier = modifier.size(204.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val yaw = phaseState.floatValue
             val pulse = pulseState.floatValue
+            val ripplePhase = rippleState.floatValue
             val lineColor = lineAccentState.value
             val haloColor = haloTintState.value
+            val plasmaSecondary = secondaryPlasmaState.value
             val currentScale = scaleAnim.value
-            val voiceBoost = if (state == ZoyaState.LISTENING || state == ZoyaState.SPEAKING) {
-                smoothLevel * 0.11f
-            } else {
-                0f
+            val isActiveVoice = !isPaused && (state == ZoyaState.LISTENING || state == ZoyaState.SPEAKING)
+            val voiceBoost = if (isActiveVoice) smoothLevel * 0.13f else 0f
+
+            val breathing = 1f + voiceBoost + when {
+                isPaused -> 0.012f * sin(pulse * 0.6f)
+                state == ZoyaState.SPEAKING -> 0.028f * sin(pulse * 2.2f)
+                state == ZoyaState.LISTENING -> 0.018f * sin(pulse * 1.5f)
+                else -> 0.011f * sin(pulse)
             }
+            val sphereRadius = size.minDimension * 0.33f * currentScale * breathing
 
-            val breathing = 1f + voiceBoost + if (state == ZoyaState.SPEAKING) 0.025f * sin(pulse * 2f) else 0.01f * sin(pulse)
-            val sphereRadius = size.minDimension * 0.34f * currentScale * breathing
-
-            // Ambient deep inner sphere glow (expands smoothly with voice amplitude)
+            // 1. Volumetric outer aurora halo (expands dynamically with voice amplitude)
+            val haloRadius = sphereRadius * (1.56f + smoothLevel * 0.26f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        haloColor.copy(alpha = (0.22f + smoothLevel * 0.24f).coerceAtMost(0.5f)),
-                        lineColor.copy(alpha = (0.08f + smoothLevel * 0.12f).coerceAtMost(0.24f)),
+                        haloColor.copy(alpha = (if (isPaused) 0.14f else 0.26f + smoothLevel * 0.26f).coerceAtMost(0.56f)),
+                        plasmaSecondary.copy(alpha = (if (isPaused) 0.06f else 0.12f + smoothLevel * 0.14f).coerceAtMost(0.28f)),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = sphereRadius * (1.48f + smoothLevel * 0.22f)
+                    radius = haloRadius
                 ),
                 center = center,
-                radius = sphereRadius * (1.48f + smoothLevel * 0.22f)
+                radius = haloRadius
             )
 
-            // Precompute trig for sphere rotation (Y-axis spin + slight X-axis axial tilt 16 deg)
-            val tiltX = 0.28f
+            // 2. Swirling dual-polar volumetric plasma wisps inside the core
+            val wispOrbit = sphereRadius * (0.28f + smoothLevel * 0.10f)
+            val wisp1Center = Offset(
+                x = center.x + cos(yaw * 1.4f) * wispOrbit,
+                y = center.y + sin(yaw * 1.4f) * wispOrbit * 0.85f
+            )
+            val wisp2Center = Offset(
+                x = center.x - cos(yaw * 1.15f + 1.2f) * wispOrbit,
+                y = center.y + sin(yaw * 1.15f + 1.2f) * wispOrbit * 0.9f
+            )
+            val wispRadius = sphereRadius * (0.86f + smoothLevel * 0.16f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        haloColor.copy(alpha = if (isPaused) 0.12f else (0.28f + smoothLevel * 0.22f).coerceAtMost(0.52f)),
+                        Color.Transparent
+                    ),
+                    center = wisp1Center,
+                    radius = wispRadius
+                ),
+                center = wisp1Center,
+                radius = wispRadius
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        plasmaSecondary.copy(alpha = if (isPaused) 0.10f else (0.24f + smoothLevel * 0.22f).coerceAtMost(0.48f)),
+                        Color.Transparent
+                    ),
+                    center = wisp2Center,
+                    radius = wispRadius * 0.92f
+                ),
+                center = wisp2Center,
+                radius = wispRadius * 0.92f
+            )
+
+            // 3. Dynamic voice-reactive acoustic ripple waves
+            if (isActiveVoice || (!isPaused && state == ZoyaState.THINKING)) {
+                val rippleCount = if (isActiveVoice) 2 else 1
+                val waveEnergy = if (state == ZoyaState.THINKING) 0.55f else (0.35f + smoothLevel * 0.65f)
+                for (w in 0 until rippleCount) {
+                    val progress = (ripplePhase + w * 0.5f) % 1f
+                    val r = sphereRadius * (1.06f + progress * (0.46f + smoothLevel * 0.18f))
+                    val alpha = ((1f - progress) * (1f - progress) * 0.45f * waveEnergy).coerceIn(0f, 0.48f)
+                    if (alpha > 0.01f) {
+                        drawCircle(
+                            color = (if (w == 0) haloColor else plasmaSecondary).copy(alpha = alpha),
+                            radius = r,
+                            center = center,
+                            style = Stroke(width = (1.6.dp.toPx() * (1f - progress * 0.5f)))
+                        )
+                    }
+                }
+            }
+
+            // Precompute trig for sphere rotation (Y-axis spin + dynamic axial wobble)
+            val tiltX = 0.28f + 0.05f * sin(pulse * 0.5f)
             val cosTilt = cos(tiltX)
             val sinTilt = sin(tiltX)
             val cosYaw = cos(yaw)
             val sinYaw = sin(yaw)
 
             val segs = geometry.segments
-            val frontStroke = 1.65.dp.toPx()
+            val frontStroke = (1.65.dp.toPx() + smoothLevel * 0.45.dp.toPx())
+            val glowStroke = frontStroke * 2.5f
             val backStroke = 0.95.dp.toPx()
 
-            // Pass 1: Draw back-hemisphere circuit traces first (subtle depth)
+            // Pass 1: Back-hemisphere circuit traces (depth layer)
             var idx = 0
             while (idx < geometry.segmentCount * 6) {
                 val x1 = segs[idx]
@@ -414,13 +495,11 @@ fun ZoyaAuraCore(
                 val z2 = segs[idx + 5]
                 idx += 6
 
-                // Rotate around Y
                 val rx1 = x1 * cosYaw + z1 * sinYaw
                 val rz1 = -x1 * sinYaw + z1 * cosYaw
                 val rx2 = x2 * cosYaw + z2 * sinYaw
                 val rz2 = -x2 * sinYaw + z2 * cosYaw
 
-                // Tilt around X
                 val ty1 = y1 * cosTilt - rz1 * sinTilt
                 val tz1 = y1 * sinTilt + rz1 * cosTilt
                 val ty2 = y2 * cosTilt - rz2 * sinTilt
@@ -428,7 +507,7 @@ fun ZoyaAuraCore(
 
                 val avgZ = (tz1 + tz2) * 0.5f
                 if (avgZ < 0f) {
-                    val alpha = (0.10f + (avgZ + 1f) * 0.14f).coerceIn(0.08f, 0.24f)
+                    val alpha = (0.10f + (avgZ + 1f) * 0.14f).coerceIn(0.08f, 0.24f) * (if (isPaused) 0.65f else 1f)
                     drawLine(
                         color = lineColor.copy(alpha = alpha),
                         start = Offset(center.x + rx1 * sphereRadius, center.y - ty1 * sphereRadius),
@@ -439,7 +518,7 @@ fun ZoyaAuraCore(
                 }
             }
 
-            // Pass 2: Draw front-hemisphere luminous circuit traces
+            // Pass 2: Front-hemisphere luminous circuit traces with subtle voice bloom
             idx = 0
             while (idx < geometry.segmentCount * 6) {
                 val x1 = segs[idx]
@@ -462,18 +541,30 @@ fun ZoyaAuraCore(
 
                 val avgZ = (tz1 + tz2) * 0.5f
                 if (avgZ >= 0f) {
-                    val alpha = (0.36f + avgZ * 0.60f).coerceIn(0.36f, 0.96f)
+                    val startPt = Offset(center.x + rx1 * sphereRadius, center.y - ty1 * sphereRadius)
+                    val endPt = Offset(center.x + rx2 * sphereRadius, center.y - ty2 * sphereRadius)
+                    val alpha = (0.38f + avgZ * 0.58f).coerceIn(0.36f, 0.96f) * (if (isPaused) 0.68f else 1f)
+
+                    if (!isPaused && avgZ > 0.35f && (smoothLevel > 0.08f || state == ZoyaState.SPEAKING)) {
+                        drawLine(
+                            color = haloColor.copy(alpha = (0.14f + smoothLevel * 0.22f) * avgZ),
+                            start = startPt,
+                            end = endPt,
+                            strokeWidth = glowStroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
                     drawLine(
                         color = lineColor.copy(alpha = alpha),
-                        start = Offset(center.x + rx1 * sphereRadius, center.y - ty1 * sphereRadius),
-                        end = Offset(center.x + rx2 * sphereRadius, center.y - ty2 * sphereRadius),
+                        start = startPt,
+                        end = endPt,
                         strokeWidth = frontStroke,
                         cap = StrokeCap.Round
                     )
                 }
             }
 
-            // Pass 3: Draw glowing circuit junction nodes
+            // Pass 3: Glowing quantum junction nodes
             val nodes = geometry.nodes
             var nIdx = 0
             while (nIdx < geometry.nodeCount * 4) {
@@ -490,24 +581,23 @@ fun ZoyaAuraCore(
 
                 if (tz > -0.15f) {
                     val screenPos = Offset(center.x + rx * sphereRadius, center.y - ty * sphereRadius)
-                    val depthAlpha = ((tz + 0.15f) / 1.15f).coerceIn(0.15f, 1f)
+                    val depthAlpha = ((tz + 0.15f) / 1.15f).coerceIn(0.15f, 1f) * (if (isPaused) 0.65f else 1f)
                     val twinkle = 0.78f + 0.22f * sin(pulse + nIdx)
 
                     if (weight > 1.5f) {
-                        // Hero node with soft outer halo like screenshot
                         drawCircle(
-                            color = PearlWhite.copy(alpha = 0.22f * depthAlpha * twinkle),
-                            radius = 7.5.dp.toPx(),
+                            color = haloColor.copy(alpha = (0.28f + smoothLevel * 0.18f) * depthAlpha * twinkle),
+                            radius = (7.8f + smoothLevel * 2.5f).dp.toPx(),
                             center = screenPos
                         )
                         drawCircle(
-                            color = PearlWhite.copy(alpha = 0.96f * depthAlpha),
+                            color = PearlWhite.copy(alpha = 0.97f * depthAlpha),
                             radius = 3.1.dp.toPx(),
                             center = screenPos
                         )
                     } else {
                         drawCircle(
-                            color = PearlWhite.copy(alpha = 0.85f * depthAlpha * twinkle),
+                            color = PearlWhite.copy(alpha = 0.86f * depthAlpha * twinkle),
                             radius = 1.9.dp.toPx(),
                             center = screenPos
                         )
@@ -515,15 +605,15 @@ fun ZoyaAuraCore(
                 }
             }
 
-            // Pass 4: Draw 3 tilted precision orbital tick-mark rings (astro-gyroscope)
-            val ringStroke = 0.95.dp.toPx()
+            // Pass 4: 3 tilted precision astro-gyroscope orbital rings + orbiting energy comets
+            val ringStroke = 1.0.dp.toPx()
             val tickStroke = 0.85.dp.toPx()
             val ringCount = 3
             for (rIndex in 0 until ringCount) {
                 val ringRadius = sphereRadius * when (rIndex) {
                     0 -> 1.17f
                     1 -> 1.25f
-                    else -> 1.32f
+                    else -> 1.33f
                 }
                 val tiltA = when (rIndex) {
                     0 -> 0.98f
@@ -536,9 +626,9 @@ fun ZoyaAuraCore(
                     else -> 0.14f
                 }
                 val ringSpin = yaw * when (rIndex) {
-                    0 -> 0.55f
-                    1 -> -0.45f
-                    else -> 0.32f
+                    0 -> 0.58f
+                    1 -> -0.48f
+                    else -> 0.36f
                 }
 
                 val cSpin = cos(ringSpin)
@@ -551,25 +641,27 @@ fun ZoyaAuraCore(
                 val rCos = geometry.ringCos
                 val rSin = geometry.ringSin
                 val steps = rCos.size - 1
-                val baseRingColor = if (rIndex == 0) lineColor else haloColor
+                val baseRingColor = when (rIndex) {
+                    0 -> lineColor
+                    1 -> haloColor
+                    else -> plasmaSecondary
+                }
 
                 var prevX = 0f
                 var prevY = 0f
                 for (k in 0..steps) {
-                    // Point in ring's local XY plane rotated by ringSpin
                     val lx = rCos[k] * cSpin - rSin[k] * sSpin
                     val ly = rCos[k] * sSpin + rSin[k] * cSpin
-                    // Rotate around X by tiltA
                     val yA = ly * cA
                     val zA = ly * sA
-                    // Rotate around Z by tiltB
                     val fx = lx * cB - yA * sB
                     val fy = lx * sB + yA * cB
 
                     val sx = center.x + fx * ringRadius
                     val sy = center.y - fy * ringRadius
                     if (k > 0) {
-                        val depthAlpha = (0.24f + ((zA + 1f) * 0.5f) * 0.34f).coerceIn(0.18f, 0.58f)
+                        val depthAlpha = (0.24f + ((zA + 1f) * 0.5f) * 0.36f).coerceIn(0.18f, 0.62f) *
+                            (if (isPaused) 0.6f else 1f)
                         drawLine(
                             color = baseRingColor.copy(alpha = depthAlpha),
                             start = Offset(prevX, prevY),
@@ -581,7 +673,7 @@ fun ZoyaAuraCore(
                     prevY = sy
                 }
 
-                // Draw radial tick marks along the tilted ring
+                // Radial precision tick marks along each tilted ring
                 val tCos = geometry.tickCos
                 val tSin = geometry.tickSin
                 val tLen = geometry.tickLength
@@ -599,7 +691,8 @@ fun ZoyaAuraCore(
                     val sx2 = center.x + fx * (ringRadius * innerScale)
                     val sy2 = center.y - fy * (ringRadius * innerScale)
 
-                    val tickAlpha = (0.22f + ((zA + 1f) * 0.5f) * 0.42f).coerceIn(0.18f, 0.64f)
+                    val tickAlpha = (0.22f + ((zA + 1f) * 0.5f) * 0.42f).coerceIn(0.18f, 0.64f) *
+                        (if (isPaused) 0.55f else 1f)
                     drawLine(
                         color = PearlWhite.copy(alpha = tickAlpha),
                         start = Offset(sx1, sy1),
@@ -607,6 +700,41 @@ fun ZoyaAuraCore(
                         strokeWidth = tickStroke,
                         cap = StrokeCap.Round
                     )
+                }
+
+                // Orbiting luminous energy comet riding each tilted ring
+                if (!isPaused) {
+                    val cometAngle = yaw * (1.35f + rIndex * 0.35f) * (if (rIndex == 1) -1f else 1f) + rIndex * 2.1f
+                    for (tail in 0..3) {
+                        val a = cometAngle - tail * 0.085f * (if (rIndex == 1) -1f else 1f)
+                        val lx = cos(a)
+                        val ly = sin(a)
+                        val yA = ly * cA
+                        val zA = ly * sA
+                        val fx = lx * cB - yA * sB
+                        val fy = lx * sB + yA * cB
+                        val cxPos = Offset(center.x + fx * ringRadius, center.y - fy * ringRadius)
+                        val tailFade = (1f - tail * 0.24f).coerceAtLeast(0.15f)
+                        val depthFactor = (0.45f + ((zA + 1f) * 0.5f) * 0.55f)
+                        if (tail == 0) {
+                            drawCircle(
+                                color = baseRingColor.copy(alpha = 0.42f * depthFactor),
+                                radius = (5.2f + smoothLevel * 2.0f).dp.toPx(),
+                                center = cxPos
+                            )
+                            drawCircle(
+                                color = PearlWhite.copy(alpha = 0.96f * depthFactor),
+                                radius = 2.1.dp.toPx(),
+                                center = cxPos
+                            )
+                        } else {
+                            drawCircle(
+                                color = baseRingColor.copy(alpha = 0.55f * tailFade * depthFactor),
+                                radius = (1.6f * tailFade).dp.toPx(),
+                                center = cxPos
+                            )
+                        }
+                    }
                 }
             }
         }

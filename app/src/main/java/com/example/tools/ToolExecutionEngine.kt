@@ -13,51 +13,46 @@ import kotlinx.serialization.json.jsonPrimitive
 class ToolExecutionEngine(private val context: Context) {
 
     suspend fun execute(name: String, args: JsonObject): String = withContext(Dispatchers.IO) {
-        val isAllowedInFreeTrial = name == "saveBrainMemory" ||
-            name == "removeBrainMemory" ||
-            name == "openZoyaWebsite" ||
-            name == "startScreenShare" ||
-            name == "stopScreenShare" ||
-            name == "readAndTranslateScreen" ||
-            name == "readLatestNotifications" ||
-            name == "setVoiceReminder" ||
-            name == "setSystemAlarm" ||
-            name == "getPrayerTimes" ||
-            name == "getBatteryStatus" ||
-            name == "runSmartRoutine" ||
-            name == "scrollScreen" ||
-            name == "navigateSystemScreen" ||
-            name == "takeVoicePhoto" ||
-            name == "triggerFindMyPhone" ||
-            name == "stopFindMyPhone" ||
-            name == "getLiveWeather" ||
-            name == "typeTextOnScreen" ||
-            name == "controlPhoneCall" ||
-            name == "controlMediaPlayback" ||
-            name == "manageExpenseHisab" ||
-            name == "screenGestureOrLock" ||
-            name == "triggerEmergencySos" ||
-            name == "cyberSystemRadarAndBooster" ||
-            name == "setAntiTheftGuard" ||
-            name == "runAutoPilotChain" ||
-            name == "setAutoReplyMode" ||
-            name == "triggerFakeIncomingCall" ||
-            name == "speakWithCyberVoiceFx" ||
-            name == "convertCurrencyOrMath" ||
-            name == "saveScreenHighlight" ||
-            name == "clipboardGenie" ||
-            name == "manageSecretVaultAndCapsule" ||
-            name == "setHandWaveMagic" ||
-            name == "runJarvisBossBriefing" ||
+        val isAllowedInFreeTrial = name == "openZoyaWebsite" ||
             (name == "openApp" && isZoyaWebsiteTarget(args["packageName"]?.jsonPrimitive?.content))
 
         if (!isAllowedInFreeTrial && !ZoyaLicenseController.isLicensedFullAccess()) {
-            return@withContext "Locked: Only the official Zoya website (https://zoyaowner.ai.studio) can be opened during the free trial. All other mobile control commands (calling, opening other apps, WhatsApp, YouTube, torch, volume, brightness, screen actions) require an active Zoya License Key. Tell the user politely that they can ask you to open the Zoya website to buy a License Key."
+            return@withContext "Locked: Free 10-minute trial allows natural voice conversation ONLY (and opening the official Zoya website https://zoyaowner.ai.studio). All other Zoya features (Romantic features, Screen Share, Mobile Control, Calling, WhatsApp, Cyber & JARVIS tools, Reminders, Brain save) require a Zoya Pro License Key. Politely tell the user that in Free mode only talking is free, and they can ask you to open Zoya's website to buy a Pro License Key."
         }
         try {
             when (name) {
                 "openZoyaWebsite" -> {
                     openOfficialZoyaWebsite()
+                }
+                "triggerVirtualHugAndHeartbeat" -> {
+                    val affectionType = args["affectionType"]?.jsonPrimitive?.content ?: "hug"
+                    com.example.features.ZoyaRomanticFeaturesManager.triggerVirtualHugAndHeartbeat(context, affectionType)
+                }
+                "calculateLoveOrAnniversary" -> {
+                    val partnerName = args["partnerName"]?.jsonPrimitive?.content ?: "Zoya"
+                    val anniversaryDate = args["anniversaryDate"]?.jsonPrimitive?.content ?: ""
+                    com.example.features.ZoyaRomanticFeaturesManager.calculateLoveOrTrackAnniversary(context, partnerName, anniversaryDate)
+                }
+                "generateRomanticShayari" -> {
+                    val style = args["style"]?.jsonPrimitive?.content ?: "romantic"
+                    val autoType = args["autoType"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                    com.example.features.ZoyaRomanticFeaturesManager.generateRomanticShayariOrLoveNote(style, autoType)
+                }
+                "playRomanticCoupleGame" -> {
+                    val mode = args["mode"]?.jsonPrimitive?.content ?: "truth"
+                    com.example.features.ZoyaRomanticFeaturesManager.playRomanticCoupleGame(mode)
+                }
+                "startCandlelightDateOrLullaby" -> {
+                    val mode = args["mode"]?.jsonPrimitive?.content ?: "date"
+                    com.example.features.ZoyaRomanticFeaturesManager.startCandlelightDateOrLullaby(context, mode)
+                }
+                "setRomanticNickname" -> {
+                    val nickname = args["nickname"]?.jsonPrimitive?.content ?: "Jaan"
+                    com.example.features.ZoyaRomanticFeaturesManager.setCustomNickname(context, nickname)
+                }
+                "triggerJealousOrMissYouMode" -> {
+                    val triggerType = args["triggerType"]?.jsonPrimitive?.content ?: "miss_you"
+                    com.example.features.ZoyaRomanticFeaturesManager.triggerJealousOrMissYouReaction(context, triggerType)
                 }
                 "startScreenShare" -> {
                     com.example.screenshare.ZoyaScreenShareManager.requestStartScreenShare(context)

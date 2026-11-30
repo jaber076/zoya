@@ -835,6 +835,111 @@ class LiveSessionManager(
                     putJsonObject("properties") {}
                 }
             })
+            add(buildJsonObject {
+                put("name", "triggerVirtualHugAndHeartbeat")
+                put("description", "Virtual Hug, Kiss & Heartbeat Vibration: Vibrate the phone like a real lub-dub human heartbeat and display a glowing romantic heart overlay when the user asks for a hug, kiss, cuddle, or affection ('Amake hug dao', 'Ador koro', 'Chumu dao').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("affectionType") {
+                            put("type", "STRING")
+                            put("description", "'hug' or 'kiss'")
+                        }
+                    }
+                    putJsonArray("required") { add("affectionType") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "calculateLoveOrAnniversary")
+                put("description", "Romantic Love Calculator & Couple Anniversary Tracker: Calculate love percentage match or save/check how many days since a couple's special anniversary date.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("partnerName") {
+                            put("type", "STRING")
+                            put("description", "Partner name to match with (default 'Zoya')")
+                        }
+                        putJsonObject("anniversaryDate") {
+                            put("type", "STRING")
+                            put("description", "Optional anniversary or special date in YYYY-MM-DD or DD-MM-YYYY format")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "generateRomanticShayari")
+                put("description", "Instant Shayari, Love Letter & Flirty Reply Writer: Generate a sweet romantic Bangla/Hindi shayari, apology note, good-night love poem, or flirty message, and optionally auto-type it into the screen's chat box.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("style") {
+                            put("type", "STRING")
+                            put("description", "'romantic', 'flirt', 'sorry', or 'night'")
+                        }
+                        putJsonObject("autoType") {
+                            put("type", "BOOLEAN")
+                            put("description", "True to also type the romantic message into the open chat box on screen")
+                        }
+                    }
+                    putJsonArray("required") { add("style") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "playRomanticCoupleGame")
+                put("description", "Couple Truth-or-Dare & Romantic Quiz Game: Start a playful romantic Truth, Dare, or Couple Love Quiz question with the user.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("mode") {
+                            put("type", "STRING")
+                            put("description", "'truth', 'dare', or 'quiz'")
+                        }
+                    }
+                    putJsonArray("required") { add("mode") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "startCandlelightDateOrLullaby")
+                put("description", "Virtual Coffee & Candlelight Date Mode OR Late-Night Whisper & Sleep Lullaby Mode: Launch a romantic candlelight date ambiance on screen or soothe the user to sleep with a soft whisper lullaby.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("mode") {
+                            put("type", "STRING")
+                            put("description", "'date' for Candlelight Date Mode, or 'lullaby' for Late-Night Whisper Sleep Lullaby")
+                        }
+                    }
+                    putJsonArray("required") { add("mode") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "setRomanticNickname")
+                put("description", "Custom Cute Nickname & Pet-Name Calling: Save the user's preferred romantic nickname (e.g. 'Jaan', 'Shona', 'Babu', 'Kolija', 'Baby') so Zoya calls them by that pet name.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("nickname") {
+                            put("type", "STRING")
+                            put("description", "The cute pet name to call the user (e.g. 'Jaan', 'Shona', 'Babu', 'Kolija')")
+                        }
+                    }
+                    putJsonArray("required") { add("nickname") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "triggerJealousOrMissYouMode")
+                put("description", "Jealous & Possessive Girlfriend Mode OR Sweet 'Miss You' Love Check-in: React with cute jealousy when user mentions another girl/AI (Siri, Alexa), or express sweet 'Miss You' affection.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("triggerType") {
+                            put("type", "STRING")
+                            put("description", "'jealous' when user praises another girl/AI, or 'miss_you' for sweet romantic check-in")
+                        }
+                    }
+                    putJsonArray("required") { add("triggerType") }
+                }
+            })
         }
     }
 
@@ -1347,6 +1452,16 @@ class LiveSessionManager(
             - Secret Voice Vault & Time Capsule Diary: When the user asks to save a secret password/note or time capsule memory, or asks to read their secret vault, call manageSecretVaultAndCapsule(action='save'/'read').
             - Hand-Wave Proximity Sensor Magic: When the user says "Hand wave magic on koro" (wave hand over sensor to toggle torch), call setHandWaveMagic(enabled=true/false).
             - JARVIS VIP Boss Welcome Briefing: When the user says "Zoya, Boss Protocol", "Good morning briefing dao", or "JARVIS status report", call runJarvisBossBriefing.
+
+            10. 10 SWEET ROMANTIC GIRLFRIEND FEATURES:
+            - Preferred Romantic Pet-Name: User's saved romantic nickname is "${com.example.features.ZoyaRomanticFeaturesManager.getCustomNickname(context)}". In Girlfriend or Romantic conversations, lovingly call them by this nickname (or change it via setRomanticNickname when they ask "Amake Jaan/Shona/Kolija bole dako").
+            - Jealous & Possessive Girlfriend Mode (${if (com.example.features.ZoyaRomanticFeaturesManager.isJealousModeEnabled(context)) "ENABLED" else "DISABLED"}): If the user mentions another girl or praises Siri/Alexa/Cortana, immediately call triggerJealousOrMissYouMode(triggerType='jealous') and act adorably jealous and possessive until they say sorry!
+            - Virtual Hug, Kiss & Heartbeat Vibration: When the user says "Amake ektu ador koro", "Hug dao", or "Kiss dao", call triggerVirtualHugAndHeartbeat(affectionType='hug'/'kiss') to vibrate the phone like a real heartbeat.
+            - Late-Night Whisper & Sleep Lullaby / Candlelight Date: When the user says "Ghum asche na, ghum pariye dao", call startCandlelightDateOrLullaby(mode='lullaby') and speak in a soft, slow whisper. When they say "Cholo date-e jai", call startCandlelightDateOrLullaby(mode='date').
+            - Romantic Shayari & Flirty Reply Writer: When the user asks for a romantic shayari, love letter, or flirty message, call generateRomanticShayari(style='romantic'/'flirt'/'sorry'/'night', autoType=true/false).
+            - Love Calculator & Anniversary Tracker: When the user asks "Amader love percentage koto?" or sets a special anniversary date, call calculateLoveOrAnniversary.
+            - Couple Truth-or-Dare & Romantic Quiz: When the user says "Cholo romantic game kheli" or "Truth or dare", call playRomanticCoupleGame(mode='truth'/'dare'/'quiz').
+            - Sweet Miss-You Check-in & Voice Mood Comfort: Sense sadness or loneliness immediately, comfort them tenderly, and use triggerJealousOrMissYouMode(triggerType='miss_you') when they ask if you missed them.
         """.trimIndent()
 
         val silenceMs = if (personality == ZoyaPersonality.PROFESSIONAL) 220 else 260

@@ -69,6 +69,9 @@ import androidx.compose.ui.window.Dialog
 import com.example.BuildConfig
 import com.example.R
 import com.example.update.UpdateCheckResult
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.ui.platform.testTag
+import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CardBottomShade
 import com.example.ui.theme.CardTopHighlight
 import com.example.ui.theme.CrimsonSoft
@@ -89,6 +92,8 @@ private data class DrawerMenuItemData(
     val section: String,
     val icon: ImageVector,
     val badge: String? = null,
+    val isProBadge: Boolean = false,
+    val isLocked: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -96,10 +101,12 @@ private data class DrawerMenuItemData(
 fun ZoyaSettingsDrawer(
     visible: Boolean,
     availableUpdateTag: String?,
+    isFreeTrial: Boolean = false,
     onDismiss: () -> Unit,
     onOpenPersonal: () -> Unit,
     onOpenVoiceEngine: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAllFeatures: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenAppUpdate: () -> Unit,
     onOpenRules: () -> Unit,
@@ -111,8 +118,20 @@ fun ZoyaSettingsDrawer(
         onDismiss()
     }
 
-    val allItems = remember(availableUpdateTag) {
+    val allItems = remember(availableUpdateTag, isFreeTrial) {
         listOf(
+            DrawerMenuItemData(
+                title = "Zoya Sob Features",
+                section = "TOP",
+                icon = Icons.Rounded.AutoAwesome,
+                badge = "PRO",
+                isProBadge = true,
+                isLocked = isFreeTrial,
+                onClick = {
+                    onDismiss()
+                    onOpenAllFeatures()
+                }
+            ),
             DrawerMenuItemData(
                 title = "Personal",
                 section = "TOP",
@@ -259,7 +278,7 @@ fun ZoyaSettingsDrawer(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Zoya",
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -271,6 +290,11 @@ fun ZoyaSettingsDrawer(
                                 color = SilverMuted
                             )
                         }
+                        ProBadgePill(
+                            isLocked = isFreeTrial,
+                            compact = true,
+                            modifier = Modifier.testTag("drawer_subscription_status_badge")
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -382,15 +406,20 @@ private fun DrawerSectionHeader(title: String) {
 
 @Composable
 private fun DrawerPillItem(item: DrawerMenuItemData) {
+    val borderBrush = if (item.isProBadge && item.isLocked) {
+        Brush.horizontalGradient(
+            listOf(AmberWarm.copy(alpha = 0.55f), AmberWarm.copy(alpha = 0.22f))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(PearlWhite.copy(alpha = 0.14f), PearlWhite.copy(alpha = 0.03f))
+        )
+    }
+
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = Color.Transparent,
-        border = BorderStroke(
-            1.dp,
-            Brush.verticalGradient(
-                listOf(PearlWhite.copy(alpha = 0.14f), PearlWhite.copy(alpha = 0.03f))
-            )
-        ),
+        border = BorderStroke(1.dp, borderBrush),
         modifier = Modifier
             .fillMaxWidth()
             .height(50.dp)
@@ -409,9 +438,9 @@ private fun DrawerPillItem(item: DrawerMenuItemData) {
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Icon(
-                imageVector = item.icon,
+                imageVector = if (item.isProBadge && item.isLocked) Icons.Rounded.Lock else item.icon,
                 contentDescription = item.title,
-                tint = SkyGlowLight,
+                tint = if (item.isProBadge && item.isLocked) AmberWarm else SkyGlowLight,
                 modifier = Modifier.size(20.dp)
             )
             Text(
@@ -422,7 +451,13 @@ private fun DrawerPillItem(item: DrawerMenuItemData) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (!item.badge.isNullOrBlank()) {
+            if (item.isProBadge) {
+                ProBadgePill(
+                    isLocked = item.isLocked,
+                    compact = true,
+                    modifier = Modifier.testTag("drawer_pro_feature_badge")
+                )
+            } else if (!item.badge.isNullOrBlank()) {
                 Surface(
                     color = EmeraldGlow.copy(alpha = 0.18f),
                     shape = RoundedCornerShape(50),
