@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.license.ZoyaLicenseController
 import com.example.license.ZoyaLicenseGateState
+import com.example.ui.theme.AuroraTeal
 import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.HairlineBorder
@@ -206,7 +208,7 @@ fun ZoyaNotificationsScreen(
                 }
             }
 
-            if (notifications.isEmpty()) {
+            if (notifications.isEmpty() && availableUpdateTag == null) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -262,6 +264,70 @@ fun ZoyaNotificationsScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (availableUpdateTag != null) {
+                        item(key = "app_update_banner") {
+                            Surface(
+                                color = ObsidianElevated.copy(alpha = 0.96f),
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable(onClick = onCheckAppUpdates)
+                                    .testTag("notifications_update_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(EmeraldGlow.copy(alpha = 0.18f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SystemUpdate,
+                                            contentDescription = "App update available",
+                                            tint = EmeraldGlow,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "New Zoya Update: $availableUpdateTag",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = PearlWhite,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "1-tap direct APK download korte ekhane tap koro",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SilverMuted
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Brush.horizontalGradient(listOf(EmeraldGlow, AuroraTeal)))
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Update",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ObsidianDeep,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     items(
                         items = notifications,
                         key = { it.id }

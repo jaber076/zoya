@@ -828,7 +828,14 @@ fun ZoyaScreen(
                             hasUnreadNotifications = hasUnreadNotifications,
                             onOpenMenu = { showMenu = true },
                             onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
-                            onCheckUpdates = { triggerUpdateCheck() },
+                            onCheckUpdates = {
+                                val currentRes = updateResult
+                                if (currentRes is UpdateCheckResult.Success && currentRes.release.isUpdateAvailable) {
+                                    showUpdateDialog = true
+                                } else {
+                                    triggerUpdateCheck()
+                                }
+                            },
                             availableUpdateTag = availableUpdateTag
                         )
 
