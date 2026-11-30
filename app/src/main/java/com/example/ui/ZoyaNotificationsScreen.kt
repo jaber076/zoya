@@ -1,8 +1,10 @@
 package com.example.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Refresh
@@ -41,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,6 +80,7 @@ fun ZoyaNotificationsScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     val isSyncBusy by ZoyaLicenseController.isActionBusy.collectAsStateWithLifecycle()
     val notifications = licenseState.announcements
 
@@ -100,7 +107,7 @@ fun ZoyaNotificationsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     color = ObsidianSurfaceVariant.copy(alpha = 0.85f),
@@ -133,6 +140,41 @@ fun ZoyaNotificationsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = SilverMuted
                     )
+                }
+
+                if (notifications.isNotEmpty()) {
+                    Surface(
+                        color = CrimsonSoft.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, CrimsonSoft.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .minimumInteractiveComponentSize()
+                            .clickable {
+                                ZoyaLicenseController.clearAllAnnouncements(context)
+                                Toast.makeText(context, "Notifications cleared", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("clear_all_notifications_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = "Clear all notifications",
+                                tint = CrimsonSoft,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CrimsonSoft,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
 
                 Surface(
@@ -271,17 +313,38 @@ fun ZoyaNotificationsScreen(
                                         )
                                     }
 
-                                    Surface(
-                                        color = accent.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(50)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = announcement.category,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = accent,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                        )
+                                        Surface(
+                                            color = accent.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = announcement.category,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = {
+                                                ZoyaLicenseController.dismissAnnouncement(context, announcement.id)
+                                            },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .testTag("dismiss_notification_${announcement.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Clear notification",
+                                                tint = SilverMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 }
 

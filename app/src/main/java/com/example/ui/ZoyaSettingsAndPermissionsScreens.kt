@@ -352,6 +352,28 @@ fun ZoyaSettingsScreen(
                     }
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "ChatGPT Key New (OpenAI theke key nao)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SkyGlowLight,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    runCatching {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://platform.openai.com/api-keys")
+                                        )
+                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .padding(vertical = 4.dp)
+                                .testTag("get_chatgpt_api_key_link")
+                        )
+
                         RecessedInputBox(
                             value = chatGptKeyInput,
                             onValueChange = {
@@ -387,9 +409,10 @@ fun ZoyaSettingsScreen(
                             )
                         }
 
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -424,6 +447,23 @@ fun ZoyaSettingsScreen(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
                                 )
                             }
+
+                            SelectableSoftChip(
+                                label = "ChatGPT Key New",
+                                selected = false,
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://platform.openai.com/api-keys")
+                                        )
+                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
 
                             if (chatGptKeyInput.isNotEmpty()) {
                                 SelectableSoftChip(

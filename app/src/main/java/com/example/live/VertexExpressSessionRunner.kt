@@ -48,15 +48,19 @@ internal class VertexExpressSessionRunner(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     private var runnerScope: CoroutineScope? = null
+    private var ttsWatchdogJob: kotlinx.coroutines.Job? = null
     private val turnMutex = Mutex()
     private val historyLock = Any()
     private val conversationHistory = mutableListOf<JsonObject>()
+
+    @Volatile
+    private var cachedWorkingAttempt: Triple<String, Boolean, Boolean>? = null
 
     @Volatile
     private var active = false
@@ -77,7 +81,7 @@ internal class VertexExpressSessionRunner(
     private var currentLanguage: ZoyaLanguage = ZoyaLanguage.BANGLISH
 
     @Volatile
-    private var silenceWindowMs: Long = 850L
+    private var silenceWindowMs: Long = 260L
 
     @Volatile
     private var latestVisionJpeg: ByteArray? = null
@@ -121,7 +125,7 @@ internal class VertexExpressSessionRunner(
         this.toolsJson = toolsJson
         this.currentPersonality = personality
         this.currentLanguage = language
-        this.silenceWindowMs = silenceMs.coerceIn(380L, 650L)
+        this.silenceWindowMs = silenceMs.coerceIn(220L, 320L)
         this.active = true
         this.runnerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         synchronized(historyLock) {
@@ -144,6 +148,8 @@ internal class VertexExpressSessionRunner(
 
     fun stop() {
         active = false
+        ttsWatchdogJob?.cancel()
+        ttsWatchdogJob = null
         try {
             runnerScope?.cancel()
         } catch (_: Exception) {}
@@ -158,6 +164,8 @@ internal class VertexExpressSessionRunner(
     }
 
     fun interruptSpeech() {
+        ttsWatchdogJob?.cancel()
+        ttsWatchdogJob = null
         try {
             tts?.stop()
         } catch (_: Exception) {}
@@ -200,7 +208,7 @@ internal class VertexExpressSessionRunner(
         if (!active) return
         val state = zoyaState.value
         val now = System.currentTimeMillis()
-        if (state != ZoyaState.LISTENING || (now - lastTtsDoneMs) < 150L) {
+        if (state != ZoyaState.LISTENING || (now - lastTtsDoneMs) < 55L) {
             resetAudioBuffers()
             return
         }
@@ -218,7 +226,7 @@ internal class VertexExpressSessionRunner(
 
         var readyAudioToSend: ByteArray? = null
         synchronized(audioLock) {
-            if (rms > 65.0) {
+            if (rms > 40.0) {
                 if (!speechActive) {
                     speechActive = true
                     if (preRollBuffer.size() > 0) {
@@ -227,7 +235,7 @@ internal class VertexExpressSessionRunner(
                     }
                 }
                 lastVoiceMs = now
-                if (speechBuffer.size() < 480_000) {
+                if (speechBuffer.size() < 360_000) {
                     speechBuffer.write(byteArray)
                 } else {
                     readyAudioToSend = speechBuffer.toByteArray()
@@ -236,15 +244,15 @@ internal class VertexExpressSessionRunner(
                 }
             } else {
                 if (speechActive) {
-                    if (speechBuffer.size() < 480_000) {
+                    if (speechBuffer.size() < 360_000) {
                         speechBuffer.write(byteArray)
                     }
                     if ((now - lastVoiceMs) >= silenceWindowMs) {
                         val captured = speechBuffer.toByteArray()
                         speechBuffer.reset()
                         speechActive = false
-                        // Send even crisp short commands (~250ms = 8000 bytes at 16kHz PCM16)
-                        if (captured.size >= 8_000) {
+                        // Send even very short words/commands (~140ms = 4480 bytes at 16kHz PCM16)
+                        if (captured.size >= 4_400) {
                             readyAudioToSend = captured
                         }
                     }
@@ -440,14 +448,21 @@ internal class VertexExpressSessionRunner(
 
     private suspend fun callExpressGenerateContent(contents: List<JsonObject>): Result<JsonObject> =
         withContext(Dispatchers.IO) {
-            val attempts = listOf(
+            val defaultAttempts = listOf(
                 Triple("gemini-2.5-flash", true, true),
                 Triple("gemini-2.5-flash", false, true),
                 Triple("gemini-2.0-flash", false, true),
                 Triple("gemini-2.0-flash", false, false)
             )
+            val cached = cachedWorkingAttempt
+            val attempts = if (cached != null) {
+                listOf(cached) + defaultAttempts.filterNot { it == cached }
+            } else {
+                defaultAttempts
+            }
             var lastError: Throwable? = null
-            for ((modelId, includeThinking, includeTools) in attempts) {
+            for (attempt in attempts) {
+                val (modelId, includeThinking, includeTools) = attempt
                 val payload = buildJsonObject {
                     putJsonObject("systemInstruction") {
                         putJsonArray("parts") {
@@ -463,8 +478,8 @@ internal class VertexExpressSessionRunner(
                         }
                     }
                     putJsonObject("generationConfig") {
-                        put("temperature", 0.6)
-                        put("maxOutputTokens", 160)
+                        put("temperature", 0.55)
+                        put("maxOutputTokens", 120)
                         if (includeThinking) {
                             putJsonObject("thinkingConfig") {
                                 put("thinkingBudget", 0)
@@ -484,6 +499,7 @@ internal class VertexExpressSessionRunner(
                     httpClient.newCall(req).execute().use { resp ->
                         val body = resp.body?.string().orEmpty()
                         if (resp.isSuccessful) {
+                            cachedWorkingAttempt = attempt
                             return@withContext Result.success(json.parseToJsonElement(body).jsonObject)
                         }
                         val errMsg = extractApiError(body) ?: "HTTP ${resp.code}"
@@ -541,7 +557,7 @@ internal class VertexExpressSessionRunner(
                         engineRef.voice = bestVoice
                     }
                 } catch (_: Exception) {}
-                engineRef.setSpeechRate(if (personality == ZoyaPersonality.PROFESSIONAL) 1.14f else 1.04f)
+                engineRef.setSpeechRate(if (personality == ZoyaPersonality.PROFESSIONAL) 1.16f else 1.07f)
                 engineRef.setPitch(1.06f)
                 engineRef.setAudioAttributes(
                     AudioAttributes.Builder()
@@ -557,6 +573,7 @@ internal class VertexExpressSessionRunner(
                     }
 
                     override fun onDone(utteranceId: String?) {
+                        ttsWatchdogJob?.cancel()
                         lastTtsDoneMs = System.currentTimeMillis()
                         if (active && zoyaState.value == ZoyaState.SPEAKING) {
                             zoyaState.value = ZoyaState.LISTENING
@@ -565,6 +582,7 @@ internal class VertexExpressSessionRunner(
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
+                        ttsWatchdogJob?.cancel()
                         lastTtsDoneMs = System.currentTimeMillis()
                         if (active) {
                             zoyaState.value = ZoyaState.LISTENING
@@ -594,10 +612,32 @@ internal class VertexExpressSessionRunner(
         if (result == TextToSpeech.ERROR) {
             lastTtsDoneMs = System.currentTimeMillis()
             if (active) zoyaState.value = ZoyaState.LISTENING
+            return
+        }
+        // Anti-hang TTS watchdog: ensures Zoya returns to LISTENING even if OEM TTS misses onDone
+        ttsWatchdogJob?.cancel()
+        val maxWaitMs = (text.length * 75L + 1200L).coerceIn(1800L, 12000L)
+        ttsWatchdogJob = runnerScope?.launch {
+            kotlinx.coroutines.delay(900L)
+            var elapsed = 900L
+            while (active && zoyaState.value == ZoyaState.SPEAKING && elapsed < maxWaitMs) {
+                val speakingNow = try { currentTts.isSpeaking } catch (_: Exception) { false }
+                if (!speakingNow) {
+                    break
+                }
+                kotlinx.coroutines.delay(220L)
+                elapsed += 220L
+            }
+            if (active && zoyaState.value == ZoyaState.SPEAKING) {
+                lastTtsDoneMs = System.currentTimeMillis()
+                zoyaState.value = ZoyaState.LISTENING
+            }
         }
     }
 
     private fun shutdownTts() {
+        ttsWatchdogJob?.cancel()
+        ttsWatchdogJob = null
         ttsReady = false
         try {
             tts?.stop()

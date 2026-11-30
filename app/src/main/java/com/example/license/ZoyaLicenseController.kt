@@ -372,13 +372,52 @@ object ZoyaLicenseController {
             stopZoyaServiceSafely()
         }
 
+        val dismissedIds = getDismissedAnnouncementIds()
+        val visibleAnnouncements = announcements.filterNot { it.id in dismissedIds }
+
         _gateState.value = ZoyaLicenseGateState.Unlocked(
             userEmail = userEmail,
             subscription = subscription,
             remoteConfig = remoteConfig,
-            announcements = announcements,
+            announcements = visibleAnnouncements,
             lastVerifiedAtMs = System.currentTimeMillis()
         )
+    }
+
+    fun dismissAnnouncement(context: Context, announcementId: String) {
+        ensureInitialized(context)
+        if (announcementId.isBlank()) return
+        val prefs = appContext.getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = getDismissedAnnouncementIds().toMutableSet().apply {
+            add(announcementId)
+        }
+        prefs.edit().putStringSet(KEY_DISMISSED_IDS, updated).apply()
+
+        val current = _gateState.value
+        if (current is ZoyaLicenseGateState.Unlocked) {
+            _gateState.value = current.copy(
+                announcements = current.announcements.filterNot { it.id == announcementId }
+            )
+        }
+    }
+
+    fun clearAllAnnouncements(context: Context) {
+        ensureInitialized(context)
+        val current = _gateState.value
+        if (current is ZoyaLicenseGateState.Unlocked) {
+            val prefs = appContext.getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            val updated = getDismissedAnnouncementIds().toMutableSet().apply {
+                addAll(current.announcements.map { it.id })
+            }
+            prefs.edit().putStringSet(KEY_DISMISSED_IDS, updated).apply()
+            _gateState.value = current.copy(announcements = emptyList())
+        }
+    }
+
+    private fun getDismissedAnnouncementIds(): Set<String> {
+        if (!initialized) return emptySet()
+        val prefs = appContext.getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getStringSet(KEY_DISMISSED_IDS, emptySet())?.toSet() ?: emptySet()
     }
 
     private fun stopZoyaServiceSafely() {
@@ -389,4 +428,7 @@ object ZoyaLicenseController {
             }
         }
     }
+
+    private const val NOTIF_PREFS_NAME = "ZoyaPrefs"
+    private const val KEY_DISMISSED_IDS = "dismissed_announcement_ids"
 }

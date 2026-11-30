@@ -400,74 +400,7 @@ fun ZoyaScreen(
                     .fillMaxSize()
                     .widthIn(max = 560.dp)
             ) {
-                if (isFreeTrial) {
-                    val timeLeft = ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)
-                    val isLowTime = freeTrialRemainingMs <= 120_000L
-                    val bannerAccent = if (isLowTime) AmberWarm else SkyGlowLight
-                    Surface(
-                        color = bannerAccent.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.48f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Timer,
-                                    contentDescription = "Free voice trial timer",
-                                    tint = bannerAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Free Trial • $timeLeft left",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = PearlWhite,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Mobile control command-er jonno License Key lagbe",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SilverMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = EmeraldGlow,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        ZoyaLicenseController.openLicenseActivation(context)
-                                    }
-                                    .testTag("free_trial_unlock_button")
-                            ) {
-                                Text(
-                                    text = "Unlock Pro",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ObsidianDeep,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                } else if (!aiEnabledByOwner) {
+                if (!aiEnabledByOwner && !isFreeTrial) {
                     Surface(
                         color = AmberWarm.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(14.dp),
@@ -518,6 +451,12 @@ fun ZoyaScreen(
                             audioLevel = audioLevel,
                             serviceStarted = serviceStarted,
                             currentEmotion = currentEmotion,
+                            isFreeTrial = isFreeTrial,
+                            freeTrialRemainingMs = freeTrialRemainingMs,
+                            proUserEmail = fullLicenseState?.userEmail,
+                            onUnlockPro = {
+                                ZoyaLicenseController.openLicenseActivation(context)
+                            },
                             promptDraft = promptDraft,
                             onPromptChange = { promptDraft = it },
                             onSendPrompt = {
@@ -933,6 +872,10 @@ private fun HomeTabContent(
     audioLevel: Float,
     serviceStarted: Boolean,
     currentEmotion: EmotionalTone,
+    isFreeTrial: Boolean,
+    freeTrialRemainingMs: Long,
+    proUserEmail: String?,
+    onUnlockPro: () -> Unit,
     promptDraft: String,
     onPromptChange: (String) -> Unit,
     onSendPrompt: () -> Unit,
@@ -944,11 +887,41 @@ private fun HomeTabContent(
     availableUpdateTag: String?
 ) {
     val context = LocalContext.current
+    val localPrefs = remember(context) {
+        context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+    }
     val calendar = remember { Calendar.getInstance() }
     val dayNumber = remember { SimpleDateFormat("d", Locale.getDefault()).format(calendar.time) }
     val dayMonthText = remember { SimpleDateFormat("EEE, MMM", Locale.getDefault()).format(calendar.time) }
     val timeText = remember { SimpleDateFormat("hh:mm", Locale.getDefault()).format(calendar.time) }
     val amPmText = remember { SimpleDateFormat("a", Locale.getDefault()).format(calendar.time) }
+
+    val greetingLabel = remember {
+        when (calendar.get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Good morning,"
+            in 12..16 -> "Good afternoon,"
+            in 17..20 -> "Good evening,"
+            else -> "Good night,"
+        }
+    }
+
+    val customerName = remember(proUserEmail, isFreeTrial) {
+        val savedName = localPrefs.getString("user_name", "")?.trim().orEmpty()
+        if (savedName.isNotEmpty()) {
+            savedName
+        } else {
+            val emailPrefix = proUserEmail?.substringBefore("@")?.trim().orEmpty()
+            if (emailPrefix.isNotEmpty()) {
+                emailPrefix.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+            } else {
+                "Pro User"
+            }
+        }
+    }
+
+    val timeLeft = ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)
+    val isLowTime = freeTrialRemainingMs <= 120_000L
+    val trialAccent = if (isLowTime) AmberWarm else SkyGlowLight
 
     val stateAccent by animateColorAsState(
         targetValue = when (zoyaState) {
@@ -965,10 +938,15 @@ private fun HomeTabContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Top Header
+        // Grouped Top Section so Greeting / Unlock Premium stays tightly positioned at the top
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+        // Top Header (Zoya + Free Time beside Zoya + Notifications & Menu)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -989,17 +967,49 @@ private fun HomeTabContent(
                     style = MaterialTheme.typography.headlineMedium,
                     color = PearlWhite
                 )
-                Surface(
-                    color = ObsidianSurfaceVariant.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, SkyGlowPrimary.copy(alpha = 0.28f))
-                ) {
-                    Text(
-                        text = "Jaber Sir",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SkyGlowLight,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                if (isFreeTrial) {
+                    Surface(
+                        color = trialAccent.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, trialAccent.copy(alpha = 0.50f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onUnlockPro)
+                            .testTag("home_free_time_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = "Free Trial Time",
+                                tint = trialAccent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "$timeLeft Free",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = trialAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = EmeraldGlow.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.50f))
+                    ) {
+                        Text(
+                            text = "PRO",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldGlow,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -1078,6 +1088,132 @@ private fun HomeTabContent(
                     }
                 }
             }
+        }
+
+        // Second Row: Greeting + Customer Name (if Pro) OR Unlock Premium (if Free), matching reference screenshot
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp, bottom = 0.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (isFreeTrial) {
+                            Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onUnlockPro)
+                                .testTag("free_trial_unlock_button")
+                        } else {
+                            Modifier
+                        }
+                    ),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = greetingLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SilverMuted,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (isFreeTrial) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Unlock Premium",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 26.sp
+                            ),
+                            color = PearlWhite
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = "Unlock Premium",
+                            tint = AmberWarm,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = customerName,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 28.sp
+                        ),
+                        color = PearlWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            // Right Status / Buy Key Squircle Card (matching the right badge in the screenshot)
+            Surface(
+                color = Color.Transparent,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isFreeTrial) SkyGlowLight.copy(alpha = 0.45f) else EmeraldGlow.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        ambientColor = SkyGlowPrimary.copy(alpha = 0.35f),
+                        spotColor = SkyGlowLight.copy(alpha = 0.35f)
+                    )
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF1E2D52).copy(alpha = 0.95f),
+                                Color(0xFF121C36).copy(alpha = 0.95f)
+                            )
+                        ),
+                        RoundedCornerShape(20.dp)
+                    )
+                    .clickable {
+                        if (isFreeTrial) {
+                            onUnlockPro()
+                        }
+                    }
+                    .testTag("home_status_energy_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isFreeTrial) Icons.Rounded.Key else Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (isFreeTrial) AmberWarm else EmeraldGlow,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (isFreeTrial) "Pro Key" else "Pro",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PearlWhite,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (isFreeTrial) "Buy / Activate" else "Unlocked",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SilverMuted
+                        )
+                    }
+                }
+            }
+        }
         }
 
         // Centerpiece Orb + Wake-Word Status

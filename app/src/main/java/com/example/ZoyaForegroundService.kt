@@ -68,9 +68,9 @@ class ZoyaForegroundService : Service() {
     @Volatile
     private var isAudioPlaybackActive = false
 
-    // 16kHz Mono PCM16 capture with 32ms (512-sample) frames for low-latency clean streaming
+    // 16kHz Mono PCM16 capture with 20ms (320-sample) frames for ultra-low-latency streaming
     private val sampleRate = 16000
-    private val captureFrameSamples = 512
+    private val captureFrameSamples = 320
     private val channelConfig = AudioFormat.CHANNEL_IN_MONO
     private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
 
@@ -78,12 +78,12 @@ class ZoyaForegroundService : Service() {
     private val outputSampleRate = 24000
     private val outChannelConfig = AudioFormat.CHANNEL_OUT_MONO
 
-    // Pro speech front-end: high-pass filter + adaptive gate + 160ms pre-roll + smooth AGC
+    // High-sensitivity speech front-end: 90Hz HPF + adaptive gate + 140ms pre-roll + fast 150ms VAD
     private val micProcessor = MicrophoneAudioProcessor(
         sampleRate = sampleRate,
         frameSize = captureFrameSamples,
-        preRollFramesCount = 5,
-        speechHangoverMs = 260L
+        preRollFramesCount = 7,
+        speechHangoverMs = 150L
     )
 
     @Volatile
@@ -129,30 +129,38 @@ class ZoyaForegroundService : Service() {
     private val totalPlaybackFramesWritten = AtomicLong(0L)
     private val playbackHeadOffset = AtomicLong(0L)
 
-    // Tiny room-echo settle guard after AudioTrack hardware actually finishes playing (was 420ms!)
-    private val speakerEchoTailGuardMs = 115L
+    // Minimal room-echo settle guard after AudioTrack hardware finishes playing
+    private val speakerEchoTailGuardMs = 55L
 
     private fun isAudioPlaybackBusy(): Boolean {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
+        val now = System.currentTimeMillis()
+        val lastWriteAgeMs = if (lastPlaybackActivityTime > 0L) now - lastPlaybackActivityTime else Long.MAX_VALUE
+
+        // Hard deadline guarantee: once queue is empty and writing stopped, hardware buffer
+        // cannot hold more than ~320ms of audio. Prevents OEM playbackHeadPosition stalls from ever locking SPEAKING state.
+        if (lastWriteAgeMs > 340L) {
+            return false
+        }
+
         val track = audioTrack
         val writtenFrames = totalPlaybackFramesWritten.get()
         if (track != null && writtenFrames > 0L && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
             val headPos = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - playbackHeadOffset.get()
-            if (headPos < writtenFrames - 240L) {
-                // Hardware AudioTrack buffer still has >10ms of audio queued to speaker
+            val remainingFrames = writtenFrames - headPos
+            if (remainingFrames > 360L && lastWriteAgeMs <= 260L) {
                 lastHardwareDrainCompleteTime = 0L
                 return true
             }
             if (lastHardwareDrainCompleteTime == 0L) {
-                lastHardwareDrainCompleteTime = System.currentTimeMillis()
+                lastHardwareDrainCompleteTime = now
             }
-            val sinceDrain = System.currentTimeMillis() - lastHardwareDrainCompleteTime
-            val guardMs = if (isHeadsetConnected()) 25L else speakerEchoTailGuardMs
+            val sinceDrain = now - lastHardwareDrainCompleteTime
+            val guardMs = if (isHeadsetConnected()) 15L else speakerEchoTailGuardMs
             return sinceDrain < guardMs
         }
-        val lastTime = lastPlaybackActivityTime
-        val fallbackGuard = if (isHeadsetConnected()) 40L else 150L
-        return lastTime > 0L && (System.currentTimeMillis() - lastTime) < fallbackGuard
+        val fallbackGuard = if (isHeadsetConnected()) 20L else 70L
+        return lastWriteAgeMs < fallbackGuard
     }
 
     private fun isHeadsetConnected(): Boolean {
@@ -509,20 +517,17 @@ class ZoyaForegroundService : Service() {
         if (state != ZoyaState.IDLE) {
             val speakingOrDraining = state == ZoyaState.SPEAKING || isAudioPlaybackBusy()
             if (speakingOrDraining) {
-                // Full-duplex instant barge-in when wearing headphones/Bluetooth (no speaker echo!)
-                if (isHeadsetConnected()) {
-                    val processed = micProcessor.process(buffer, length)
-                    if (processed.isSpeechActive && processed.speechRms >= 260.0) {
-                        flushAudioOutputImmediately()
-                        liveSessionManager.interruptCurrentPlayback()
-                        _audioLevelFlow.value = processed.normalizedLevel
-                        processed.framesToSend.forEach { frame ->
-                            liveSessionManager.sendAudioData(frame, frame.size, allowDuringSpeaking = true)
-                        }
-                    }
-                } else {
-                    // On loudspeaker, pause mic cleanly during playback to prevent self-echo
-                    micProcessor.reset()
+                val processed = micProcessor.process(buffer, length)
+                val bargeInRmsThreshold = if (isHeadsetConnected()) 175.0 else 1050.0
+                if (processed.isSpeechActive && processed.speechRms >= bargeInRmsThreshold) {
+                    // User actively interrupted Zoya (barge-in)
+                    flushAudioOutputImmediately()
+                    liveSessionManager.interruptCurrentPlayback()
+                    _audioLevelFlow.value = processed.normalizedLevel
+                    liveSessionManager.sendAudioFramesBatch(processed.framesToSend, allowDuringSpeaking = true)
+                } else if (!isHeadsetConnected()) {
+                    // Keep filter & noise floor warm without opening gate on residual speaker echo
+                    micProcessor.softResetGateOnly()
                 }
                 return
             }
@@ -531,15 +536,13 @@ class ZoyaForegroundService : Service() {
             if (state == ZoyaState.LISTENING) {
                 _audioLevelFlow.value = processed.normalizedLevel
             }
-            for (frame in processed.framesToSend) {
-                liveSessionManager.sendAudioData(frame, frame.size)
-            }
+            liveSessionManager.sendAudioFramesBatch(processed.framesToSend)
         } else {
             _audioLevelFlow.value = 0f
-            // Reconnect only if not manually paused by the user
+            // Reconnect rapidly if not manually paused by the user
             if (!isPausedByUser) {
                 val now = System.currentTimeMillis()
-                if (now - lastFlushTime > 3000) {
+                if (now - lastFlushTime > 1500) {
                     lastFlushTime = now
                     liveSessionManager.startSession()
                 }

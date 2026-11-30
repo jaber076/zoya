@@ -58,13 +58,13 @@ class LiveSessionManager(
 
     private var webSocket: WebSocket? = null
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
-    // Reusable scratch buffer to avoid allocating a ByteArray on every 32ms mic chunk
-    private var pcmByteScratch = ByteArray(1024)
+    // Reusable scratch buffer to avoid allocating a ByteArray on every 20ms mic chunk
+    private var pcmByteScratch = ByteArray(4096)
 
     private val scope = CoroutineScope(Dispatchers.IO + Job())
     private val json = Json { ignoreUnknownKeys = true }
@@ -83,6 +83,15 @@ class LiveSessionManager(
 
     @Volatile
     private var activeApiKey: String = ""
+
+    @Volatile
+    private var cachedTransportKey: String = ""
+
+    @Volatile
+    private var cachedTransportMode: String = "" // "v1beta", "v1alpha", or "express"
+
+    private var setupWatchdogJob: Job? = null
+    private var thinkingWatchdogJob: Job? = null
 
     @Volatile
     private var cachedSessionMemories: List<BrainMemory> = emptyList()
@@ -362,8 +371,46 @@ class LiveSessionManager(
 
             if (!isConnecting) return@launch
 
-            connectGeminiLiveWebSocket(apiKey, useV1Beta = true)
+            val rememberedMode = if (cachedTransportKey == apiKey) cachedTransportMode else ""
+            when (rememberedMode) {
+                "express" -> startVertexExpressFallback(apiKey)
+                "v1alpha" -> connectGeminiLiveWebSocket(apiKey, useV1Beta = false)
+                else -> connectGeminiLiveWebSocket(apiKey, useV1Beta = true)
+            }
         }
+    }
+
+    private fun armSetupWatchdog(apiKey: String, useV1Beta: Boolean) {
+        setupWatchdogJob?.cancel()
+        setupWatchdogJob = scope.launch {
+            kotlinx.coroutines.delay(3200L)
+            if (!isSetupComplete && !isExpressMode && webSocket != null) {
+                Log.w("ZoyaDiagnostic", "Setup handshake timed out on ${if (useV1Beta) "v1beta" else "v1alpha"}, advancing fallback")
+                try { webSocket?.cancel() } catch (_: Exception) {}
+                webSocket = null
+                if (useV1Beta) {
+                    connectGeminiLiveWebSocket(apiKey, useV1Beta = false)
+                } else {
+                    startVertexExpressFallback(apiKey)
+                }
+            }
+        }
+    }
+
+    private fun armThinkingWatchdog() {
+        thinkingWatchdogJob?.cancel()
+        thinkingWatchdogJob = scope.launch {
+            kotlinx.coroutines.delay(8000L)
+            if (_zoyaState.value == ZoyaState.THINKING) {
+                Log.w("ZoyaDiagnostic", "THINKING state watchdog triggered — recovering to LISTENING")
+                _zoyaState.value = ZoyaState.LISTENING
+            }
+        }
+    }
+
+    private fun cancelThinkingWatchdog() {
+        thinkingWatchdogJob?.cancel()
+        thinkingWatchdogJob = null
     }
 
     private fun connectGeminiLiveWebSocket(apiKey: String, useV1Beta: Boolean) {
@@ -384,6 +431,7 @@ class LiveSessionManager(
                 isSetupComplete = false
                 isServerTurnComplete = false
                 sendSetupMessage(webSocket, cachedSessionMemories)
+                armSetupWatchdog(apiKey, useV1Beta)
                 _zoyaState.value = ZoyaState.LISTENING
             }
 
@@ -396,6 +444,8 @@ class LiveSessionManager(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                setupWatchdogJob?.cancel()
+                cancelThinkingWatchdog()
                 val code = response?.code ?: -1
                 val errorBody = response?.body?.string() ?: "No body"
                 Log.e("ZoyaDiagnostic", "WebSocket ERROR ($versionPath, HTTP $code): ${t.message}, Body: $errorBody")
@@ -420,6 +470,8 @@ class LiveSessionManager(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                setupWatchdogJob?.cancel()
+                cancelThinkingWatchdog()
                 Log.i("ZoyaDiagnostic", "WebSocket CLOSED ($versionPath). Code: $code, Reason: $reason")
                 this@LiveSessionManager.webSocket = null
 
@@ -444,11 +496,15 @@ class LiveSessionManager(
 
     private fun startVertexExpressFallback(apiKey: String) {
         if (!isConnecting && webSocket != null) return
+        setupWatchdogJob?.cancel()
+        cancelThinkingWatchdog()
         isConnecting = false
         isSetupComplete = false
         isExpressMode = true
+        cachedTransportKey = apiKey
+        cachedTransportMode = "express"
         val cfg = buildSessionPromptConfig(cachedSessionMemories)
-        Log.i("ZoyaDiagnostic", "Falling back to Vertex Express Mode for AQ. key...")
+        Log.i("ZoyaDiagnostic", "Starting Vertex Express Mode for AQ. key...")
         expressRunner.start(
             apiKey = apiKey,
             systemPrompt = cfg.systemPrompt,
@@ -490,6 +546,8 @@ class LiveSessionManager(
     }
 
     fun stopSession() {
+        setupWatchdogJob?.cancel()
+        cancelThinkingWatchdog()
         isConnecting = false
         if (isExpressMode) {
             isExpressMode = false
@@ -510,6 +568,7 @@ class LiveSessionManager(
     }
 
     fun interruptCurrentPlayback() {
+        cancelThinkingWatchdog()
         isServerTurnComplete = false
         if (isExpressMode) {
             expressRunner.interruptSpeech()
@@ -545,6 +604,44 @@ class LiveSessionManager(
             }
         }
         webSocket?.send(msg.toString())
+    }
+
+    fun sendAudioFramesBatch(frames: List<ShortArray>, allowDuringSpeaking: Boolean = false) {
+        if (frames.isEmpty()) return
+        if (isExpressMode) {
+            for (frame in frames) {
+                expressRunner.onAudioData(frame, frame.size)
+            }
+            return
+        }
+        if (frames.size == 1) {
+            val single = frames[0]
+            sendAudioData(single, single.size, allowDuringSpeaking)
+            return
+        }
+        val ws = webSocket ?: return
+        val state = _zoyaState.value
+        if (!isSetupComplete || state == ZoyaState.IDLE) return
+        if (!allowDuringSpeaking && (state == ZoyaState.SPEAKING || isAudioPlaybackBusy())) return
+
+        var totalSamples = 0
+        for (f in frames) totalSamples += f.size
+        val neededBytes = totalSamples * 2
+        if (pcmByteScratch.size < neededBytes) {
+            pcmByteScratch = ByteArray(neededBytes)
+        }
+        val buf = pcmByteScratch
+        var byteOffset = 0
+        for (frame in frames) {
+            for (i in frame.indices) {
+                val s = frame[i].toInt()
+                buf[byteOffset] = (s and 0x00FF).toByte()
+                buf[byteOffset + 1] = (s shr 8).toByte()
+                byteOffset += 2
+            }
+        }
+        val base64Data = Base64.encodeToString(buf, 0, neededBytes, Base64.NO_WRAP)
+        ws.send("""{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$base64Data"}]}}""")
     }
 
     fun sendAudioData(pcmData: ShortArray, length: Int, allowDuringSpeaking: Boolean = false) {
@@ -728,7 +825,7 @@ class LiveSessionManager(
             - If the frame is blurry or too dark, politely ask them to hold steady or turn on flash.
         """.trimIndent()
 
-        val silenceMs = if (personality == ZoyaPersonality.PROFESSIONAL) 320 else 420
+        val silenceMs = if (personality == ZoyaPersonality.PROFESSIONAL) 220 else 260
         val callRef = if (userName.isNotEmpty() && personality != ZoyaPersonality.PROFESSIONAL) {
             "$callName ($userName)"
         } else {
@@ -775,7 +872,7 @@ class LiveSessionManager(
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                         put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                        put("prefixPaddingMs", 80)
+                        put("prefixPaddingMs", 60)
                         put("silenceDurationMs", cfg.silenceMs)
                     }
                     put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
@@ -800,7 +897,12 @@ class LiveSessionManager(
             val jsonMsg = json.parseToJsonElement(text).jsonObject
 
             if (jsonMsg.containsKey("setupComplete")) {
+                setupWatchdogJob?.cancel()
                 isSetupComplete = true
+                cachedTransportKey = activeApiKey
+                if (cachedTransportMode.isEmpty() || cachedTransportMode == "express") {
+                    cachedTransportMode = "v1beta"
+                }
                 addMessage("Zoya Ready")
                 webSocket?.let { sendInitialPrompt(it) }
             }
@@ -811,6 +913,7 @@ class LiveSessionManager(
                 if (serverContent?.get("interrupted")?.jsonPrimitive?.content == "true" ||
                     serverContent?.get("interrupted")?.jsonPrimitive?.booleanOrNull == true
                 ) {
+                    cancelThinkingWatchdog()
                     isServerTurnComplete = false
                     onInterrupt()
                 }
@@ -821,6 +924,7 @@ class LiveSessionManager(
                     if (part.containsKey("inlineData")) {
                         val dataBase64 = part["inlineData"]?.jsonObject?.get("data")?.jsonPrimitive?.content
                         if (dataBase64 != null) {
+                            cancelThinkingWatchdog()
                             isServerTurnComplete = false
                             _zoyaState.value = ZoyaState.SPEAKING
                             val rawBytes = Base64.decode(dataBase64, Base64.NO_WRAP)
@@ -839,6 +943,7 @@ class LiveSessionManager(
                 val turnComplete = serverContent?.get("turnComplete")?.jsonPrimitive?.booleanOrNull == true ||
                     serverContent?.get("turnComplete")?.jsonPrimitive?.content == "true"
                 if (turnComplete) {
+                    cancelThinkingWatchdog()
                     isServerTurnComplete = true
                     if (!isAudioPlaybackBusy()) {
                         _zoyaState.value = ZoyaState.LISTENING
@@ -868,8 +973,13 @@ class LiveSessionManager(
     private fun executeToolAndRespond(id: String, name: String, args: JsonObject) {
         isServerTurnComplete = false
         _zoyaState.value = ZoyaState.THINKING
+        armThinkingWatchdog()
         scope.launch {
-            val resultStr = toolEngine.execute(name, args)
+            val resultStr = try {
+                toolEngine.execute(name, args)
+            } catch (e: Exception) {
+                "Tool error: ${e.message}"
+            }
 
             val responseMsg = buildJsonObject {
                 putJsonObject("toolResponse") {
@@ -884,7 +994,11 @@ class LiveSessionManager(
                     }
                 }
             }
-            webSocket?.send(responseMsg.toString())
+            val sent = webSocket?.send(responseMsg.toString()) ?: false
+            if (!sent) {
+                cancelThinkingWatchdog()
+                _zoyaState.value = ZoyaState.LISTENING
+            }
         }
     }
 }
