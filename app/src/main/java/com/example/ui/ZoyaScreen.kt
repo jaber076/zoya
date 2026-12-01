@@ -161,6 +161,7 @@ import com.example.live.ZoyaState
 import com.example.live.ZoyaWakeWordEngine
 import com.example.features.ZoyaCyberPowerManager
 import com.example.features.ZoyaExtraPowerFeatures
+import com.example.features.ZoyaRemoteBluetoothLightManager
 import com.example.features.ZoyaRomanticFeaturesManager
 import com.example.overlay.ZoyaChargingAnimationManager
 import com.example.overlay.ZoyaOverlayManager
@@ -258,6 +259,8 @@ fun ZoyaScreen(
     val isScreenSharing by ZoyaScreenShareManager.isSharingFlow.collectAsState()
     val screenShareFrames by ZoyaScreenShareManager.framesSentFlow.collectAsState()
     val voicePhotoReq by ZoyaExtraPowerFeatures.voicePhotoRequestFlow.collectAsState()
+    val showAmbientLight by ZoyaRemoteBluetoothLightManager.showAmbientScreenLightFlow.collectAsState()
+    val smartLightState by ZoyaRemoteBluetoothLightManager.smartLightStateFlow.collectAsState()
     val isFindMyPhoneActive by ZoyaExtraPowerFeatures.isFindMyPhoneActiveFlow.collectAsState()
     val isAntiTheftArmed by ZoyaCyberPowerManager.isAntiTheftArmedFlow.collectAsState()
     val isHandWaveMagicActive by ZoyaCyberPowerManager.isHandWaveMagicFlow.collectAsState()
@@ -700,6 +703,53 @@ fun ZoyaScreen(
                                 text = "STOP",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CrimsonSoft,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+
+                if (showAmbientLight && smartLightState.isOn) {
+                    val activeLightColor = Color(
+                        smartLightState.red,
+                        smartLightState.green,
+                        smartLightState.blue
+                    )
+                    Surface(
+                        color = activeLightColor.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, activeLightColor.copy(alpha = 0.9f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                ZoyaRemoteBluetoothLightManager.controlSmartLight(
+                                    context = context,
+                                    actionOrColorRaw = "off"
+                                )
+                                Toast.makeText(context, "Smart RGB Light OFF", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("home_smart_rgb_light_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "💡 Smart RGB Light: ${smartLightState.colorName} (${smartLightState.brightnessPercent}%) • Tap to Off",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PearlWhite,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -2777,6 +2827,11 @@ private fun ToolsTabContent(
             QuickToolAction("Jealous Girlfriend & Love Meter", "অভিমানী গার্লফ্রেন্ড মোড ও লাভ ক্যালকুলেটর", "Zoya, amader love percentage koto?", Icons.Rounded.Favorite),
             QuickToolAction("Zoya VIP Boss Briefing", "Time, battery, RAM, khoroch ও security report এক কথায়", "Zoya, Boss Briefing dao", Icons.Rounded.AutoAwesome),
             QuickToolAction("Live Screen Share", "Zoya apnar mobile-er pora screen dekhbe", "Screen share on koro", Icons.Rounded.ScreenShare),
+            QuickToolAction("Onno Mobile Remote Control", "WhatsApp বা SMS দিয়ে অন্য ফোনের Torch, Siren, Photo ও Voice দূর থেকে কন্ট্রোল করো", "Zoya, onno phone-er torch on koro", Icons.Rounded.ScreenShare),
+            QuickToolAction("Smart Bluetooth Connect", "মুখে বলেই Headphone, Speaker, Watch ও Bluetooth ডিভাইস কানেক্ট করো", "Zoya, Bluetooth on kore headphone connect koro", Icons.Rounded.AutoAwesome),
+            QuickToolAction("Bluetooth RGB Light & Bulb", "মুখে বলেই Bluetooth RGB Light ও রুমের কালার পরিবর্তন করো", "Zoya, smart light blue color koro", Icons.Rounded.FlashlightOn),
+            QuickToolAction("Clap & Whistle to Find Phone (#15)", "২ বার তালি (👏) বা শিস বাজালেই ফ্ল্যাশলাইট জ্বলবে আর যোয়া ডাকবে 'Boss, ami ekhane!'", "Zoya, clap and whistle phone finder on koro", Icons.Rounded.NotificationsActive),
+            QuickToolAction("WhatsApp & Messenger Direct Sender", "অ্যাপ না খুলেই মুখে বলে হোয়াটসঅ্যাপ ও মেসেঞ্জারে সরাসরি মেসেজ পাঠাও", "Zoya, Ammuke WhatsApp-e lekho ami 10 minute-e aschi", Icons.AutoMirrored.Rounded.Send),
             QuickToolAction("Voice Auto-Typing Anywhere", "WhatsApp, FB, Chrome-er যেকোনো বক্সে মুখে বলে টাইপ", "Box-e type koro Assalamu Alaikum kemon achen", Icons.AutoMirrored.Rounded.Send),
             QuickToolAction("Hands-Free Auto Scroll", "Voice diye Reels, TikTok, FB scroll ও Back/Home control", "Screen niche scroll koro", Icons.Rounded.SwipeVertical),
             QuickToolAction("Double-Tap Like & Screen Lock", "Voice দিয়ে Reels-এ Like দাও বা স্ক্রিন লক করো", "Ei video-te double tap like dao", Icons.Rounded.Favorite),

@@ -360,10 +360,10 @@ fun ZoyaSettingsScreen(
                         ),
                         SettingsHubRowData(
                             id = "screen_control",
-                            title = "Live Screen & Mobile Control",
-                            subtitle = "Live Screen Share aur Accessibility auto-click",
+                            title = "Mobile Control, Bluetooth & RGB Light",
+                            subtitle = "Onno Mobile Remote Control, Bluetooth Connect, Smart RGB Light & Screen Share",
                             icon = Icons.Rounded.ScreenShare,
-                            keywords = "screen share accessibility auto click mobile control",
+                            keywords = "screen share accessibility auto click mobile control bluetooth headphone speaker light rgb bulb remote other phone",
                             showProBadge = true,
                             isProLocked = isFreeTrial,
                             testTag = "settings_row_screen_control",
@@ -376,10 +376,10 @@ fun ZoyaSettingsScreen(
                     items = listOf(
                         SettingsHubRowData(
                             id = "cyber_guard",
-                            title = "App Guard & Sensor Lock",
-                            subtitle = "Anti-Theft pocket/charger siren aur Hand-Wave torch magic",
+                            title = "App Guard, Clap Finder & Sensor Lock",
+                            subtitle = "Clap & Whistle to Find Phone (#15), Anti-Theft Siren & Hand-Wave Torch",
                             icon = Icons.Rounded.Security,
-                            keywords = "security anti theft siren pocket charger hand wave proximity",
+                            keywords = "security anti theft siren pocket charger hand wave proximity clap whistle tali shis find phone",
                             showProBadge = true,
                             isProLocked = isFreeTrial,
                             testTag = "settings_row_security",
@@ -882,6 +882,27 @@ fun AllPermissionsScreen(
                         icon = Icons.Rounded.NotificationsActive,
                         isGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
                         runtimePermission = Manifest.permission.POST_NOTIFICATIONS
+                    )
+                )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(
+                    PermissionEntry(
+                        id = "bluetooth_connect",
+                        title = "Bluetooth Connect & Smart Light",
+                        subtitle = "Headphone, Speaker, Watch o Smart RGB Light connect korar jonno",
+                        icon = Icons.Rounded.AutoAwesome,
+                        isGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED,
+                        runtimePermission = Manifest.permission.BLUETOOTH_CONNECT,
+                        onOpenSpecialSettings = {
+                            runtimePermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.BLUETOOTH_CONNECT,
+                                    Manifest.permission.BLUETOOTH_SCAN
+                                )
+                            )
+                        }
                     )
                 )
             }

@@ -283,6 +283,7 @@ class ZoyaForegroundService : Service() {
             activeService = this
             audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ZoyaOverlayManager.setServiceActive(this, true)
+            com.example.features.ZoyaRemoteBluetoothLightManager.syncPreferences(this)
             toolEngine = ToolExecutionEngine(this)
 
             val onAudioOut: (ByteArray) -> Unit = { audioData ->
@@ -605,9 +606,16 @@ class ZoyaForegroundService : Service() {
 
     private fun processAudio(buffer: ShortArray, length: Int) {
         val state = liveSessionManager.zoyaState.value
+        val speakingOrDraining = state == ZoyaState.SPEAKING || isAudioPlaybackBusy()
+
+        com.example.features.ZoyaRemoteBluetoothLightManager.processMicFrameForClapAndWhistle(
+            context = this,
+            buffer = buffer,
+            length = length,
+            isSpeakingOrBusy = speakingOrDraining
+        )
 
         if (state != ZoyaState.IDLE) {
-            val speakingOrDraining = state == ZoyaState.SPEAKING || isAudioPlaybackBusy()
             if (speakingOrDraining) {
                 val processed = micProcessor.process(buffer, length)
                 val bargeInRmsThreshold = if (isHeadsetConnected()) 175.0 else 1050.0
@@ -877,8 +885,8 @@ class ZoyaForegroundService : Service() {
         abandonVoiceAudioFocus()
         updateForegroundNotification()
         if (ZoyaWakeWordEngine.isEnabled(this)) {
-            // If mic was active, allow AudioFlinger 450ms to release hardware before SpeechRecognizer opens
-            val delayMs = if (hadActiveMic) 450L else 120L
+            // Allow AudioFlinger 300ms to release hardware before Silent VAD AudioRecord opens
+            val delayMs = if (hadActiveMic) 300L else 100L
             serviceHandler.postDelayed(startWakeWordRunnable, delayMs)
         }
     }
@@ -896,14 +904,14 @@ class ZoyaForegroundService : Service() {
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
         val wasSleeping = isPausedByUser
         val wasWakeListening = ZoyaWakeWordEngine.isListeningFlow.value
-        wakeWordEngine?.stopListening()
+        wakeWordEngine?.stopListeningSync()
         isPausedByUser = false
         _isPausedFlow.value = false
         updateForegroundNotification()
         if (wasSleeping || fromWakeWord || wasWakeListening) {
-            // Play short crisp wake-up chime & give SpeechRecognizer 420ms to release mic cleanly
+            // Play short crisp wake-up chime & give AudioRecord 180ms to settle cleanly
             playWakeUpChime()
-            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 420L)
+            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 180L)
         } else {
             startLiveAudioAfterWakeRunnable.run()
         }

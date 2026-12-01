@@ -412,12 +412,16 @@ class ZoyaAccessibilityService : AccessibilityService() {
                     val body = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
                         ?: extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
                         ?: event.text.joinToString(" ")
+                    val replyAction = parcelable.actions?.firstOrNull { action ->
+                        action.actionIntent != null && !action.remoteInputs.isNullOrEmpty()
+                    }
                     if (title.isNotBlank() || body.isNotBlank()) {
                         ZoyaSmartFeaturesManager.onNotificationObserved(
                             context = applicationContext,
                             packageName = pkg,
                             title = title,
-                            text = body
+                            text = body,
+                            replyAction = replyAction
                         )
                     }
                 }
@@ -433,7 +437,16 @@ class ZoyaAccessibilityService : AccessibilityService() {
         if (now - autoSendRequestedAtMs < INITIAL_SETTLE_DELAY_MS) return
 
         val pkg = event.packageName?.toString()?.lowercase().orEmpty()
-        if (pkg.contains("whatsapp") || pkg.contains("inputmethod") || pkg.contains("keyboard") || pkg.isEmpty()) {
+        if (pkg.contains("whatsapp") ||
+            pkg.contains("orca") ||
+            pkg.contains("facebook") ||
+            pkg.contains("telegram") ||
+            pkg.contains("mms") ||
+            pkg.contains("messaging") ||
+            pkg.contains("inputmethod") ||
+            pkg.contains("keyboard") ||
+            pkg.isEmpty()
+        ) {
             tryAutoSendInWhatsApp()
         }
     }
@@ -527,7 +540,7 @@ class ZoyaAccessibilityService : AccessibilityService() {
 
         val sendButtonExists = whatsappRoots.any { hasSendButton(it) }
         if (clickAttemptsCount > 0 && !sendButtonExists) {
-            Log.d(TAG, "Send button disappeared after click; WhatsApp message sent!")
+            Log.d(TAG, "Send button disappeared after click; message sent!")
             cancelWhatsAppAutoSend()
             return
         }
@@ -536,7 +549,7 @@ class ZoyaAccessibilityService : AccessibilityService() {
             if (searchAndClickSendButton(root)) {
                 lastClickAttemptAtMs = now
                 clickAttemptsCount++
-                Log.d(TAG, "Clicked WhatsApp Send button (attempt #$clickAttemptsCount)")
+                Log.d(TAG, "Clicked Send button (attempt #$clickAttemptsCount)")
                 if (clickAttemptsCount >= 3) {
                     cancelWhatsAppAutoSend()
                 }
@@ -547,10 +560,19 @@ class ZoyaAccessibilityService : AccessibilityService() {
 
     private fun collectCandidateRoots(includeAllPackages: Boolean): List<AccessibilityNodeInfo> {
         val results = mutableListOf<AccessibilityNodeInfo>()
+        fun isMessagingPkg(pkg: String): Boolean {
+            return pkg.contains("whatsapp") ||
+                pkg.contains("orca") ||
+                pkg.contains("facebook") ||
+                pkg.contains("mlite") ||
+                pkg.contains("telegram") ||
+                pkg.contains("mms") ||
+                pkg.contains("messaging")
+        }
         try {
             rootInActiveWindow?.let { activeRoot ->
                 val pkg = activeRoot.packageName?.toString()?.lowercase().orEmpty()
-                if (includeAllPackages || pkg.contains("whatsapp")) {
+                if (includeAllPackages || isMessagingPkg(pkg)) {
                     results.add(activeRoot)
                 }
             }
@@ -563,7 +585,7 @@ class ZoyaAccessibilityService : AccessibilityService() {
                 for (window in allWindows) {
                     val root = window.root ?: continue
                     val pkg = root.packageName?.toString()?.lowercase().orEmpty()
-                    if (includeAllPackages || pkg.contains("whatsapp")) {
+                    if (includeAllPackages || isMessagingPkg(pkg)) {
                         if (results.none { it == root }) {
                             results.add(root)
                         }
@@ -589,7 +611,10 @@ class ZoyaAccessibilityService : AccessibilityService() {
             "com.whatsapp:id/send",
             "com.whatsapp:id/send_container",
             "com.whatsapp.w4b:id/send",
-            "com.whatsapp.w4b:id/send_container"
+            "com.whatsapp.w4b:id/send_container",
+            "com.facebook.orca:id/send_button",
+            "com.facebook.mlite:id/send_button",
+            "org.telegram.messenger:id/chat_send_button"
         )
         for (id in idsToTry) {
             try {

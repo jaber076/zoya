@@ -75,6 +75,7 @@ import androidx.core.content.ContextCompat
 import com.example.ZoyaForegroundService
 import com.example.chat.ZoyaChatGptManager
 import com.example.features.ZoyaCyberPowerManager
+import com.example.features.ZoyaRemoteBluetoothLightManager
 import com.example.features.ZoyaRomanticFeaturesManager
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
@@ -302,8 +303,8 @@ internal fun ZoyaSettingsDetailPageHost(
                         val lastHeardWakeText by ZoyaWakeWordEngine.lastHeardTextFlow.collectAsState()
                         PersonalSectionCard(
                             icon = Icons.Rounded.Mic,
-                            title = "Sleep Wake-Word Mode",
-                            subtitle = "'Ghumao' / 'Chole jao' bolle sleep hobe o Orb lukabe • 'Hey Zoya' bole abar jagao"
+                            title = "Silent Zero-Beep Wake-Word",
+                            subtitle = "Kono 'ton-ton' sound charai background-e nirobe shune • 'Hey Zoya' bole jagao"
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -315,8 +316,8 @@ internal fun ZoyaSettingsDetailPageHost(
                                         Text(
                                             text = when {
                                                 !sleepWakeWordEnabled -> "Disabled (Manual 'Chalu koro' only)"
-                                                isWakeListeningLive -> "Live Mic Listening (Ready to Wake!)"
-                                                else -> "Active in Sleep Mode"
+                                                isWakeListeningLive -> "Silent VAD Listening (Zero Beep!)"
+                                                else -> "Silent Mode Ready (No Ton-Ton Sound)"
                                             },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = if (sleepWakeWordEnabled) EmeraldGlow else SilverMuted
@@ -599,6 +600,108 @@ internal fun ZoyaSettingsDetailPageHost(
                                 }
                             }
                         }
+
+                        var directRecipient by remember { mutableStateOf("") }
+                        var directMessageText by remember { mutableStateOf("") }
+                        var selectedPlatform by remember { mutableStateOf("WhatsApp") }
+                        val cachedReplyTargets = remember {
+                            com.example.features.ZoyaSmartFeaturesManager.getAvailableDirectReplyContacts()
+                        }
+
+                        PersonalSectionCard(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "WhatsApp & Messenger Direct Sender",
+                            subtitle = "App na khulei mukhe bole ba ekhan theke direct WhatsApp, Messenger o Telegram-e message pathao",
+                            isLocked = isFreeTrial,
+                            badge = {
+                                ProBadgePill(isLocked = isFreeTrial)
+                            }
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.alpha(if (isFreeTrial) 0.58f else 1f)
+                            ) {
+                                Text(
+                                    text = "Voice command example: \"Zoya, Ammuke WhatsApp-e lekho ami 10 minute-e aschi\"",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SkyGlowLight
+                                )
+
+                                if (cachedReplyTargets.isNotEmpty()) {
+                                    Text(
+                                        text = "Instant Background Reply Ready (App na khulei jabe):",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = EmeraldGlow
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        cachedReplyTargets.take(5).forEach { (sender, app) ->
+                                            SelectableSoftChip(
+                                                label = "$sender ($app)",
+                                                selected = directRecipient.equals(sender, ignoreCase = true),
+                                                onClick = {
+                                                    directRecipient = sender
+                                                    selectedPlatform = app
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    listOf("WhatsApp", "Messenger", "Telegram", "SMS").forEach { appName ->
+                                        SelectableSoftChip(
+                                            label = appName,
+                                            selected = selectedPlatform.equals(appName, ignoreCase = true),
+                                            onClick = { selectedPlatform = appName }
+                                        )
+                                    }
+                                }
+
+                                RecessedInputBox(
+                                    value = directRecipient,
+                                    onValueChange = { directRecipient = it },
+                                    placeholder = "Contact Name or Number (e.g. Ammu, Abbu, Jaan, 017...)"
+                                )
+
+                                RecessedInputBox(
+                                    value = directMessageText,
+                                    onValueChange = { directMessageText = it },
+                                    placeholder = "Message lekho (e.g. Ami 10 minute-e aschi)"
+                                )
+
+                                SelectableSoftChip(
+                                    label = "Send Direct Message Now",
+                                    selected = true,
+                                    onClick = {
+                                        if (isFreeTrial) {
+                                            onUnlockPro("WhatsApp & Messenger Direct Sender")
+                                        } else if (directRecipient.isBlank() || directMessageText.isBlank()) {
+                                            Toast.makeText(
+                                                context,
+                                                "Contact name ebong message lekho",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            val result = com.example.tools.ToolExecutionEngine(context).sendDirectMessage(
+                                                nameOrNumber = directRecipient.trim(),
+                                                message = directMessageText.trim(),
+                                                platformRaw = selectedPlatform
+                                            )
+                                            Toast.makeText(context, result, Toast.LENGTH_SHORT).show()
+                                            directMessageText = ""
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     SettingsDetailPage.SCREEN_AND_CONTROL -> {
@@ -655,19 +758,344 @@ internal fun ZoyaSettingsDetailPageHost(
                                 }
                             }
                         }
+
+                        // 1. Other Mobile Remote Control (Phone ⇄ Phone Link)
+                        var remoteEnabled by remember {
+                            mutableStateOf(ZoyaRemoteBluetoothLightManager.isRemoteControlEnabled(context))
+                        }
+                        var remotePin by remember {
+                            mutableStateOf(ZoyaRemoteBluetoothLightManager.getRemoteControlPin(context))
+                        }
+                        var remoteTargetContact by remember {
+                            mutableStateOf(ZoyaRemoteBluetoothLightManager.getTrustedRemoteContact(context))
+                        }
+                        var remoteCustomSpeech by remember {
+                            mutableStateOf("Boss dakche, phone dhoro!")
+                        }
+                        val lastRemoteCommandLog by ZoyaRemoteBluetoothLightManager.lastRemoteCommandLogFlow.collectAsState()
+
+                        PersonalSectionCard(
+                            icon = Icons.Rounded.ScreenShare,
+                            title = "Onno Mobile Remote Control (Phone ⇄ Phone)",
+                            subtitle = "WhatsApp, Messenger ba SMS diye onno phone-er Torch, Siren, Camera, Lock o Voice দূর থেকে control koro",
+                            isLocked = isFreeTrial,
+                            badge = { ProBadgePill(isLocked = isFreeTrial) }
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.alpha(if (isFreeTrial) 0.58f else 1f)
+                            ) {
+                                SettingsToggleRow(
+                                    title = "Allow Incoming Remote Control (#ZOYA-CMD)",
+                                    subtitle = "Sothik Secret PIN soho message ashle ei phone auto execute korbe",
+                                    checked = remoteEnabled,
+                                    isProFeature = true,
+                                    isLocked = isFreeTrial,
+                                    onLockedClick = { onUnlockPro("Other Mobile Remote Control") },
+                                    onCheckedChange = {
+                                        remoteEnabled = it
+                                        ZoyaRemoteBluetoothLightManager.setRemoteControlEnabled(context, it)
+                                    }
+                                )
+
+                                Text(
+                                    text = "Secret Remote PIN (Dui phone-ei eki PIN rakho)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SilverMuted
+                                )
+                                RecessedInputBox(
+                                    value = remotePin,
+                                    onValueChange = {
+                                        if (isFreeTrial) {
+                                            onUnlockPro("Other Mobile Remote Control")
+                                        } else {
+                                            remotePin = it.filter { ch -> ch.isDigit() }.take(8)
+                                            if (remotePin.length >= 4) {
+                                                ZoyaRemoteBluetoothLightManager.setRemoteControlPin(context, remotePin)
+                                            }
+                                        }
+                                    },
+                                    placeholder = "2580"
+                                )
+
+                                Text(
+                                    text = "Target Phone Contact Name ba Number (Jemon: Ammu / 017...)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SilverMuted
+                                )
+                                RecessedInputBox(
+                                    value = remoteTargetContact,
+                                    onValueChange = {
+                                        if (isFreeTrial) {
+                                            onUnlockPro("Other Mobile Remote Control")
+                                        } else {
+                                            remoteTargetContact = it
+                                            ZoyaRemoteBluetoothLightManager.setTrustedRemoteContact(context, it)
+                                        }
+                                    },
+                                    placeholder = "Contact name or 'last' for recent chat"
+                                )
+
+                                Text(
+                                    text = "1-Tap Remote Actions (Onno Phone Control):",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SkyGlowLight
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    val remoteButtons = listOf(
+                                        "Torch ON 🔦" to "TORCH_ON",
+                                        "Torch OFF" to "TORCH_OFF",
+                                        "Ring Siren 🚨" to "RING_SIREN",
+                                        "Take Photo 📸" to "TAKE_PHOTO",
+                                        "Lock Screen 🔒" to "LOCK_SCREEN",
+                                        "Check Battery 🔋" to "BATTERY_REPORT"
+                                    )
+                                    remoteButtons.forEach { (label, cmd) ->
+                                        SelectableSoftChip(
+                                            label = label,
+                                            selected = false,
+                                            onClick = {
+                                                if (isFreeTrial) {
+                                                    onUnlockPro("Other Mobile Remote Control")
+                                                } else {
+                                                    val target = remoteTargetContact.ifBlank { "last" }
+                                                    val res = ZoyaRemoteBluetoothLightManager.sendRemoteCommandToOtherPhone(
+                                                        context = context,
+                                                        targetContactRaw = target,
+                                                        remoteActionRaw = cmd,
+                                                        parameterRaw = "",
+                                                        platformRaw = "auto"
+                                                    )
+                                                    Toast.makeText(context, res, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                RecessedInputBox(
+                                    value = remoteCustomSpeech,
+                                    onValueChange = { remoteCustomSpeech = it },
+                                    placeholder = "Onno phone-e Zoya ki bolbe..."
+                                )
+                                SelectableSoftChip(
+                                    label = "Speak Aloud on Other Phone 🔊",
+                                    selected = true,
+                                    onClick = {
+                                        if (isFreeTrial) {
+                                            onUnlockPro("Other Mobile Remote Control")
+                                        } else {
+                                            val target = remoteTargetContact.ifBlank { "last" }
+                                            val res = ZoyaRemoteBluetoothLightManager.sendRemoteCommandToOtherPhone(
+                                                context = context,
+                                                targetContactRaw = target,
+                                                remoteActionRaw = "SPEAK_TEXT",
+                                                parameterRaw = remoteCustomSpeech,
+                                                platformRaw = "auto"
+                                            )
+                                            Toast.makeText(context, res, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+
+                                Text(
+                                    text = "Status: $lastRemoteCommandLog",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EmeraldGlow
+                                )
+                            }
+                        }
+
+                        // 2. Smart Bluetooth Connect & Scanner
+                        val btStatus by ZoyaRemoteBluetoothLightManager.bluetoothStatusFlow.collectAsState()
+                        val btDevices by ZoyaRemoteBluetoothLightManager.pairedDevicesFlow.collectAsState()
+                        val isBleScanning by ZoyaRemoteBluetoothLightManager.isScanningBleFlow.collectAsState()
+
+                        PersonalSectionCard(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Smart Bluetooth Connect & Scanner",
+                            subtitle = "Voice bole ba tap kore Headphone, Speaker, Watch o Bluetooth device connect koro"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = btStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SkyGlowLight
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    SelectableSoftChip(
+                                        label = "Bluetooth ON",
+                                        selected = false,
+                                        onClick = {
+                                            val msg = ZoyaRemoteBluetoothLightManager.controlBluetoothConnection(context, "on")
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    SelectableSoftChip(
+                                        label = if (isBleScanning) "Scanning..." else "Scan Nearby 🔍",
+                                        selected = isBleScanning,
+                                        onClick = {
+                                            val msg = ZoyaRemoteBluetoothLightManager.controlBluetoothConnection(context, "scan")
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    SelectableSoftChip(
+                                        label = "Refresh Paired",
+                                        selected = false,
+                                        onClick = {
+                                            ZoyaRemoteBluetoothLightManager.refreshPairedBluetoothDevices(context)
+                                        }
+                                    )
+                                    SelectableSoftChip(
+                                        label = "Bluetooth Settings",
+                                        selected = false,
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (btDevices.isNotEmpty()) {
+                                    Text(
+                                        text = "Tap any device to connect (${btDevices.size} found):",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = EmeraldGlow
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        btDevices.take(8).forEach { dev ->
+                                            val tag = if (dev.isSmartLightCandidate) "💡 " else "🎧 "
+                                            SelectableSoftChip(
+                                                label = "$tag${dev.name}",
+                                                selected = dev.isConnected,
+                                                onClick = {
+                                                    val msg = if (dev.isSmartLightCandidate) {
+                                                        ZoyaRemoteBluetoothLightManager.connectToBleSmartLight(context, dev.address, dev.name)
+                                                    } else {
+                                                        ZoyaRemoteBluetoothLightManager.controlBluetoothConnection(context, "connect", dev.name)
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Smart Bluetooth RGB Light & Room Bulb Controller
+                        val lightState by ZoyaRemoteBluetoothLightManager.smartLightStateFlow.collectAsState()
+
+                        PersonalSectionCard(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Bluetooth RGB Light & Room Glow",
+                            subtitle = "Bluetooth RGB Bulb/LED Strip ebong Full-Screen Ambient Room Light voice ba tap kore control koro"
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Voice command: \"Zoya, light blue koro\" / \"Room light lal koro\" / \"Light off koro\"",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SkyGlowLight
+                                )
+                                Text(
+                                    text = "Active Color: ${lightState.colorName} • Brightness: ${lightState.brightnessPercent}% • ${if (lightState.connectedBleName != null) "BLE: ${lightState.connectedBleName}" else "BLE + Ambient Screen Glow Ready"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldGlow
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    ZoyaRemoteBluetoothLightManager.LIGHT_COLOR_PRESETS.forEach { preset ->
+                                        SelectableSoftChip(
+                                            label = preset.label,
+                                            selected = lightState.isOn && lightState.colorName == preset.label,
+                                            onClick = {
+                                                val msg = ZoyaRemoteBluetoothLightManager.controlSmartLight(
+                                                    context = context,
+                                                    actionOrColorRaw = preset.label,
+                                                    brightnessPercent = 100,
+                                                    showAmbientGlow = true
+                                                )
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    SelectableSoftChip(
+                                        label = "Ambient Room Light ON ✨",
+                                        selected = lightState.isOn,
+                                        onClick = {
+                                            ZoyaRemoteBluetoothLightManager.controlSmartLight(
+                                                context = context,
+                                                actionOrColorRaw = lightState.colorName,
+                                                brightnessPercent = 100,
+                                                showAmbientGlow = true
+                                            )
+                                        }
+                                    )
+                                    SelectableSoftChip(
+                                        label = "Light OFF",
+                                        selected = !lightState.isOn,
+                                        onClick = {
+                                            val msg = ZoyaRemoteBluetoothLightManager.controlSmartLight(
+                                                context = context,
+                                                actionOrColorRaw = "off"
+                                            )
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    SelectableSoftChip(
+                                        label = "Scan BLE Smart Bulbs 💡",
+                                        selected = false,
+                                        onClick = {
+                                            val msg = ZoyaRemoteBluetoothLightManager.startBleLightAndDeviceScan(context)
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     SettingsDetailPage.SECURITY_GUARD -> {
                         var localAntiTheft by remember(isAntiTheftArmed) { mutableStateOf(isAntiTheftArmed) }
                         var localHandWave by remember(isHandWaveActive) { mutableStateOf(isHandWaveActive) }
+                        var localClapWhistle by remember {
+                            mutableStateOf(ZoyaRemoteBluetoothLightManager.isClapWhistleFinderEnabled(context))
+                        }
+                        val lastClapWhistleEvent by ZoyaRemoteBluetoothLightManager.lastClapWhistleEventFlow.collectAsState()
 
                         PersonalSectionCard(
                             icon = Icons.Rounded.Security,
                             title = "Cyber & Sensor Security",
                             subtitle = if (isFreeTrial) {
-                                "Pro Subscription Required • Anti-Theft Guard & Hand-Wave"
+                                "Pro Subscription Required • Anti-Theft, Hand-Wave & Clap Finder"
                             } else {
-                                "Pocket Siren Guard & Proximity Torch Magic"
+                                "Pocket Siren Guard, Proximity Torch Magic & Clap/Whistle Phone Finder"
                             },
                             isLocked = isFreeTrial,
                             badge = {
@@ -714,6 +1142,46 @@ internal fun ZoyaSettingsDetailPageHost(
                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         }
                                     )
+                                    SettingsToggleRow(
+                                        title = "Clap & Whistle to Find Phone (#15)",
+                                        subtitle = "2 bar tali (👏) ba shis (😗) bajalei Torch flash korbe ar Zoya bolbe 'Boss, ami ekhane!'",
+                                        checked = localClapWhistle,
+                                        isProFeature = false,
+                                        isLocked = false,
+                                        onLockedClick = {},
+                                        onCheckedChange = {
+                                            localClapWhistle = it
+                                            ZoyaRemoteBluetoothLightManager.setClapWhistleFinderEnabled(context, it)
+                                            Toast.makeText(
+                                                context,
+                                                if (it) "Clap & Whistle Phone Finder ON 👏" else "Clap & Whistle Finder OFF",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        SelectableSoftChip(
+                                            label = "Test Clap & Whistle Response 👏🔦",
+                                            selected = false,
+                                            onClick = {
+                                                ZoyaRemoteBluetoothLightManager.triggerClapOrWhistleResponse(
+                                                    context = context,
+                                                    detectedBy = "Manual Clap Test"
+                                                )
+                                            }
+                                        )
+                                    }
+                                    if (lastClapWhistleEvent.isNotBlank()) {
+                                        Text(
+                                            text = "Last Trigger: $lastClapWhistleEvent",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = EmeraldGlow
+                                        )
+                                    }
                                 }
                             }
                         }

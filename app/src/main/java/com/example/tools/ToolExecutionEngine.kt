@@ -238,7 +238,61 @@ class ToolExecutionEngine(private val context: Context) {
                 "sendWhatsAppMessage" -> {
                     val contactName = args["contactName"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing contactName"
                     val message = args["message"]?.jsonPrimitive?.content ?: ""
-                    sendWhatsApp(contactName, message)
+                    val platform = args["platform"]?.jsonPrimitive?.content ?: "whatsapp"
+                    sendDirectMessage(contactName, message, platform)
+                }
+                "sendDirectChatMessage" -> {
+                    val contactName = args["contactName"]?.jsonPrimitive?.content ?: "last"
+                    val message = args["message"]?.jsonPrimitive?.content ?: ""
+                    val platform = args["platform"]?.jsonPrimitive?.content ?: "auto"
+                    sendDirectMessage(contactName, message, platform)
+                }
+                "controlBluetoothDevice" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "status"
+                    val targetDevice = args["deviceName"]?.jsonPrimitive?.content ?: ""
+                    com.example.features.ZoyaRemoteBluetoothLightManager.controlBluetoothConnection(
+                        context = context,
+                        actionRaw = action,
+                        deviceNameRaw = targetDevice
+                    )
+                }
+                "controlSmartLight" -> {
+                    val action = args["action"]?.jsonPrimitive?.content ?: "color"
+                    val colorName = args["colorName"]?.jsonPrimitive?.content ?: "Blue"
+                    val brightness = args["brightnessPercent"]?.jsonPrimitive?.content?.toIntOrNull() ?: 100
+                    val combinedActionOrColor = if (action.equals("off", ignoreCase = true)) "off" else colorName.ifBlank { action }
+                    com.example.features.ZoyaRemoteBluetoothLightManager.controlSmartLight(
+                        context = context,
+                        actionOrColorRaw = combinedActionOrColor,
+                        brightnessPercent = brightness,
+                        showAmbientGlow = true
+                    )
+                }
+                "controlOtherPhoneRemotely" -> {
+                    val contactOrPhone = args["targetPhoneOrContact"]?.jsonPrimitive?.content ?: "last"
+                    val action = args["remoteAction"]?.jsonPrimitive?.content ?: "TORCH_ON"
+                    val param = args["parameter"]?.jsonPrimitive?.content ?: ""
+                    val platform = args["platform"]?.jsonPrimitive?.content ?: "auto"
+                    com.example.features.ZoyaRemoteBluetoothLightManager.sendRemoteCommandToOtherPhone(
+                        context = context,
+                        targetContactRaw = contactOrPhone,
+                        remoteActionRaw = action,
+                        parameterRaw = param,
+                        platformRaw = platform
+                    )
+                }
+                "setClapWhistlePhoneFinder" -> {
+                    val action = args["action"]?.jsonPrimitive?.content?.lowercase() ?: "enable"
+                    if (action.contains("test") || action.contains("demo")) {
+                        com.example.features.ZoyaRemoteBluetoothLightManager.triggerClapOrWhistleResponse(
+                            context = context,
+                            detectedBy = "Clap & Whistle Test"
+                        )
+                        "Clap & Whistle to Find Phone test triggered! Flashing torch and calling out: 'Boss, ami ekhane!'"
+                    } else {
+                        val enabled = !action.contains("disable") && !action.contains("off") && !action.contains("false")
+                        com.example.features.ZoyaRemoteBluetoothLightManager.setClapWhistleFinderEnabled(context, enabled)
+                    }
                 }
                 "sendGmail" -> {
                     val recipient = args["recipientEmail"]?.jsonPrimitive?.content ?: ""
@@ -476,29 +530,83 @@ class ToolExecutionEngine(private val context: Context) {
         }
     }
 
-    private fun sendWhatsApp(nameOrNumber: String, message: String): String {
+    fun sendDirectMessage(
+        nameOrNumber: String,
+        message: String,
+        platformRaw: String = "whatsapp"
+    ): String {
+        val cleanMsg = message.trim()
+        if (cleanMsg.isEmpty()) {
+            return "Please tell me what message you want to send."
+        }
         if (nameOrNumber == "121" || nameOrNumber == "*121#") {
             return "ERROR: You tried to use 121 instead of the contact name. DO NOT invent numbers. Use the exact contact name provided by the user."
         }
 
+        val platform = platformRaw.trim().lowercase().ifEmpty { "whatsapp" }
+
+        // 1. Zero-App-Open Background Direct Reply (via Notification RemoteInput for WhatsApp, Messenger, Telegram, Instagram, SMS)
+        val backgroundReplyResult = com.example.features.ZoyaSmartFeaturesManager.trySendBackgroundDirectReply(
+            context = context,
+            recipientQuery = nameOrNumber,
+            messageText = cleanMsg,
+            preferredPlatform = platform
+        )
+        if (backgroundReplyResult != null) {
+            return backgroundReplyResult
+        }
+
+        // 2. If user asked for Messenger or Telegram specifically (and no active notification reply was cached)
+        if (platform.contains("messenger") || platform.contains("facebook") || platform.contains("fb")) {
+            return sendMessengerOrTelegramAutoPilot(
+                contactName = nameOrNumber,
+                message = cleanMsg,
+                isMessenger = true
+            )
+        }
+        if (platform.contains("telegram")) {
+            return sendMessengerOrTelegramAutoPilot(
+                contactName = nameOrNumber,
+                message = cleanMsg,
+                isMessenger = false
+            )
+        }
+
+        // 3. Resolve phone number from contacts (with Bangla/English family relation aliases)
         val isNumber = nameOrNumber.count { it.isDigit() } >= 7 || nameOrNumber.matches(Regex("^[0-9+\\-*#]+$"))
-        
         val number = if (isNumber) {
             nameOrNumber
         } else {
-            val matches = findContacts(nameOrNumber)
-            if (matches.isEmpty()) return "Could not find a phone number for '$nameOrNumber'. Please ask the user for the correct name."
+            val matches = findContactsWithAliases(nameOrNumber)
+            if (matches.isEmpty()) {
+                return "Could not find '$nameOrNumber' in contacts or recent notifications. Please check the contact name or number."
+            }
             matches.first().second
         }
-        
-        // WhatsApp URLs formatting: strip non-digits/plus
-        val cleanNumber = number.replace(Regex("[^0-9+]"), "")
-        val encodedText = Uri.encode(message)
+
+        // 4. SMS Direct / Composer fallback if platform == "sms"
+        if (platform.contains("sms") || platform.contains("sim")) {
+            return try {
+                com.example.accessibility.ZoyaAccessibilityService.requestWhatsAppAutoSend(cleanMsg)
+                val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${number.trim()}")).apply {
+                    putExtra("sms_body", cleanMsg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(smsIntent)
+                "Sending SMS to $nameOrNumber: \"$cleanMsg\"."
+            } catch (e: Exception) {
+                "Could not open SMS app: ${e.message}"
+            }
+        }
+
+        // 5. WhatsApp & WhatsApp Business Direct Deep-Link + Accessibility Auto-Send
+        val cleanNumber = formatWhatsAppPhoneNumber(number)
+        val encodedText = Uri.encode(cleanMsg)
         val directUri = Uri.parse("whatsapp://send?phone=$cleanNumber&text=$encodedText")
         val webUri = Uri.parse("https://api.whatsapp.com/send?phone=$cleanNumber&text=$encodedText")
         val packagesToTry = listOf("com.whatsapp", "com.whatsapp.w4b")
 
-        com.example.accessibility.ZoyaAccessibilityService.requestWhatsAppAutoSend(message)
+        com.example.accessibility.ZoyaAccessibilityService.requestWhatsAppAutoSend(cleanMsg)
 
         var launched = false
         for (pkg in packagesToTry) {
@@ -523,18 +631,105 @@ class ToolExecutionEngine(private val context: Context) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(fallbackIntent)
-                "I am automatically sending the WhatsApp message to $nameOrNumber."
+                "Automatically sending WhatsApp message to $nameOrNumber: \"$cleanMsg\"."
             } catch (e: Exception) {
                 com.example.accessibility.ZoyaAccessibilityService.cancelWhatsAppAutoSend()
-                "WhatsApp may not be installed."
+                "WhatsApp may not be installed on this phone."
             }
         }
 
         val accessibilityActive = com.example.accessibility.ZoyaAccessibilityService.instance != null
         return if (accessibilityActive) {
-            "I am automatically sending the WhatsApp message to $nameOrNumber."
+            "Automatically sending WhatsApp message to $nameOrNumber: \"$cleanMsg\"."
         } else {
-            "Opened WhatsApp with the message for $nameOrNumber, but Zoya Automation Accessibility Service is turned off in Android Settings > Accessibility, so auto-clicking Send requires enabling Zoya Automation Service."
+            "Prepared WhatsApp message for $nameOrNumber (\"$cleanMsg\"). Enable Zoya Automation in Settings > Accessibility for 100% hands-free Send button tap, or Notification Reader for zero-app-open background reply."
+        }
+    }
+
+    private fun formatWhatsAppPhoneNumber(rawNumber: String): String {
+        val digitsAndPlus = rawNumber.replace(Regex("[^0-9+]"), "")
+        return when {
+            digitsAndPlus.startsWith("+") -> digitsAndPlus.removePrefix("+")
+            digitsAndPlus.startsWith("00") -> digitsAndPlus.removePrefix("00")
+            // Local 11-digit Bangladesh mobile number (e.g. 017..., 018..., 019..., 016..., 015..., 013..., 014...)
+            digitsAndPlus.length == 11 && digitsAndPlus.startsWith("01") -> "88$digitsAndPlus"
+            // Local 10-digit India mobile number
+            digitsAndPlus.length == 10 && digitsAndPlus.first() in '6'..'9' -> "91$digitsAndPlus"
+            else -> digitsAndPlus
+        }
+    }
+
+    private fun findContactsWithAliases(query: String): List<Pair<String, String>> {
+        val primary = findContacts(query)
+        if (primary.isNotEmpty()) return primary
+
+        val lower = query.trim().lowercase()
+        val aliases = when {
+            lower in setOf("ammu", "amma", "maa", "ma", "mom", "mother", "আম্মু", "মা", "আম্মা") ->
+                listOf("Ammu", "Amma", "Maa", "Ma", "Mom", "Mother")
+            lower in setOf("abbu", "abba", "baba", "dad", "father", "আব্বু", "বাবা", "আব্বা") ->
+                listOf("Abbu", "Abba", "Baba", "Dad", "Father")
+            lower in setOf("bhai", "bhaiya", "vai", "vaiya", "brother", "ভাই", "ভাইয়া") ->
+                listOf("Bhai", "Bhaiya", "Vai", "Vaiya", "Brother")
+            lower in setOf("apu", "apa", "didi", "sister", "আপু", "আপা") ->
+                listOf("Apu", "Apa", "Didi", "Sister")
+            lower in setOf("jaan", "jan", "baby", "babu", "shona", "bou", "wife", "gf", "জান", "বাবু", "সোনা") ->
+                listOf("Jaan", "Baby", "Babu", "Shona", "Wife", "Love")
+            else -> emptyList()
+        }
+        for (alias in aliases) {
+            val found = findContacts(alias)
+            if (found.isNotEmpty()) return found
+        }
+        return emptyList()
+    }
+
+    private fun sendMessengerOrTelegramAutoPilot(
+        contactName: String,
+        message: String,
+        isMessenger: Boolean
+    ): String {
+        val packages = if (isMessenger) {
+            listOf("com.facebook.orca", "com.facebook.mlite")
+        } else {
+            listOf("org.telegram.messenger", "org.telegram.messenger.web")
+        }
+        val appTitle = if (isMessenger) "Messenger" else "Telegram"
+        val pm = context.packageManager
+        val targetPkg = packages.firstOrNull { pkg ->
+            try {
+                pm.getLaunchIntentForPackage(pkg) != null
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        if (targetPkg == null) {
+            return "$appTitle app is not installed on this device."
+        }
+
+        return try {
+            com.example.accessibility.ZoyaAccessibilityService.requestWhatsAppAutoSend(message)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+                setPackage(targetPkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(shareIntent)
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            if (contactName.isNotBlank() && !contactName.equals("last", ignoreCase = true)) {
+                handler.postDelayed({
+                    com.example.accessibility.ZoyaAccessibilityService.clickTextOnScreen(contactName)
+                }, 1100L)
+                handler.postDelayed({
+                    com.example.accessibility.ZoyaAccessibilityService.clickTextOnScreen("Send")
+                    com.example.accessibility.ZoyaAccessibilityService.clickTextOnScreen("পাঠান")
+                }, 1900L)
+            }
+            "Prepared $appTitle message for $contactName: \"$message\"."
+        } catch (e: Exception) {
+            "Failed to send $appTitle message: ${e.message}"
         }
     }
 

@@ -2,30 +2,67 @@ package com.example.live
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.os.Process
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.features.ZoyaRemoteBluetoothLightManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /**
- * High-accuracy, self-healing background wake-word engine active while Zoya is in Sleep/Standby mode.
- * Listens via Android SpeechRecognizer (with automatic API 31+ on-device fallback on network issues
- * and hang watchdog recovery) for:
- *  - "Hey Zoya"
- *  - "Wake up Zoya"
- *  - "Hey Arohi"
- * across English, Banglish/Indian-English phonetic variants, Bengali, and Hindi transcriptions.
+ * Silent Zero-Beep Background Wake-Word Engine active while Zoya is in Sleep/Standby mode.
+ *
+ * Replaces Android's looping SpeechRecognizer (which plays an annoying system "ton-ton" beep
+ * every few seconds on restart) with a 100% silent AudioRecord + Voice Activity Detection (VAD)
+ * pipeline:
+ *  1. Continuously monitors 16kHz PCM16 microphone frames silently in RAM (zero system chimes).
+ *  2. Simultaneously feeds ZoyaRemoteBluetoothLightManager for Clap & Whistle Phone Finder (#15).
+ *  3. Only when genuine human speech is detected (~200ms+ vocal energy), buffers the utterance
+ *     (including a 480ms pre-roll so "Hey" is never clipped) and verifies via ultra-fast
+ *     Gemini Flash audio transcription for:
+ *      - "Hey Zoya"
+ *      - "Wake up Zoya"
+ *      - "Hey Arohi"
+ *     across English, Banglish, Bengali, and Hindi phonetic variants.
  */
 class ZoyaWakeWordEngine(
     private val context: Context,
@@ -35,7 +72,8 @@ class ZoyaWakeWordEngine(
     companion object {
         private const val TAG = "ZoyaWakeWord"
         private const val PREFS_NAME = "ZoyaPrefs"
-        private const val EXTRA_UNSTABLE_TEXT = "android.speech.extra.UNSTABLE_TEXT"
+        private const val SAMPLE_RATE = 16000
+        private const val FRAME_SAMPLES = 320 // 20ms @ 16kHz
         const val KEY_SLEEP_WAKE_WORD_ENABLED = "zoya_sleep_wake_word_enabled"
 
         private val _isListeningFlow = MutableStateFlow(false)
@@ -240,7 +278,6 @@ class ZoyaWakeWordEngine(
             "rohi", "ruhi", "ruhie", "aroshi", "arushi", "aarushi", "orohi", "urohi", "harohi", "aroy", "arui"
         )
 
-        // High-confidence standalone name tokens used when Android clips the leading "Hey"
         private val standaloneZoyaTokens = setOf(
             "zoya", "joya", "zoia", "zoiya", "zoyaa", "জয়া", "জয়া", "যোয়া", "যোয়া", "জোয়া", "জোয়া", "जोया", "ज़ोया"
         )
@@ -273,7 +310,7 @@ class ZoyaWakeWordEngine(
             if (token.length < 3) return false
             for (stem in stems) {
                 if (token == stem) return true
-                if (token.length >= 4 && stem.length >= 4 && kotlin.math.abs(token.length - stem.length) <= 1) {
+                if (token.length >= 4 && stem.length >= 4 && abs(token.length - stem.length) <= 1) {
                     if (editDistance(token, stem) <= 1) return true
                 }
             }
@@ -295,7 +332,7 @@ class ZoyaWakeWordEngine(
                 }
             }
 
-            // Layer 2: Token-level fuzzy/phonetic matching (allows 0-2 gap words like "wake up zoya")
+            // Layer 2: Token-level fuzzy/phonetic matching (allows 0-2 gap words)
             val tokens = normalized.split(' ').filter { it.isNotEmpty() }
             for (i in tokens.indices) {
                 val t = tokens[i]
@@ -316,7 +353,7 @@ class ZoyaWakeWordEngine(
                 }
             }
 
-            // Layer 3: Clipped-prefix rescue (when SpeechRecognizer clips leading "Hey" on short utterances)
+            // Layer 3: Clipped-prefix rescue for short wake utterances
             if (tokens.size <= 3) {
                 for (token in tokens) {
                     if (token in standaloneZoyaTokens) {
@@ -335,51 +372,28 @@ class ZoyaWakeWordEngine(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var speechRecognizer: SpeechRecognizer? = null
+    private val json = Json { ignoreUnknownKeys = true }
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .build()
+
+    private val shouldBeListening = AtomicBoolean(false)
+    private val isVerifyingUtterance = AtomicBoolean(false)
+    private val micLock = Any()
+
+    private var audioRecord: AudioRecord? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var captureThread: Thread? = null
+    private var verifyScope: CoroutineScope? = null
 
     @Volatile
-    private var shouldBeListening = false
-
-    @Volatile
-    private var isRestartScheduled = false
-
-    private var consecutiveErrorCount = 0
-    private var networkErrorCount = 0
-    private var sessionCycleCount = 0
-    private var preferOnDeviceFallback = false
-
-    private val restartRunnable = Runnable {
-        isRestartScheduled = false
-        if (shouldBeListening) {
-            startRecognitionInternal(recreate = false)
-        }
-    }
-
-    private val recreateAndRestartRunnable = Runnable {
-        isRestartScheduled = false
-        if (shouldBeListening) {
-            startRecognitionInternal(recreate = true)
-        }
-    }
-
-    // Watchdog guarantees SpeechRecognizer never hangs silently after onEndOfSpeech or OEM stalls
-    private val watchdogRunnable = Runnable {
-        if (!shouldBeListening) return@Runnable
-        Log.w(TAG, "Wake-word watchdog triggered — recreating SpeechRecognizer cleanly.")
-        isRestartScheduled = false
-        startRecognitionInternal(recreate = true)
-    }
-
-    private fun armWatchdog(timeoutMs: Long) {
-        mainHandler.removeCallbacks(watchdogRunnable)
-        if (shouldBeListening) {
-            mainHandler.postDelayed(watchdogRunnable, timeoutMs)
-        }
-    }
+    private var lastVerificationAtMs = 0L
 
     fun startListening() {
         if (!isEnabled(context)) {
-            Log.i(TAG, "Wake-word disabled in preferences; skipping start.")
+            Log.i(TAG, "Silent wake-word disabled in preferences; skipping start.")
             return
         }
         val hasMic = ContextCompat.checkSelfPermission(
@@ -387,280 +401,391 @@ class ZoyaWakeWordEngine(
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
-            Log.w(TAG, "Missing RECORD_AUDIO permission for wake-word listener.")
+            Log.w(TAG, "Missing RECORD_AUDIO permission for silent wake-word listener.")
             return
         }
 
-        shouldBeListening = true
-        consecutiveErrorCount = 0
-        networkErrorCount = 0
-        sessionCycleCount = 0
-        preferOnDeviceFallback = false
-        isRestartScheduled = false
-        mainHandler.removeCallbacks(restartRunnable)
-        mainHandler.removeCallbacks(recreateAndRestartRunnable)
-        mainHandler.removeCallbacks(watchdogRunnable)
-        mainHandler.post {
-            if (!shouldBeListening) return@post
-            startRecognitionInternal(recreate = true)
+        if (shouldBeListening.get() && captureThread?.isAlive == true) {
+            return
         }
+
+        stopListeningSync()
+        shouldBeListening.set(true)
+        verifyScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        startSilentVadCapture()
     }
 
     fun stopListening() {
-        shouldBeListening = false
-        isRestartScheduled = false
+        stopListeningSync()
+    }
+
+    /**
+     * Synchronously stops the silent AudioRecord and releases hardware microphone immediately
+     * so ZoyaForegroundService can open its live mic loop with zero conflict or delay.
+     */
+    fun stopListeningSync() {
+        shouldBeListening.set(false)
         _isListeningFlow.value = false
-        mainHandler.removeCallbacks(restartRunnable)
-        mainHandler.removeCallbacks(recreateAndRestartRunnable)
-        mainHandler.removeCallbacks(watchdogRunnable)
-        mainHandler.post {
-            destroyRecognizerOnMain()
+        try {
+            verifyScope?.cancel()
+        } catch (_: Exception) {}
+        verifyScope = null
+
+        val threadRef: Thread?
+        synchronized(micLock) {
+            threadRef = captureThread
+            captureThread = null
+            try { audioRecord?.stop() } catch (_: Exception) {}
+        }
+
+        if (threadRef != null && threadRef != Thread.currentThread()) {
+            try {
+                threadRef.interrupt()
+                threadRef.join(240L)
+            } catch (_: Exception) {}
+        }
+
+        synchronized(micLock) {
+            try { noiseSuppressor?.release() } catch (_: Exception) {}
+            noiseSuppressor = null
+            try { audioRecord?.release() } catch (_: Exception) {}
+            audioRecord = null
         }
     }
 
     fun destroy() {
-        stopListening()
+        stopListeningSync()
     }
 
-    private fun createBestSpeechRecognizer(): SpeechRecognizer? {
-        val useOnDevice = preferOnDeviceFallback &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    private fun startSilentVadCapture() {
+        val appCtx = context.applicationContext
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        val bufBytes = if (minBuf > 0) maxOf(minBuf * 2, FRAME_SAMPLES * 8) else 4096
 
-        if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return try {
-                Log.i(TAG, "Using Android On-Device SpeechRecognizer for wake-word.")
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        val captureCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            appCtx.createAttributionContext("zoya_silent_wake")
+        } else {
+            appCtx
+        }
+
+        val record = buildSilentAudioRecord(captureCtx, MediaRecorder.AudioSource.VOICE_RECOGNITION, bufBytes)
+            ?: buildSilentAudioRecord(captureCtx, MediaRecorder.AudioSource.MIC, bufBytes)
+
+        if (record == null) {
+            Log.e(TAG, "Silent AudioRecord failed to initialize; wake-word standby inactive.")
+            shouldBeListening.set(false)
+            _isListeningFlow.value = false
+            return
+        }
+
+        synchronized(micLock) {
+            if (!shouldBeListening.get()) {
+                try { record.release() } catch (_: Exception) {}
+                return
+            }
+            audioRecord = record
+            try {
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
+                }
+            } catch (_: Exception) {}
+            try {
+                record.startRecording()
             } catch (e: Exception) {
-                Log.w(TAG, "On-device recognizer creation failed, falling back to default: ${e.message}")
-                SpeechRecognizer.createSpeechRecognizer(context)
+                Log.e(TAG, "Failed to start silent wake-word recording: ${e.message}")
+                try { record.release() } catch (_: Exception) {}
+                audioRecord = null
+                shouldBeListening.set(false)
+                _isListeningFlow.value = false
+                return
             }
         }
 
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            return SpeechRecognizer.createSpeechRecognizer(context)
+        _isListeningFlow.value = true
+        Log.i(TAG, "Zero-beep Silent VAD Wake-Word listener started (no SpeechRecognizer loop).")
+
+        val processor = MicrophoneAudioProcessor(
+            sampleRate = SAMPLE_RATE,
+            frameSize = FRAME_SAMPLES,
+            preRollFramesCount = 22, // 440ms pre-roll keeps leading "Hey" crisp and unclipped
+            speechHangoverMs = 280L
+        )
+
+        captureThread = thread(start = true, name = "ZoyaSilentWakeVad") {
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            } catch (_: Exception) {}
+
+            val frame = ShortArray(FRAME_SAMPLES)
+            val utteranceBytes = ByteArrayOutputStream(64_000)
+            var inUtterance = false
+            var genuineSpeechFrames = 0
+            var totalCapturedFrames = 0
+
+            while (shouldBeListening.get() && !Thread.currentThread().isInterrupted) {
+                val read = try {
+                    record.read(frame, 0, FRAME_SAMPLES, AudioRecord.READ_BLOCKING)
+                } catch (_: Exception) {
+                    -1
+                }
+
+                if (read <= 0) {
+                    if (!shouldBeListening.get()) break
+                    Thread.sleep(20L)
+                    continue
+                }
+
+                // Feed Clap & Whistle phone finder even while Zoya is sleeping (0 extra mic overhead!)
+                ZoyaRemoteBluetoothLightManager.processMicFrameForClapAndWhistle(
+                    context = appCtx,
+                    buffer = frame,
+                    length = read,
+                    isSpeakingOrBusy = false
+                )
+
+                val nowMs = System.currentTimeMillis()
+                val vadOut = processor.process(frame, read, nowMs)
+
+                if (vadOut.isSpeechActive) {
+                    if (!inUtterance) {
+                        inUtterance = true
+                        utteranceBytes.reset()
+                        genuineSpeechFrames = 0
+                        totalCapturedFrames = 0
+                    }
+
+                    if (vadOut.speechRms >= 135.0) {
+                        genuineSpeechFrames++
+                    }
+
+                    for (pcmFrame in vadOut.framesToSend) {
+                        appendShortsAsLittleEndian(utteranceBytes, pcmFrame)
+                        totalCapturedFrames++
+                    }
+
+                    // Cap single wake utterance check at ~2.5s (125 frames) so continuous room chatter finishes quickly
+                    if (totalCapturedFrames >= 125) {
+                        val wavBytes = utteranceBytes.toByteArray()
+                        val validSpeech = genuineSpeechFrames >= 10
+                        utteranceBytes.reset()
+                        inUtterance = false
+                        genuineSpeechFrames = 0
+                        totalCapturedFrames = 0
+                        processor.softResetGateOnly()
+                        if (validSpeech) {
+                            dispatchSilentWakeVerification(appCtx, wavBytes)
+                        }
+                    }
+                } else if (inUtterance) {
+                    // Utterance ended naturally after 280ms silence hangover
+                    val wavBytes = utteranceBytes.toByteArray()
+                    val validSpeech = genuineSpeechFrames >= 9 && wavBytes.size >= 11_000
+                    utteranceBytes.reset()
+                    inUtterance = false
+                    genuineSpeechFrames = 0
+                    totalCapturedFrames = 0
+                    if (validSpeech) {
+                        dispatchSilentWakeVerification(appCtx, wavBytes)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildSilentAudioRecord(ctx: Context, source: Int, bufBytes: Int): AudioRecord? {
+        return try {
+            val rec = AudioRecord.Builder()
+                .setContext(ctx)
+                .setAudioSource(source)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufBytes)
+                .build()
+            if (rec.state == AudioRecord.STATE_INITIALIZED) {
+                rec
+            } else {
+                rec.release()
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Silent AudioRecord source=$source failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun appendShortsAsLittleEndian(out: ByteArrayOutputStream, shorts: ShortArray) {
+        for (s in shorts) {
+            val v = s.toInt()
+            out.write(v and 0xFF)
+            out.write((v shr 8) and 0xFF)
+        }
+    }
+
+    private fun dispatchSilentWakeVerification(appCtx: Context, pcmBytes: ByteArray) {
+        if (!shouldBeListening.get()) return
+        val now = System.currentTimeMillis()
+        if (now - lastVerificationAtMs < 1100L) return
+        if (!isVerifyingUtterance.compareAndSet(false, true)) return
+        lastVerificationAtMs = now
+
+        val scope = verifyScope
+        if (scope == null) {
+            isVerifyingUtterance.set(false)
+            return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        ) {
-            return try {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            } catch (_: Exception) {
-                null
+        scope.launch {
+            try {
+                if (!shouldBeListening.get()) return@launch
+                val apiKey = VoicePreviewPlayer.resolveAnyGeminiKey(appCtx)
+                if (apiKey.isEmpty() || !isNetworkConnected(appCtx)) {
+                    _lastHeardTextFlow.value = if (apiKey.isEmpty()) {
+                        "API key needed for voice wake (Clap/Whistle active)"
+                    } else {
+                        "Offline — Clap/Whistle wake active"
+                    }
+                    return@launch
+                }
+
+                val transcript = transcribeWakeClipSilently(apiKey, wrapPcmAsWav(pcmBytes))
+                if (!shouldBeListening.get()) return@launch
+
+                if (!transcript.isNullOrBlank() && !transcript.equals("NOISE", ignoreCase = true)) {
+                    _lastHeardTextFlow.value = transcript.take(48)
+                    val matched = matchWakePhrase(transcript)
+                    if (matched != null) {
+                        Log.i(TAG, "Silent VAD Wake-word matched: '$matched' (heard='$transcript')")
+                        _lastDetectedPhraseFlow.value = matched
+                        _lastHeardTextFlow.value = matched
+                        // Synchronously release mic BEFORE waking foreground service
+                        stopListeningSync()
+                        mainHandler.post {
+                            onWakeWordDetected(matched)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Silent wake verification error: ${e.message}")
+            } finally {
+                isVerifyingUtterance.set(false)
+            }
+        }
+    }
+
+    private fun transcribeWakeClipSilently(apiKey: String, wavBytes: ByteArray): String? {
+        val wavBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
+
+        for (modelId in models) {
+            val payload = buildJsonObject {
+                putJsonArray("contents") {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") {
+                            add(buildJsonObject {
+                                put(
+                                    "text",
+                                    "Transcribe ONLY the exact short words spoken in this audio clip (English, Bengali, or Hindi) on one brief line, paying attention to names like 'Hey Zoya', 'Wake up Zoya', or 'Hey Arohi'. If there is only background noise, coughing, or no clear speech, reply strictly: NOISE"
+                                )
+                            })
+                            add(buildJsonObject {
+                                putJsonObject("inlineData") {
+                                    put("mimeType", "audio/wav")
+                                    put("data", wavBase64)
+                                }
+                            })
+                        }
+                    })
+                }
+                putJsonObject("generationConfig") {
+                    put("temperature", 0.0)
+                    put("maxOutputTokens", 28)
+                    if (modelId.contains("2.5")) {
+                        putJsonObject("thinkingConfig") {
+                            put("thinkingBudget", 0)
+                        }
+                    }
+                }
+            }
+
+            val reqBuilder = if (isAq) {
+                Request.Builder()
+                    .url("https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent")
+                    .header("x-goog-api-key", apiKey)
+            } else {
+                Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
+            }
+
+            val req = reqBuilder
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            try {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        if (resp.code == 401 || resp.code == 403) return null
+                        return@use
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    val root = json.parseToJsonElement(body).jsonObject
+                    val text = root["candidates"]
+                        ?.jsonArray?.firstOrNull()
+                        ?.jsonObject?.get("content")
+                        ?.jsonObject?.get("parts")
+                        ?.jsonArray?.firstOrNull()
+                        ?.jsonObject?.get("text")
+                        ?.jsonPrimitive?.content
+                        ?.trim()
+                    if (!text.isNullOrBlank()) {
+                        return text
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Silent wake HTTP error ($modelId): ${e.message}")
             }
         }
         return null
     }
 
-    private fun startRecognitionInternal(recreate: Boolean) {
-        if (!shouldBeListening) return
-
-        sessionCycleCount++
-        val forceRecreate = recreate || speechRecognizer == null || sessionCycleCount >= 5
-        if (forceRecreate) {
-            sessionCycleCount = 0
-        }
-
-        try {
-            if (forceRecreate) {
-                destroyRecognizerOnMain()
-                val created = createBestSpeechRecognizer()
-                if (created == null) {
-                    Log.w(TAG, "No SpeechRecognizer available on this device.")
-                    _isListeningFlow.value = false
-                    return
-                }
-                speechRecognizer = created.apply {
-                    setRecognitionListener(recognitionListener)
-                }
-            }
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                // en-IN recognizes English + Banglish/Hinglish names like Zoya & Arohi accurately
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 8)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                if (preferOnDeviceFallback) {
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                }
-            }
-
-            speechRecognizer?.startListening(intent)
-            _isListeningFlow.value = true
-            armWatchdog(14_000L)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to start wake-word listening: ${e.message}")
-            _isListeningFlow.value = false
-            scheduleRestart(delayMs = 1200L, recreate = true)
-        }
+    private fun wrapPcmAsWav(pcmData: ByteArray): ByteArray {
+        val totalDataLen = pcmData.size + 36
+        val byteRate = SAMPLE_RATE * 2
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(totalDataLen)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1.toShort())
+            putShort(1.toShort())
+            putInt(SAMPLE_RATE)
+            putInt(byteRate)
+            putShort(2.toShort())
+            putShort(16.toShort())
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(pcmData.size)
+        }.array()
+        return header + pcmData
     }
 
-    private fun destroyRecognizerOnMain() {
-        try {
-            speechRecognizer?.stopListening()
-        } catch (_: Exception) {}
-        try {
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {}
-        try {
-            speechRecognizer?.destroy()
-        } catch (_: Exception) {}
-        speechRecognizer = null
-    }
-
-    private fun scheduleRestart(delayMs: Long, recreate: Boolean) {
-        if (!shouldBeListening || isRestartScheduled) return
-        isRestartScheduled = true
-        mainHandler.removeCallbacks(watchdogRunnable)
-        mainHandler.removeCallbacks(restartRunnable)
-        mainHandler.removeCallbacks(recreateAndRestartRunnable)
-        if (recreate) {
-            mainHandler.postDelayed(recreateAndRestartRunnable, delayMs)
-        } else {
-            mainHandler.postDelayed(restartRunnable, delayMs)
-        }
-    }
-
-    private fun extractAllCandidates(bundle: Bundle?): List<String> {
-        if (bundle == null) return emptyList()
-        val stable = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-        val unstable = bundle.getStringArrayList(EXTRA_UNSTABLE_TEXT).orEmpty()
-        val combined = mutableListOf<String>()
-
-        // Combine stable + unstable live text first (critical for instant partial wake-word match!)
-        if (stable.isNotEmpty() && unstable.isNotEmpty()) {
-            val merged = "${stable.first()} ${unstable.first()}".trim()
-            if (merged.isNotEmpty()) combined.add(merged)
-        }
-        for (s in stable) {
-            if (s.isNotBlank()) combined.add(s)
-        }
-        for (u in unstable) {
-            if (u.isNotBlank()) combined.add(u)
-        }
-        return combined
-    }
-
-    private fun inspectCandidates(results: Bundle?) {
-        if (!shouldBeListening || results == null) return
-        val candidates = extractAllCandidates(results)
-        if (candidates.isEmpty()) return
-
-        val preview = candidates.firstOrNull()?.trim().orEmpty()
-        if (preview.isNotEmpty()) {
-            _lastHeardTextFlow.value = preview.take(48)
-        }
-
-        for (candidate in candidates) {
-            val matched = matchWakePhrase(candidate)
-            if (matched != null) {
-                Log.i(TAG, "Wake-word matched: '$matched' (heard='$candidate')")
-                _lastDetectedPhraseFlow.value = matched
-                _lastHeardTextFlow.value = matched
-                shouldBeListening = false
-                isRestartScheduled = false
-                _isListeningFlow.value = false
-                mainHandler.removeCallbacks(watchdogRunnable)
-                mainHandler.removeCallbacks(restartRunnable)
-                mainHandler.removeCallbacks(recreateAndRestartRunnable)
-                destroyRecognizerOnMain()
-                onWakeWordDetected(matched)
-                return
-            }
-        }
-    }
-
-    private val recognitionListener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {
-            consecutiveErrorCount = 0
-            _isListeningFlow.value = true
-            armWatchdog(14_000L)
-        }
-
-        override fun onBeginningOfSpeech() {
-            armWatchdog(10_000L)
-        }
-
-        override fun onRmsChanged(rmsdB: Float) {}
-
-        override fun onBufferReceived(buffer: ByteArray?) {}
-
-        override fun onEndOfSpeech() {
-            // If results/error stall after speech ends, watchdog recovers within 4.5s
-            armWatchdog(4_500L)
-        }
-
-        override fun onError(error: Int) {
-            if (!shouldBeListening) return
-            mainHandler.removeCallbacks(watchdogRunnable)
-            consecutiveErrorCount++
-
-            if (error == SpeechRecognizer.ERROR_NETWORK ||
-                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                error == SpeechRecognizer.ERROR_SERVER
-            ) {
-                networkErrorCount++
-                if (networkErrorCount >= 2 &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-                ) {
-                    preferOnDeviceFallback = true
-                }
-            } else if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-            ) {
-                networkErrorCount = 0
-            }
-
-            val needsRecreate = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                error == SpeechRecognizer.ERROR_CLIENT ||
-                error == SpeechRecognizer.ERROR_AUDIO ||
-                error == SpeechRecognizer.ERROR_SERVER ||
-                error == SpeechRecognizer.ERROR_NETWORK ||
-                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                consecutiveErrorCount >= 3
-
-            val delayMs = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 320L
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                SpeechRecognizer.ERROR_CLIENT,
-                SpeechRecognizer.ERROR_AUDIO -> 950L
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                    shouldBeListening = false
-                    _isListeningFlow.value = false
-                    return
-                }
-                else -> (800L * consecutiveErrorCount.coerceAtMost(3))
-            }
-            scheduleRestart(delayMs = delayMs, recreate = needsRecreate)
-        }
-
-        override fun onResults(results: Bundle?) {
-            mainHandler.removeCallbacks(watchdogRunnable)
-            networkErrorCount = 0
-            consecutiveErrorCount = 0
-            inspectCandidates(results)
-            if (shouldBeListening) {
-                scheduleRestart(delayMs = 280L, recreate = false)
-            }
-        }
-
-        override fun onPartialResults(partialResults: Bundle?) {
-            armWatchdog(9_000L)
-            inspectCandidates(partialResults)
-        }
-
-        override fun onEvent(eventType: Int, params: Bundle?) {}
+    private fun isNetworkConnected(ctx: Context): Boolean {
+        return runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
     }
 }

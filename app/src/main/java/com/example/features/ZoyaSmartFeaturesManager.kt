@@ -32,6 +32,14 @@ data class CapturedAppNotification(
     val timestampMs: Long
 )
 
+data class CachedDirectReplyAction(
+    val appLabel: String,
+    val packageName: String,
+    val senderName: String,
+    val action: android.app.Notification.Action,
+    val timestampMs: Long
+)
+
 data class ScheduledVoiceReminder(
     val id: Long,
     val title: String,
@@ -46,6 +54,7 @@ object ZoyaSmartFeaturesManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val recentNotifications = CopyOnWriteArrayList<CapturedAppNotification>()
+    private val directReplyActions = CopyOnWriteArrayList<CachedDirectReplyAction>()
     private val activeReminders = CopyOnWriteArrayList<ScheduledVoiceReminder>()
 
     @Volatile
@@ -93,7 +102,8 @@ object ZoyaSmartFeaturesManager {
         context: Context,
         packageName: String,
         title: String,
-        text: String
+        text: String,
+        replyAction: android.app.Notification.Action? = null
     ) {
         val pkgLower = packageName.lowercase()
         if (pkgLower == context.packageName.lowercase() || pkgLower == "android" || pkgLower == "com.android.systemui") {
@@ -103,6 +113,11 @@ object ZoyaSmartFeaturesManager {
         val cleanTitle = title.trim()
         val cleanText = text.trim()
         if (cleanTitle.isEmpty() && cleanText.isEmpty()) return
+
+        // Intercept Phone ⇄ Phone Remote Control commands (#ZOYA-CMD:<PIN>:<ACTION>:<PARAM>)
+        if (ZoyaRemoteBluetoothLightManager.onIncomingMessageInspectForRemoteControl(context, cleanTitle, cleanText)) {
+            return
+        }
 
         // Ignore generic ongoing summaries like "Checking for new messages" or "2 messages from 2 chats"
         val lowerCombined = "$cleanTitle $cleanText".lowercase()
@@ -116,7 +131,7 @@ object ZoyaSmartFeaturesManager {
         val appLabel = when {
             pkgLower.contains("whatsapp") -> "WhatsApp"
             pkgLower.contains("mms") || pkgLower.contains("messaging") || pkgLower.contains("sms") -> "SMS"
-            pkgLower.contains("orca") || pkgLower.contains("facebook") -> "Messenger"
+            pkgLower.contains("orca") || pkgLower.contains("facebook") || pkgLower.contains("mlite") -> "Messenger"
             pkgLower.contains("telegram") -> "Telegram"
             pkgLower.contains("dialer") || pkgLower.contains("incallui") || pkgLower.contains("telecom") || pkgLower.contains("phone") -> "Phone Call"
             pkgLower.contains("instagram") -> "Instagram"
@@ -124,6 +139,25 @@ object ZoyaSmartFeaturesManager {
         }
 
         val now = System.currentTimeMillis()
+        if (replyAction != null && cleanTitle.isNotEmpty()) {
+            directReplyActions.removeAll {
+                it.senderName.equals(cleanTitle, ignoreCase = true) && it.appLabel.equals(appLabel, ignoreCase = true)
+            }
+            directReplyActions.add(
+                0,
+                CachedDirectReplyAction(
+                    appLabel = appLabel,
+                    packageName = packageName,
+                    senderName = cleanTitle,
+                    action = replyAction,
+                    timestampMs = now
+                )
+            )
+            while (directReplyActions.size > 25) {
+                directReplyActions.removeAt(directReplyActions.size - 1)
+            }
+        }
+
         val signature = "$appLabel|$cleanTitle|$cleanText"
         if (signature == lastAnnouncedNotifSignature && (now - lastAnnouncedNotifAtMs) < 7_000L) {
             return
@@ -156,6 +190,68 @@ object ZoyaSmartFeaturesManager {
                 activeService.sendTextMessage(prompt)
             }
         }
+    }
+
+    /**
+     * Attempts to send a 100% background reply via Notification RemoteInput (without opening WhatsApp/Messenger/Telegram).
+     * Returns a non-null confirmation message if sent in the background, or null if no active reply action is cached.
+     */
+    fun trySendBackgroundDirectReply(
+        context: Context,
+        recipientQuery: String,
+        messageText: String,
+        preferredPlatform: String = ""
+    ): String? {
+        if (messageText.isBlank() || directReplyActions.isEmpty()) return null
+        val cleanRecipient = recipientQuery.trim().lowercase()
+        val platformLower = preferredPlatform.trim().lowercase()
+
+        val platformFiltered = if (platformLower.isEmpty() || platformLower == "auto") {
+            directReplyActions.toList()
+        } else {
+            directReplyActions.filter { cached ->
+                when {
+                    platformLower.contains("whatsapp") -> cached.appLabel.equals("WhatsApp", ignoreCase = true)
+                    platformLower.contains("messenger") || platformLower.contains("fb") -> cached.appLabel.equals("Messenger", ignoreCase = true)
+                    platformLower.contains("telegram") -> cached.appLabel.equals("Telegram", ignoreCase = true)
+                    platformLower.contains("instagram") -> cached.appLabel.equals("Instagram", ignoreCase = true)
+                    platformLower.contains("sms") -> cached.appLabel.equals("SMS", ignoreCase = true)
+                    else -> true
+                }
+            }.ifEmpty { directReplyActions.toList() }
+        }
+
+        val target = if (cleanRecipient.isEmpty() ||
+            cleanRecipient in setOf("last", "reply", "him", "her", "odom", "take", "oke", "tare")
+        ) {
+            platformFiltered.firstOrNull()
+        } else {
+            platformFiltered.firstOrNull { it.senderName.lowercase() == cleanRecipient }
+                ?: platformFiltered.firstOrNull {
+                    it.senderName.lowercase().contains(cleanRecipient) ||
+                        cleanRecipient.contains(it.senderName.lowercase())
+                }
+        } ?: return null
+
+        val remoteInputs = target.action.remoteInputs ?: return null
+        val pendingIntent = target.action.actionIntent ?: return null
+        return try {
+            val fillInIntent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            val bundle = android.os.Bundle()
+            for (remoteInput in remoteInputs) {
+                bundle.putCharSequence(remoteInput.resultKey, messageText)
+            }
+            android.app.RemoteInput.addResultsToIntent(remoteInputs, fillInIntent, bundle)
+            pendingIntent.send(context, 0, fillInIntent)
+            "Sent ${target.appLabel} message to '${target.senderName}' directly in the background without opening the app: \"$messageText\"."
+        } catch (e: Exception) {
+            Log.w(TAG, "Background RemoteInput reply failed: ${e.message}")
+            null
+        }
+    }
+
+    fun getAvailableDirectReplyContacts(): List<Pair<String, String>> {
+        return directReplyActions.map { it.senderName to it.appLabel }.distinct()
     }
 
     fun getRecentNotificationsReport(): String {

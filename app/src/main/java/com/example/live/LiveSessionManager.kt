@@ -156,16 +156,43 @@ class LiveSessionManager(
             })
             add(buildJsonObject {
                 put("name", "sendWhatsAppMessage")
-                put("description", "Send a WhatsApp message to a specific contact with some text.")
+                put("description", "Send a direct WhatsApp, Messenger, Telegram, or SMS message to a contact by voice (e.g., 'Zoya, Ammuke WhatsApp-e lekho ami 10 minute-e aschi' or 'Messenger-e Rahim-ke message pathao'). Automatically replies in the background without opening the app if an active notification exists, or opens and auto-clicks Send.")
                 putJsonObject("parameters") {
                     put("type", "OBJECT")
                     putJsonObject("properties") {
                         putJsonObject("contactName") {
                             put("type", "STRING")
-                            put("description", "The EXACT name of the contact as spoken by the user. NEVER guess or invent numbers. If the user says a name, use exactly that name.")
+                            put("description", "The contact name (e.g. 'Ammu', 'Abbu', 'Jaan', 'Rahim') or 'last' to reply to the latest incoming message.")
                         }
                         putJsonObject("message") {
                             put("type", "STRING")
+                            put("description", "The message text to send.")
+                        }
+                        putJsonObject("platform") {
+                            put("type", "STRING")
+                            put("description", "Messaging platform: 'whatsapp' (default), 'messenger', 'telegram', 'sms', or 'auto'")
+                        }
+                    }
+                    putJsonArray("required") { add("contactName"); add("message") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "sendDirectChatMessage")
+                put("description", "Hands-free Direct Message & Background Instant Reply Sender for WhatsApp, Messenger, Telegram, and SMS: Send a message to any contact or reply to the latest incoming notification without even opening the app.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("contactName") {
+                            put("type", "STRING")
+                            put("description", "Recipient contact name (e.g. 'Ammu', 'Abbu', 'Babu', 'Rohit') or 'last' to reply to the most recent incoming message notification.")
+                        }
+                        putJsonObject("message") {
+                            put("type", "STRING")
+                            put("description", "The exact message text to send.")
+                        }
+                        putJsonObject("platform") {
+                            put("type", "STRING")
+                            put("description", "'whatsapp', 'messenger', 'telegram', 'sms', or 'auto'")
                         }
                     }
                     putJsonArray("required") { add("contactName"); add("message") }
@@ -833,6 +860,86 @@ class LiveSessionManager(
                 putJsonObject("parameters") {
                     put("type", "OBJECT")
                     putJsonObject("properties") {}
+                }
+            })
+            add(buildJsonObject {
+                put("name", "controlBluetoothDevice")
+                put("description", "Smart Bluetooth Connect & Scanner: Turn Bluetooth ON or OFF, scan nearby Bluetooth devices, list paired headphones/speakers/watches/lights, or connect to a specific Bluetooth device by name ('Bluetooth on koro', 'Headphone connect koro', 'Speaker connect koro', 'Bluetooth scan koro').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'on', 'off', 'scan', 'connect', or 'status'")
+                        }
+                        putJsonObject("deviceName") {
+                            put("type", "STRING")
+                            put("description", "Optional name of the Bluetooth headphone, speaker, watch, or light to connect to")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "controlSmartLight")
+                put("description", "Smart Bluetooth RGB Light & Room Bulb Controller: Turn smart Bluetooth RGB lights/bulbs ON or OFF, change light color ('Red', 'Blue', 'Green', 'Purple', 'Pink', 'Warm Gold', 'Cyan', 'White'), or adjust brightness ('Light on koro', 'Light blue koro', 'Room light lal koro', 'Light off koro'). Controls both BLE RGB LED bulbs/strips and full-screen Ambient RGB Room Glow.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'on', 'off', 'color', or 'scan'")
+                        }
+                        putJsonObject("colorName") {
+                            put("type", "STRING")
+                            put("description", "Color name: 'Red', 'Blue', 'Green', 'Purple', 'Pink', 'Gold', 'Cyan', or 'White'")
+                        }
+                        putJsonObject("brightnessPercent") {
+                            put("type", "INTEGER")
+                            put("description", "Brightness percentage from 10 to 100 (default 100)")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "controlOtherPhoneRemotely")
+                put("description", "Other Mobile Remote Control (Phone-to-Phone Link): Control another phone remotely that has Zoya installed by sending an encrypted #ZOYA-CMD packet via WhatsApp, Messenger, Telegram, or SMS. Actions supported on the other phone: turn Torch ON/OFF, ring loud siren, take a camera photo, lock screen, check battery, or speak a voice message aloud on the other phone.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("targetPhoneOrContact") {
+                            put("type", "STRING")
+                            put("description", "Target contact name, phone number, or 'last' to send to the most recent chat")
+                        }
+                        putJsonObject("remoteAction") {
+                            put("type", "STRING")
+                            put("description", "Remote command to run on the other phone: 'TORCH_ON', 'TORCH_OFF', 'RING_SIREN', 'TAKE_PHOTO', 'LOCK_SCREEN', 'BATTERY_REPORT', or 'SPEAK_TEXT'")
+                        }
+                        putJsonObject("parameter") {
+                            put("type", "STRING")
+                            put("description", "Optional text parameter (for example, the message to speak aloud when remoteAction='SPEAK_TEXT')")
+                        }
+                        putJsonObject("platform") {
+                            put("type", "STRING")
+                            put("description", "'auto', 'whatsapp', 'messenger', 'telegram', or 'sms'")
+                        }
+                    }
+                    putJsonArray("required") { add("targetPhoneOrContact"); add("remoteAction") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "setClapWhistlePhoneFinder")
+                put("description", "Feature #15 — Clap & Whistle to Find Phone (তালি বা শিস বাজিয়ে ফোন খোঁজা): Enable, disable, or test the acoustic clap/whistle phone finder so when the user claps twice or whistles, the phone flashes its torch and Zoya calls out 'Boss, ami ekhane!'.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'enable', 'disable', or 'test'")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
                 }
             })
             add(buildJsonObject {
