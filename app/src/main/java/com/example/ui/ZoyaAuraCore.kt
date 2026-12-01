@@ -234,7 +234,7 @@ fun ObsidianAuroraBackdrop(
         val secondary = secondaryColor.value
         val tertiary = tertiaryColor.value
 
-        // Luxury deep midnight obsidian vertical gradient
+        // Luxury deep vertical backdrop gradient
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
@@ -248,7 +248,7 @@ fun ObsidianAuroraBackdrop(
 
         // Subtle precision halo rings framing the centerpiece orb
         drawCircle(
-            color = PearlWhite.copy(alpha = 0.032f),
+            color = PearlWhite.copy(alpha = 0.042f),
             radius = size.width * 0.56f,
             center = Offset(size.width * 0.5f, size.height * 0.30f),
             style = Stroke(width = 1.dp.toPx())

@@ -28,6 +28,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -130,8 +131,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,6 +146,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.R
 import com.example.ZoyaForegroundService
 import com.example.chat.ZoyaChatGptManager
 import com.example.license.ZoyaAccessMode
@@ -923,10 +927,13 @@ fun ZoyaScreen(
         ZoyaSettingsDrawer(
             visible = showMenu,
             availableUpdateTag = availableUpdateTag,
+            hasUnreadNotifications = hasUnreadNotifications,
             isFreeTrial = isFreeTrial,
             onDismiss = { showMenu = false },
             onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
             onOpenVoiceEngine = { activeSubScreen = ZoyaSubScreen.VOICE_ENGINE },
+            onOpenAllFeaturesGuide = { activeSubScreen = ZoyaSubScreen.ALL_FEATURES_GUIDE },
+            onOpenAllPermissions = { activeSubScreen = ZoyaSubScreen.ALL_PERMISSIONS },
             onOpenSettings = { activeSubScreen = ZoyaSubScreen.SETTINGS },
             onOpenApiKey = { showApiKeyDialog = true },
             onOpenAppUpdate = {
@@ -936,6 +943,7 @@ fun ZoyaScreen(
                     showUpdateDialog = true
                 }
             },
+            onOpenNotifications = { activeSubScreen = ZoyaSubScreen.NOTIFICATIONS },
             onOpenRules = { showRulesDialog = true },
             onOpenAbout = { showAboutDialog = true }
         )
@@ -995,6 +1003,11 @@ fun ZoyaScreen(
                     } else {
                         showUpdateDialog = true
                     }
+                },
+                onOpenNotifications = { activeSubScreen = ZoyaSubScreen.NOTIFICATIONS },
+                onOpenBrain = {
+                    activeSubScreen = ZoyaSubScreen.NONE
+                    currentTab = ZoyaTab.PERSONA
                 },
                 onBack = { activeSubScreen = ZoyaSubScreen.NONE }
             )
@@ -1555,10 +1568,6 @@ private fun HomeTabContent(
         }
     }
 
-    val timeLeft = ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)
-    val isLowTime = freeTrialRemainingMs <= 120_000L
-    val trialAccent = if (isLowTime) AmberWarm else ChampagneGold
-
     val stateAccent by animateColorAsState(
         targetValue = when {
             isZoyaPaused -> AuroraViolet
@@ -1590,19 +1599,6 @@ private fun HomeTabContent(
         else -> AuroraTeal
     }
 
-    val livePulseTransition = rememberInfiniteTransition(label = "homeLivePulse")
-    val beaconPulse by livePulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "beaconPulse"
-    )
-
-    val isWakeWordActive by ZoyaWakeWordEngine.isListeningFlow.collectAsState()
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1615,197 +1611,107 @@ private fun HomeTabContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top Header (Zoya + Live Beacon + Free/Pro Pill + Notifications & Menu)
+            // Top Header matching screenshot: Rounded Zoya Logo + "ZOYA" / "ASSISTANT" on Left, Rounded-Square 3-dot Menu on Right
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    val isLiveDot = serviceStarted && (zoyaState != ZoyaState.IDLE || isWakeWordActive)
                     Box(
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier
+                            .size(54.dp)
+                            .shadow(
+                                elevation = 12.dp,
+                                shape = RoundedCornerShape(16.dp),
+                                ambientColor = AuroraViolet.copy(alpha = 0.55f),
+                                spotColor = RoseSilk.copy(alpha = 0.55f)
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(
+                                width = 1.2.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        RoseSilk.copy(alpha = 0.72f),
+                                        AuroraViolet.copy(alpha = 0.52f)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable(onClick = onOpenMenu),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isLiveDot) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .graphicsLayer {
-                                        val s = 0.8f + beaconPulse * 0.45f
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = (1.1f - beaconPulse) * 0.55f
-                                    }
-                                    .clip(CircleShape)
-                                    .background(stateAccent)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isLiveDot) stateAccent else SilverMuted.copy(alpha = 0.5f)
-                                )
+                        Image(
+                            painter = painterResource(id = R.drawable.zoya_brand_logo),
+                            contentDescription = "Zoya Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Text(
-                        text = "Zoya",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.5).sp
-                        ),
-                        color = PearlWhite
-                    )
-                    if (isFreeTrial) {
-                        Surface(
-                            color = trialAccent.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(
-                                1.dp,
-                                Brush.horizontalGradient(
-                                    listOf(trialAccent.copy(alpha = 0.65f), trialAccent.copy(alpha = 0.25f))
-                                )
-                            ),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(onClick = onUnlockPro)
-                                .testTag("home_free_time_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Timer,
-                                    contentDescription = "Free Trial Time",
-                                    tint = trialAccent,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "$timeLeft Free",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = trialAccent,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            color = EmeraldGlow.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(
-                                1.dp,
-                                Brush.horizontalGradient(
-                                    listOf(EmeraldGlow.copy(alpha = 0.7f), AuroraTeal.copy(alpha = 0.35f))
-                                )
-                            )
-                        ) {
-                            Text(
-                                text = "PRO",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldGlow,
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "ZOYA",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 23.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                                letterSpacing = 0.6.sp
+                            ),
+                            color = PearlWhite
+                        )
+                        Text(
+                            text = "ASSISTANT",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.8.sp
+                            ),
+                            color = AuroraViolet.copy(alpha = 0.88f)
+                        )
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    color = ObsidianSurfaceVariant.copy(alpha = 0.68f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.2.dp,
+                        PearlWhite.copy(alpha = 0.14f)
+                    ),
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
                 ) {
-                    if (availableUpdateTag != null) {
-                        Surface(
-                            color = EmeraldGlow.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(onClick = onCheckUpdates)
-                        ) {
-                            Text(
-                                text = "Update $availableUpdateTag",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldGlow,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        color = Color.Transparent,
-                        shape = CircleShape,
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasUnreadNotifications) {
-                                Brush.verticalGradient(listOf(EmeraldGlow.copy(alpha = 0.75f), AuroraTeal.copy(alpha = 0.2f)))
-                            } else {
-                                Brush.verticalGradient(listOf(PearlWhite.copy(alpha = 0.22f), PearlWhite.copy(alpha = 0.04f)))
-                            }
-                        ),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(listOf(CardTopHighlight.copy(alpha = 0.88f), CardBottomShade.copy(alpha = 0.92f)))
-                            )
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            IconButton(
-                                onClick = onOpenNotifications,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("notifications_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NotificationsActive,
-                                    contentDescription = "Notifications and updates",
-                                    tint = if (hasUnreadNotifications) EmeraldGlow else PearlWhite
-                                )
-                            }
-                            if (hasUnreadNotifications) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 10.dp, end = 10.dp)
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(EmeraldGlow)
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        color = Color.Transparent,
-                        shape = CircleShape,
-                        border = BorderStroke(
-                            1.dp,
-                            Brush.verticalGradient(listOf(PearlWhite.copy(alpha = 0.22f), PearlWhite.copy(alpha = 0.04f)))
-                        ),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(listOf(CardTopHighlight.copy(alpha = 0.88f), CardBottomShade.copy(alpha = 0.92f)))
-                            )
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         IconButton(
                             onClick = onOpenMenu,
                             modifier = Modifier
+                                .fillMaxSize()
                                 .minimumInteractiveComponentSize()
                                 .testTag("settings_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = "Settings",
-                                tint = PearlWhite
+                                tint = PearlWhite,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        if (hasUnreadNotifications || availableUpdateTag != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 10.dp, end = 10.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(EmeraldGlow)
                             )
                         }
                     }

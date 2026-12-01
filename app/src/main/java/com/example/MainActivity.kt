@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        requestHighRefreshRateDisplay()
 
         if (intent?.getBooleanExtra(ZoyaNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) == true) {
             openNotificationsTrigger++
@@ -152,6 +153,34 @@ class MainActivity : ComponentActivity() {
 
         if (missing.isNotEmpty()) {
             permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun requestHighRefreshRateDisplay() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val win = window ?: return
+                val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    display
+                } else {
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay
+                } ?: return
+
+                val activeMode = currentDisplay.mode
+                val bestMode = currentDisplay.supportedModes
+                    .filter {
+                        it.physicalWidth == activeMode.physicalWidth &&
+                            it.physicalHeight == activeMode.physicalHeight
+                    }
+                    .maxByOrNull { it.refreshRate }
+
+                if (bestMode != null && bestMode.modeId != activeMode.modeId) {
+                    val params = win.attributes
+                    params.preferredDisplayModeId = bestMode.modeId
+                    win.attributes = params
+                }
+            }
         }
     }
 }

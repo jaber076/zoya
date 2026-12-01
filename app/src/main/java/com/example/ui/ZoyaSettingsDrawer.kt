@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -32,20 +34,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,11 +64,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,8 +82,6 @@ import androidx.compose.ui.window.Dialog
 import com.example.BuildConfig
 import com.example.R
 import com.example.update.UpdateCheckResult
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.ui.platform.testTag
 import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CardBottomShade
 import com.example.ui.theme.CardTopHighlight
@@ -80,18 +91,17 @@ import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
-import com.example.ui.theme.SkyGlowDeep
 import com.example.ui.theme.SkyGlowLight
-import com.example.ui.theme.SkyGlowPrimary
 
 private data class DrawerMenuItemData(
     val title: String,
     val section: String,
     val icon: ImageVector,
     val badge: String? = null,
+    val showIndicatorDot: Boolean = false,
+    val dotColor: Color = AmberWarm,
     val isProBadge: Boolean = false,
     val isLocked: Boolean = false,
     val onClick: () -> Unit
@@ -101,23 +111,29 @@ private data class DrawerMenuItemData(
 fun ZoyaSettingsDrawer(
     visible: Boolean,
     availableUpdateTag: String?,
+    hasUnreadNotifications: Boolean = false,
     isFreeTrial: Boolean = false,
     onDismiss: () -> Unit,
     onOpenPersonal: () -> Unit,
     onOpenVoiceEngine: () -> Unit,
+    onOpenAllFeaturesGuide: () -> Unit = {},
+    onOpenAllPermissions: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenAppUpdate: () -> Unit,
+    onOpenNotifications: () -> Unit = {},
     onOpenRules: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     BackHandler(enabled = visible) {
         onDismiss()
     }
 
-    val allItems = remember(availableUpdateTag, isFreeTrial) {
+    val allItems = remember(availableUpdateTag, hasUnreadNotifications, isFreeTrial) {
         listOf(
             DrawerMenuItemData(
                 title = "Personal",
@@ -138,12 +154,51 @@ fun ZoyaSettingsDrawer(
                 }
             ),
             DrawerMenuItemData(
-                title = "Settings",
+                title = "Skills",
                 section = "TOP",
+                icon = Icons.Rounded.Bolt,
+                onClick = {
+                    onDismiss()
+                    onOpenAllFeaturesGuide()
+                }
+            ),
+            DrawerMenuItemData(
+                title = "All Permissions",
+                section = "TOP",
+                icon = Icons.Rounded.Tune,
+                onClick = {
+                    onDismiss()
+                    onOpenAllPermissions()
+                }
+            ),
+            DrawerMenuItemData(
+                title = "Accessibility",
+                section = "TOP",
+                icon = Icons.Rounded.AccessibilityNew,
+                onClick = {
+                    onDismiss()
+                    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(intent) }
+                }
+            ),
+            DrawerMenuItemData(
+                title = "Settings",
+                section = "SYSTEM",
                 icon = Icons.Rounded.Settings,
                 onClick = {
                     onDismiss()
                     onOpenSettings()
+                }
+            ),
+            DrawerMenuItemData(
+                title = "Zoya ke rules",
+                section = "SYSTEM",
+                icon = Icons.Rounded.VerifiedUser,
+                onClick = {
+                    onDismiss()
+                    onOpenRules()
                 }
             ),
             DrawerMenuItemData(
@@ -156,22 +211,12 @@ fun ZoyaSettingsDrawer(
                 }
             ),
             DrawerMenuItemData(
-                title = "App Update",
+                title = "Privacy Policy",
                 section = "AUR",
-                icon = Icons.Rounded.SystemUpdate,
-                badge = availableUpdateTag,
+                icon = Icons.Rounded.Lock,
                 onClick = {
                     onDismiss()
-                    onOpenAppUpdate()
-                }
-            ),
-            DrawerMenuItemData(
-                title = "Zoya ke rules",
-                section = "AUR",
-                icon = Icons.Rounded.VerifiedUser,
-                onClick = {
-                    onDismiss()
-                    onOpenRules()
+                    showPrivacyDialog = true
                 }
             ),
             DrawerMenuItemData(
@@ -181,6 +226,29 @@ fun ZoyaSettingsDrawer(
                 onClick = {
                     onDismiss()
                     onOpenAbout()
+                }
+            ),
+            DrawerMenuItemData(
+                title = "Upgrade",
+                section = "AUR",
+                icon = Icons.Rounded.Star,
+                badge = availableUpdateTag,
+                showIndicatorDot = availableUpdateTag != null,
+                dotColor = AmberWarm,
+                onClick = {
+                    onDismiss()
+                    onOpenAppUpdate()
+                }
+            ),
+            DrawerMenuItemData(
+                title = "Notifications",
+                section = "AUR",
+                icon = Icons.Rounded.NotificationsNone,
+                showIndicatorDot = hasUnreadNotifications,
+                dotColor = SkyGlowLight,
+                onClick = {
+                    onDismiss()
+                    onOpenNotifications()
                 }
             )
         )
@@ -328,12 +396,25 @@ fun ZoyaSettingsDrawer(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear search",
+                                        tint = SilverMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Scrollable Categorized Tactile Pills
+                    // Scrollable Categorized Tactile Pills matching screenshot
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -364,17 +445,21 @@ fun ZoyaSettingsDrawer(
                         }
                     }
 
-                    // Footer
+                    // Footer matching screenshot ("v1.2 • Jaber Sir")
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "v${BuildConfig.VERSION_NAME}  •  Jaber Sir",
                         style = MaterialTheme.typography.labelMedium,
-                        color = SilverMuted.copy(alpha = 0.75f),
+                        color = SilverMuted.copy(alpha = 0.78f),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                     )
                 }
             }
         }
+    }
+
+    if (showPrivacyDialog) {
+        ZoyaPrivacyDialog(onDismiss = { showPrivacyDialog = false })
     }
 }
 
@@ -404,23 +489,25 @@ private fun DrawerPillItem(item: DrawerMenuItemData) {
     }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(50),
         color = Color.Transparent,
         border = BorderStroke(1.dp, borderBrush),
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(52.dp)
+            .minimumInteractiveComponentSize()
+            .shadow(4.dp, RoundedCornerShape(50), ambientColor = ObsidianDeep, spotColor = ObsidianDeep)
+            .clip(RoundedCornerShape(50))
             .background(
                 Brush.verticalGradient(listOf(CardTopHighlight, CardBottomShade)),
-                RoundedCornerShape(22.dp)
+                RoundedCornerShape(50)
             )
             .clickable(onClick = item.onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -432,7 +519,7 @@ private fun DrawerPillItem(item: DrawerMenuItemData) {
             )
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 color = PearlWhite,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
@@ -445,17 +532,82 @@ private fun DrawerPillItem(item: DrawerMenuItemData) {
                     modifier = Modifier.testTag("drawer_pro_feature_badge")
                 )
             } else if (!item.badge.isNullOrBlank()) {
-                Surface(
-                    color = EmeraldGlow.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = item.badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldGlow,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                    Surface(
+                        color = EmeraldGlow.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = item.badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldGlow,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (item.showIndicatorDot) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(item.dotColor)
+                        )
+                    }
+                }
+            } else if (item.showIndicatorDot) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(item.dotColor)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoyaPrivacyDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.14f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(Brush.verticalGradient(listOf(CardTopHighlight, DockSurface)))
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Privacy Policy",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = PearlWhite
+                )
+                Text(
+                    text = "• Tumhari Yaadein (Zoya Brain) aur personal preferences sirf tumhare phone ke andar store rehte hain.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PearlWhite.copy(alpha = 0.9f)
+                )
+                Text(
+                    text = "• Mic, Camera, Accessibility aur Screen Share sirf tab kaam karte hain jab tum khud permission dete ho.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PearlWhite.copy(alpha = 0.9f)
+                )
+                Text(
+                    text = "• Tumhari API key sirf tumhare device par encrypted/saved rehti hai.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SkyGlowLight
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    SoftClayUpdateActionButton(label = "Theek ache", onClick = onDismiss)
                 }
             }
         }
