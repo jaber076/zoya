@@ -103,7 +103,8 @@ object ZoyaSmartFeaturesManager {
         packageName: String,
         title: String,
         text: String,
-        replyAction: android.app.Notification.Action? = null
+        replyAction: android.app.Notification.Action? = null,
+        isGroupConversation: Boolean = false
     ) {
         val pkgLower = packageName.lowercase()
         if (pkgLower == context.packageName.lowercase() || pkgLower == "android" || pkgLower == "com.android.systemui") {
@@ -176,6 +177,17 @@ object ZoyaSmartFeaturesManager {
         while (recentNotifications.size > 15) {
             recentNotifications.removeAt(recentNotifications.size - 1)
         }
+
+        // Background WhatsApp / Chat Auto-Reply (works even when screen is off or Zoya voice is sleeping)
+        ZoyaAutoReplyManager.handleIncomingNotification(
+            context = context,
+            appLabel = appLabel,
+            packageName = packageName,
+            senderOrTitle = entry.senderOrTitle,
+            messageText = entry.messageText,
+            replyAction = replyAction,
+            isGroupConversation = isGroupConversation
+        )
 
         // Auto voice announcement for important communication apps when Zoya is live and listening
         val isPriorityCommApp = appLabel in setOf("WhatsApp", "SMS", "Messenger", "Telegram", "Phone Call")

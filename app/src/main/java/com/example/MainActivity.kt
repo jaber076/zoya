@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        requestHighRefreshRateDisplay()
         ZoyaOverlayManager.onAppForegroundChanged(this, inForeground = true)
         ZoyaLicenseController.refreshLiveStatus(applicationContext, force = false)
     }
@@ -160,26 +161,37 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             runCatching {
                 val win = window ?: return
+                val params = win.attributes
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    params.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
                 val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     display
                 } else {
                     @Suppress("DEPRECATION")
                     windowManager.defaultDisplay
-                } ?: return
-
-                val activeMode = currentDisplay.mode
-                val bestMode = currentDisplay.supportedModes
-                    .filter {
-                        it.physicalWidth == activeMode.physicalWidth &&
-                            it.physicalHeight == activeMode.physicalHeight
-                    }
-                    .maxByOrNull { it.refreshRate }
-
-                if (bestMode != null && bestMode.modeId != activeMode.modeId) {
-                    val params = win.attributes
-                    params.preferredDisplayModeId = bestMode.modeId
-                    win.attributes = params
                 }
+                if (currentDisplay != null) {
+                    val activeMode = currentDisplay.mode
+                    val bestMode = currentDisplay.supportedModes
+                        .filter {
+                            it.physicalWidth == activeMode.physicalWidth &&
+                                it.physicalHeight == activeMode.physicalHeight
+                        }
+                        .maxByOrNull { it.refreshRate }
+
+                    if (bestMode != null) {
+                        params.preferredDisplayModeId = bestMode.modeId
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            params.preferredRefreshRate = bestMode.refreshRate
+                        }
+                    }
+                }
+                win.attributes = params
             }
         }
     }

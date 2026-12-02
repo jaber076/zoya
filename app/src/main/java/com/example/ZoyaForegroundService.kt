@@ -86,12 +86,13 @@ class ZoyaForegroundService : Service() {
     private val outputSampleRate = 24000
     private val outChannelConfig = AudioFormat.CHANNEL_OUT_MONO
 
-    // High-sensitivity speech front-end: 90Hz HPF + adaptive gate + 140ms pre-roll + fast 150ms VAD
+    // High-clarity noise-immune speech front-end: 90Hz HPF + 3-frame onset gate + pre-roll + 220ms VAD
     private val micProcessor = MicrophoneAudioProcessor(
         sampleRate = sampleRate,
         frameSize = captureFrameSamples,
-        preRollFramesCount = 7,
-        speechHangoverMs = 150L
+        preRollFramesCount = 10,
+        speechHangoverMs = 220L,
+        minOnsetFrames = 3
     )
 
     @Volatile
@@ -182,17 +183,16 @@ class ZoyaForegroundService : Service() {
     private val totalPlaybackFramesWritten = AtomicLong(0L)
     private val playbackHeadOffset = AtomicLong(0L)
 
-    // Minimal room-echo settle guard after AudioTrack hardware finishes playing
-    private val speakerEchoTailGuardMs = 55L
+    // Room-echo settle guard after AudioTrack finishes so Zoya never hears her own voice echo
+    private val speakerEchoTailGuardMs = 190L
 
     private fun isAudioPlaybackBusy(): Boolean {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
         val now = System.currentTimeMillis()
         val lastWriteAgeMs = if (lastPlaybackActivityTime > 0L) now - lastPlaybackActivityTime else Long.MAX_VALUE
 
-        // Hard deadline guarantee: once queue is empty and writing stopped, hardware buffer
-        // cannot hold more than ~320ms of audio. Prevents OEM playbackHeadPosition stalls from ever locking SPEAKING state.
-        if (lastWriteAgeMs > 340L) {
+        // Hard deadline guarantee: prevents OEM playbackHeadPosition stalls from ever locking SPEAKING state
+        if (lastWriteAgeMs > 420L) {
             return false
         }
 
@@ -201,7 +201,7 @@ class ZoyaForegroundService : Service() {
         if (track != null && writtenFrames > 0L && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
             val headPos = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - playbackHeadOffset.get()
             val remainingFrames = writtenFrames - headPos
-            if (remainingFrames > 360L && lastWriteAgeMs <= 260L) {
+            if (remainingFrames > 320L && lastWriteAgeMs <= 280L) {
                 lastHardwareDrainCompleteTime = 0L
                 return true
             }
@@ -209,10 +209,10 @@ class ZoyaForegroundService : Service() {
                 lastHardwareDrainCompleteTime = now
             }
             val sinceDrain = now - lastHardwareDrainCompleteTime
-            val guardMs = if (isHeadsetConnected()) 15L else speakerEchoTailGuardMs
+            val guardMs = if (isHeadsetConnected()) 20L else speakerEchoTailGuardMs
             return sinceDrain < guardMs
         }
-        val fallbackGuard = if (isHeadsetConnected()) 20L else 70L
+        val fallbackGuard = if (isHeadsetConnected()) 25L else 210L
         return lastWriteAgeMs < fallbackGuard
     }
 
@@ -284,6 +284,9 @@ class ZoyaForegroundService : Service() {
             audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ZoyaOverlayManager.setServiceActive(this, true)
             com.example.features.ZoyaRemoteBluetoothLightManager.syncPreferences(this)
+            com.example.features.ZoyaTouchGuardManager.registerSystemReceiver(this)
+            com.example.features.ZoyaReelsAutoScrollManager.syncPreferences(this)
+            com.example.features.ZoyaAutoReplyManager.syncPreferences(this)
             toolEngine = ToolExecutionEngine(this)
 
             val onAudioOut: (ByteArray) -> Unit = { audioData ->
@@ -618,16 +621,16 @@ class ZoyaForegroundService : Service() {
         if (state != ZoyaState.IDLE) {
             if (speakingOrDraining) {
                 val processed = micProcessor.process(buffer, length)
-                val bargeInRmsThreshold = if (isHeadsetConnected()) 175.0 else 1050.0
+                val bargeInRmsThreshold = if (isHeadsetConnected()) 220.0 else 1350.0
                 if (processed.isSpeechActive && processed.speechRms >= bargeInRmsThreshold) {
                     // User actively interrupted Zoya (barge-in)
                     flushAudioOutputImmediately()
                     liveSessionManager.interruptCurrentPlayback()
                     _audioLevelFlow.value = processed.normalizedLevel
                     liveSessionManager.sendAudioFramesBatch(processed.framesToSend, allowDuringSpeaking = true)
-                } else if (!isHeadsetConnected()) {
-                    // Keep filter & noise floor warm without opening gate on residual speaker echo
-                    micProcessor.softResetGateOnly()
+                } else if (processed.speechRms < bargeInRmsThreshold) {
+                    // Only wipe pre-roll & reset gate when below barge-in threshold so 2-frame onset can build cleanly
+                    micProcessor.softResetGateOnly(clearPreRoll = true)
                 }
                 return
             }
@@ -639,12 +642,15 @@ class ZoyaForegroundService : Service() {
             liveSessionManager.sendAudioFramesBatch(processed.framesToSend)
         } else {
             _audioLevelFlow.value = 0f
-            // Reconnect rapidly if not manually paused by the user
+            // Reconnect rapidly if not manually paused by the user and an API key exists
             if (!isPausedByUser) {
                 val now = System.currentTimeMillis()
                 if (now - lastFlushTime > 1500) {
                     lastFlushTime = now
-                    liveSessionManager.startSession()
+                    val apiKey = com.example.live.VoicePreviewPlayer.resolveApiKey(this)
+                    if (com.example.live.VoicePreviewPlayer.isAqApiKey(apiKey)) {
+                        liveSessionManager.startSession()
+                    }
                 }
             }
         }
@@ -985,6 +991,8 @@ class ZoyaForegroundService : Service() {
         wakeWordEngine = null
         activeService = null
         ZoyaSmartFeaturesManager.unregisterBatteryMonitor(this)
+        com.example.features.ZoyaTouchGuardManager.unregisterSystemReceiver(this)
+        com.example.features.ZoyaReelsAutoScrollManager.stopAutoScrollLoop()
         ZoyaScreenShareManager.stopScreenShare(notifyAi = false)
         ZoyaOverlayManager.setServiceActive(this, false)
         isPausedByUser = false
@@ -1070,20 +1078,22 @@ class ZoyaForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val assistantName = getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+            .getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
         val wakeWordEnabled = ZoyaWakeWordEngine.isEnabled(this)
-        val title = "Zoya"
+        val title = assistantName
         val subtitle = if (isPausedByUser) {
             if (wakeWordEnabled) {
-                "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bole jagao"
+                "$assistantName ghumacche \uD83D\uDE34 — 'Hey $assistantName', 'Hey Zoya' ba 'Hey Arohi' bole jagao"
             } else {
-                "Zoya ghumacche \uD83D\uDE34 — Chalu korte niche 'Chalu koro' tap koro"
+                "$assistantName ghumacche \uD83D\uDE34 — Chalu korte niche 'Chalu koro' tap koro"
             }
         } else {
             when (currentState) {
-                ZoyaState.LISTENING -> "Zoya jege ache • Listening... (Ghumate 'Ghumao' tap koro)"
-                ZoyaState.THINKING -> "Zoya jege ache • Thinking..."
-                ZoyaState.SPEAKING -> "Zoya jege ache • Speaking..."
-                ZoyaState.IDLE -> "Zoya jege ache • Connecting..."
+                ZoyaState.LISTENING -> "$assistantName jege ache • Listening... (Ghumate 'Ghumao' tap koro)"
+                ZoyaState.THINKING -> "$assistantName jege ache • Thinking..."
+                ZoyaState.SPEAKING -> "$assistantName jege ache • Speaking..."
+                ZoyaState.IDLE -> "$assistantName jege ache • Connecting..."
             }
         }
 

@@ -13,6 +13,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,8 +65,10 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Search
@@ -76,6 +85,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -211,9 +222,29 @@ fun ZoyaSettingsScreen(
     var activeDetailPage by remember { mutableStateOf(SettingsDetailPage.HUB) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val selectedPersonality = remember(activeDetailPage) {
-        ZoyaPersonality.fromKey(prefs.getString("personality_mode", ZoyaPersonality.GIRLFRIEND.key))
+    var assistantName by remember {
+        mutableStateOf(prefs.getString("assistant_name", "Zoya")?.ifBlank { "Zoya" } ?: "Zoya")
     }
+    var selectedPersonality by remember(activeDetailPage) {
+        mutableStateOf(
+            ZoyaPersonality.fromKey(prefs.getString("personality_mode", ZoyaPersonality.GIRLFRIEND.key))
+        )
+    }
+    var autoMemoryEnabled by remember {
+        mutableStateOf(com.example.brain.ZoyaBrainRepository.isAutoMemoryEnabled(context))
+    }
+    val touchGuardEnabled by com.example.features.ZoyaTouchGuardManager.isMasterEnabledFlow.collectAsState()
+    val reelsRunning by com.example.features.ZoyaReelsAutoScrollManager.isRunningFlow.collectAsState()
+    val reelsIntervalSec by com.example.features.ZoyaReelsAutoScrollManager.intervalSecFlow.collectAsState()
+    val autoReplyEnabled by com.example.features.ZoyaAutoReplyManager.isEnabledFlow.collectAsState()
+    val autoReplyMode by com.example.features.ZoyaAutoReplyManager.replyModeFlow.collectAsState()
+
+    LaunchedEffect(Unit) {
+        com.example.features.ZoyaTouchGuardManager.syncPreferences(context)
+        com.example.features.ZoyaReelsAutoScrollManager.syncPreferences(context)
+        com.example.features.ZoyaAutoReplyManager.syncPreferences(context)
+    }
+
     val selectedLanguage = remember(activeDetailPage) {
         ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
     }
@@ -223,6 +254,19 @@ fun ZoyaSettingsScreen(
 
     AnimatedContent(
         targetState = activeDetailPage,
+        transitionSpec = {
+            if (targetState != SettingsDetailPage.HUB) {
+                (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 5 } +
+                    fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 6 } +
+                        fadeOut(tween(140)))
+            } else {
+                (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 5 } +
+                    fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } +
+                        fadeOut(tween(140)))
+            }
+        },
         label = "settings_page_transition"
     ) { detailPage ->
         if (detailPage != SettingsDetailPage.HUB) {
@@ -236,6 +280,7 @@ fun ZoyaSettingsScreen(
                 onRequestOverlayPermission = onRequestOverlayPermission,
                 onOpenAllPermissions = onOpenAllPermissions,
                 onOpenApiKey = onOpenApiKey,
+                onOpenNotifications = onOpenNotifications,
                 onBackToHub = { activeDetailPage = SettingsDetailPage.HUB }
             )
             return@AnimatedContent
@@ -350,13 +395,26 @@ fun ZoyaSettingsScreen(
                         SettingsHubRowData(
                             id = "messages_whatsapp",
                             title = "Messages aur WhatsApp",
-                            subtitle = "Voice message reader, caller announce aur busy auto-reply",
+                            subtitle = if (autoReplyEnabled) {
+                                "WhatsApp Auto-Reply ON • Background me khud jawab degi"
+                            } else {
+                                "Voice message reader, caller announce aur WhatsApp auto-reply"
+                            },
                             icon = Icons.AutoMirrored.Rounded.Chat,
-                            keywords = "whatsapp sms message notification reader caller auto reply busy",
+                            keywords = "whatsapp sms message notification reader caller auto reply busy background talk",
                             showProBadge = true,
                             isProLocked = isFreeTrial,
                             testTag = "settings_row_messages",
                             onClick = { activeDetailPage = SettingsDetailPage.MESSAGES_AND_ALERTS }
+                        ),
+                        SettingsHubRowData(
+                            id = "reels_auto_scroll",
+                            title = "Reels auto-scroll",
+                            subtitle = "Kya Zoya khud Instagram ka Auto scroll on kare (${reelsIntervalSec}s)",
+                            icon = Icons.Rounded.PlayArrow,
+                            keywords = "reels instagram tiktok shorts auto scroll swipe interval",
+                            testTag = "settings_row_reels_scroll",
+                            onClick = { activeDetailPage = SettingsDetailPage.REELS_AUTO_SCROLL }
                         ),
                         SettingsHubRowData(
                             id = "screen_control",
@@ -374,6 +432,19 @@ fun ZoyaSettingsScreen(
                 SettingsHubSectionData(
                     header = "PRIVACY & SECURITY",
                     items = listOf(
+                        SettingsHubRowData(
+                            id = "touch_guard",
+                            title = "Touch Guard",
+                            subtitle = if (touchGuardEnabled) {
+                                "Chalu hai • Screen wake, motion & charger unplug photo + siren alert"
+                            } else {
+                                "Tum paas na ho tab phone pe nazar rakhta hai (Front camera photo & siren)"
+                            },
+                            icon = Icons.Rounded.PanTool,
+                            keywords = "touch guard intruder photo front camera charger unplug screen wake siren",
+                            testTag = "settings_row_touch_guard",
+                            onClick = { activeDetailPage = SettingsDetailPage.TOUCH_GUARD }
+                        ),
                         SettingsHubRowData(
                             id = "cyber_guard",
                             title = "App Guard, Clap Finder & Sensor Lock",
@@ -501,9 +572,11 @@ fun ZoyaSettingsScreen(
                     Spacer(modifier = Modifier.width(14.dp))
 
                     Text(
-                        text = "Settings",
+                        text = assistantName.trim().ifEmpty { "Zoya" },
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = PearlWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -542,7 +615,61 @@ fun ZoyaSettingsScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    if (filteredSections.isEmpty()) {
+                    if (searchQuery.isBlank()) {
+                        AssistantProfileStudioSection(
+                            assistantName = assistantName,
+                            onAssistantNameChange = { nextName ->
+                                assistantName = nextName
+                                val clean = nextName.trim().ifEmpty { "Zoya" }
+                                prefs.edit().putString("assistant_name", clean).apply()
+                                com.example.ZoyaForegroundService.activeService?.refreshSession()
+                            },
+                            selectedPersonality = selectedPersonality,
+                            onPersonalitySelected = { persona ->
+                                selectedPersonality = persona
+                                prefs.edit().putString("personality_mode", persona.key).apply()
+                                com.example.ZoyaForegroundService.activeService?.refreshSession()
+                                Toast.makeText(context, "${assistantName.ifBlank { "Zoya" }} (${persona.label}) active!", Toast.LENGTH_SHORT).show()
+                            },
+                            autoMemoryEnabled = autoMemoryEnabled,
+                            onAutoMemoryToggle = { enabled ->
+                                autoMemoryEnabled = enabled
+                                com.example.brain.ZoyaBrainRepository.setAutoMemoryEnabled(context, enabled)
+                                com.example.ZoyaForegroundService.activeService?.refreshSession()
+                            },
+                            touchGuardEnabled = touchGuardEnabled,
+                            reelsEnabled = reelsRunning,
+                            reelsIntervalSec = reelsIntervalSec,
+                            autoReplyEnabled = autoReplyEnabled,
+                            autoReplyMode = autoReplyMode,
+                            onOpenSecretSettings = { activeDetailPage = SettingsDetailPage.ROMANTIC },
+                            onOpenBrain = onOpenBrain,
+                            onOpenVoiceEngine = onOpenVoiceEngine,
+                            onOpenMessagesAndWhatsApp = { activeDetailPage = SettingsDetailPage.MESSAGES_AND_ALERTS },
+                            onOpenReelsAutoScroll = { activeDetailPage = SettingsDetailPage.REELS_AUTO_SCROLL },
+                            onOpenTouchGuard = { activeDetailPage = SettingsDetailPage.TOUCH_GUARD }
+                        )
+                    }
+
+                    val sectionsToRender = if (searchQuery.isBlank()) {
+                        val hiddenIdsInStudio = setOf(
+                            "zoya_persona",
+                            "voice_engine",
+                            "secret_settings",
+                            "messages_whatsapp",
+                            "reels_auto_scroll",
+                            "touch_guard",
+                            "yaadein"
+                        )
+                        filteredSections.mapNotNull { sec ->
+                            val kept = sec.items.filterNot { it.id in hiddenIdsInStudio }
+                            if (kept.isEmpty()) null else sec.copy(items = kept)
+                        }
+                    } else {
+                        filteredSections
+                    }
+
+                    if (sectionsToRender.isEmpty() && searchQuery.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = Color.Transparent,
@@ -581,7 +708,7 @@ fun ZoyaSettingsScreen(
                             }
                         }
                     } else {
-                        filteredSections.forEach { section ->
+                        sectionsToRender.forEach { section ->
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     text = section.header,

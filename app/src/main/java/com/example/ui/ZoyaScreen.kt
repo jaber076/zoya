@@ -255,7 +255,6 @@ fun ZoyaScreen(
     var currentTab by remember { mutableStateOf(ZoyaTab.HOME) }
     val zoyaState by ZoyaForegroundService.stateFlow.collectAsState()
     val isZoyaPaused by ZoyaForegroundService.isPausedFlow.collectAsState()
-    val audioLevel by ZoyaForegroundService.audioLevelFlow.collectAsState()
     val isScreenSharing by ZoyaScreenShareManager.isSharingFlow.collectAsState()
     val screenShareFrames by ZoyaScreenShareManager.framesSentFlow.collectAsState()
     val voicePhotoReq by ZoyaExtraPowerFeatures.voicePhotoRequestFlow.collectAsState()
@@ -263,6 +262,9 @@ fun ZoyaScreen(
     val smartLightState by ZoyaRemoteBluetoothLightManager.smartLightStateFlow.collectAsState()
     val isFindMyPhoneActive by ZoyaExtraPowerFeatures.isFindMyPhoneActiveFlow.collectAsState()
     val isAntiTheftArmed by ZoyaCyberPowerManager.isAntiTheftArmedFlow.collectAsState()
+    val isTouchGuardArmed by com.example.features.ZoyaTouchGuardManager.isArmedFlow.collectAsState()
+    val isReelsAutoScrollRunning by com.example.features.ZoyaReelsAutoScrollManager.isRunningFlow.collectAsState()
+    val isAutoReplyEnabled by com.example.features.ZoyaAutoReplyManager.isEnabledFlow.collectAsState()
     val isHandWaveMagicActive by ZoyaCyberPowerManager.isHandWaveMagicFlow.collectAsState()
     val fakeCallState by ZoyaCyberPowerManager.fakeCallStateFlow.collectAsState()
     val romanticOverlayState by ZoyaRomanticFeaturesManager.heartOverlayFlow.collectAsState()
@@ -756,7 +758,7 @@ fun ZoyaScreen(
                     }
                 }
 
-                if (isAntiTheftArmed || isHandWaveMagicActive) {
+                if (isAntiTheftArmed || isTouchGuardArmed || isHandWaveMagicActive || isReelsAutoScrollRunning || isAutoReplyEnabled) {
                     Surface(
                         color = AuroraViolet.copy(alpha = 0.20f),
                         shape = RoundedCornerShape(14.dp),
@@ -769,10 +771,29 @@ fun ZoyaScreen(
                                 if (isAntiTheftArmed) {
                                     ZoyaCyberPowerManager.setAntiTheftGuard(context, false)
                                 }
+                                if (isTouchGuardArmed) {
+                                    com.example.features.ZoyaTouchGuardManager.setTouchGuardArmed(
+                                        context,
+                                        armed = false,
+                                        fromVoice = false
+                                    )
+                                }
                                 if (isHandWaveMagicActive) {
                                     ZoyaCyberPowerManager.setHandWaveMagicMode(context, false)
                                 }
-                                Toast.makeText(context, "Sensor Guards Disarmed", Toast.LENGTH_SHORT).show()
+                                if (isReelsAutoScrollRunning) {
+                                    com.example.features.ZoyaReelsAutoScrollManager.setAutoScrollEnabled(
+                                        context,
+                                        enabled = false
+                                    )
+                                }
+                                if (isAutoReplyEnabled) {
+                                    com.example.features.ZoyaAutoReplyManager.setAutoReplyEnabled(
+                                        context,
+                                        enabled = false
+                                    )
+                                }
+                                Toast.makeText(context, "Active Guards / Auto-Reply Stopped", Toast.LENGTH_SHORT).show()
                             }
                             .testTag("home_cyber_guard_banner")
                     ) {
@@ -783,20 +804,22 @@ fun ZoyaScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val labelText = buildString {
-                                if (isAntiTheftArmed) append("Anti-Theft Motion Guard ARMED")
-                                if (isAntiTheftArmed && isHandWaveMagicActive) append(" • ")
-                                if (isHandWaveMagicActive) append("Hand-Wave Torch ON")
+                            val activeLabels = buildList {
+                                if (isTouchGuardArmed) add("Touch Guard ARMED")
+                                if (isAntiTheftArmed) add("Anti-Theft ARMED")
+                                if (isAutoReplyEnabled) add("WhatsApp Auto-Reply ON")
+                                if (isHandWaveMagicActive) add("Hand-Wave Torch ON")
+                                if (isReelsAutoScrollRunning) add("Reels Auto-Scroll ON")
                             }
                             Text(
-                                text = "$labelText • Tap to Off",
+                                text = "${activeLabels.joinToString(" • ")} • Tap to Off",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = PearlWhite,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "DISARM",
+                                text = "STOP",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SkyGlowLight,
                                 fontWeight = FontWeight.ExtraBold
@@ -854,10 +877,12 @@ fun ZoyaScreen(
                     when (currentTab) {
                         ZoyaTab.HOME -> HomeTabContent(
                             zoyaState = if (isBossWelcomeSpeaking) ZoyaState.SPEAKING else zoyaState,
-                            audioLevel = if (isBossWelcomeSpeaking) {
-                                maxOf(bossWelcomeAudioLevel, 0.36f)
-                            } else {
-                                audioLevel
+                            audioLevelProvider = {
+                                if (isBossWelcomeSpeaking) {
+                                    maxOf(bossWelcomeAudioLevel, 0.36f)
+                                } else {
+                                    ZoyaForegroundService.audioLevelFlow.value
+                                }
                             },
                             serviceStarted = serviceStarted,
                             isZoyaPaused = if (isBossWelcomeSpeaking) false else isZoyaPaused,
@@ -1515,7 +1540,7 @@ fun ZoyaScreen(
 @Composable
 private fun HomeTabContent(
     zoyaState: ZoyaState,
-    audioLevel: Float,
+    audioLevelProvider: () -> Float,
     serviceStarted: Boolean,
     isZoyaPaused: Boolean,
     currentEmotion: EmotionalTone,
@@ -1807,7 +1832,11 @@ private fun HomeTabContent(
                 .padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            ZoyaAuraCore(state = zoyaState, audioLevel = audioLevel, isPaused = isZoyaPaused)
+            ZoyaAuraCore(
+                state = zoyaState,
+                isPaused = isZoyaPaused,
+                audioLevelProvider = audioLevelProvider
+            )
         }
 
         // Lower Luxury Dynamic Bento Section (Pro Key directly above Aaj + 3 Live Cards + Prompt Capsule)

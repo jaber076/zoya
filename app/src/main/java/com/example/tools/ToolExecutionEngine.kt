@@ -94,6 +94,14 @@ class ToolExecutionEngine(private val context: Context) {
                     val direction = args["direction"]?.jsonPrimitive?.content ?: "down"
                     com.example.accessibility.ZoyaAccessibilityService.performScrollGesture(direction)
                 }
+                "controlReelsAutoScroll" -> {
+                    val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                    val intervalSec = args["intervalSeconds"]?.jsonPrimitive?.content?.toIntOrNull()
+                    if (intervalSec != null) {
+                        com.example.features.ZoyaReelsAutoScrollManager.setIntervalSeconds(context, intervalSec)
+                    }
+                    com.example.features.ZoyaReelsAutoScrollManager.setAutoScrollEnabled(context, enabled)
+                }
                 "navigateSystemScreen" -> {
                     val action = args["action"]?.jsonPrimitive?.content ?: "back"
                     com.example.accessibility.ZoyaAccessibilityService.performSystemNavigation(action)
@@ -168,7 +176,7 @@ class ToolExecutionEngine(private val context: Context) {
                 }
                 "setAntiTheftGuard" -> {
                     val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
-                    com.example.features.ZoyaCyberPowerManager.setAntiTheftGuard(context, enabled)
+                    com.example.features.ZoyaTouchGuardManager.setTouchGuardArmed(context, enabled, fromVoice = true)
                 }
                 "runAutoPilotChain" -> {
                     val appName = args["appName"]?.jsonPrimitive?.content ?: "YouTube"
@@ -179,7 +187,13 @@ class ToolExecutionEngine(private val context: Context) {
                 "setAutoReplyMode" -> {
                     val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
                     val customMsg = args["customMessage"]?.jsonPrimitive?.content ?: ""
-                    com.example.features.ZoyaCyberPowerManager.setAutoReplyBotMode(context, enabled, customMsg)
+                    val mode = args["mode"]?.jsonPrimitive?.content
+                    com.example.features.ZoyaAutoReplyManager.setAutoReplyEnabled(
+                        context = context,
+                        enabled = enabled,
+                        customMessage = customMsg,
+                        mode = mode
+                    )
                 }
                 "triggerFakeIncomingCall" -> {
                     val caller = args["callerName"]?.jsonPrimitive?.content ?: "Boss (Urgent)"

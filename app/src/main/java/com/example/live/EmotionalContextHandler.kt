@@ -12,19 +12,19 @@ enum class ZoyaPersonality(
         key = "Girlfriend",
         label = "Girlfriend",
         callName = "Baby",
-        description = "Sweet, caring & affectionate"
+        description = "Deeply romantic, emotional & affectionate"
     ),
     FRIENDLY(
         key = "Friendly",
         label = "Friendly",
         callName = "Dost",
-        description = "Warm, natural & supportive"
+        description = "Warm, expressive & emotionally caring"
     ),
     PROFESSIONAL(
         key = "Professional",
         label = "Professional",
         callName = "Boss",
-        description = "Fast, crisp & clear, zyada emotional nahi"
+        description = "Fast, crisp & clear, no extra emotion"
     );
 
     companion object {
@@ -147,10 +147,10 @@ object EmotionalContextHandler {
         language: ZoyaLanguage = ZoyaLanguage.BANGLISH
     ): String {
         if (personality == ZoyaPersonality.PROFESSIONAL) {
-            return "[Personality=PROFESSIONAL; CallUser=Boss; Language=${language.label}: Speak fast, clearly, directly, and concisely with minimal emotion.]\n$userText"
+            return "[Personality=PROFESSIONAL; CallUser=Boss; Language=${language.label}: Speak fast, clearly, directly, and concisely with calm composed neutrality (no excess emotion).]\n$userText"
         }
         val timeContext = getTimeOfDayGreetingContext()
         val strategy = getEmpatheticResponseStrategy(detectedTone)
-        return "[Personality=${personality.label}; CallUser=${personality.callName}; Language=${language.label}; Emotional Context: User tone=${detectedTone.name}; Time=$timeContext; $strategy]\n$userText"
+        return "[Personality=${personality.label}; CallUser=${personality.callName}; Language=${language.label}; EXPRESSIVE EMOTION REQUIRED: Speak with heartfelt, natural human emotion, lively pitch warmth, and genuine feeling (never flat or robotic); User tone=${detectedTone.name}; Time=$timeContext; $strategy]\n$userText"
     }
 }

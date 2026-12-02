@@ -46,6 +46,9 @@ class ZoyaBrainRepository(context: Context) {
             val trimmed = content.trim()
             require(trimmed.isNotEmpty()) { "Please write something for Zoya to remember." }
             require(trimmed.length <= MAX_CONTENT_LENGTH) { "Keep memories under $MAX_CONTENT_LENGTH characters." }
+            require(!containsSensitiveCredentials(trimmed)) {
+                "Passwords, OTP, PIN aur card numbers privacy ke liye save nahi hote."
+            }
 
             val now = System.currentTimeMillis().toString()
             val entry = BrainMemory(
@@ -129,9 +132,19 @@ class ZoyaBrainRepository(context: Context) {
         category: BrainCategory,
         content: String
     ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isAutoMemoryEnabled(appContext)) {
+            return@withContext Result.success(
+                "Auto-memory saving is currently paused in Settings (Yaaddasht). Did not auto-save."
+            )
+        }
         val trimmed = content.trim().take(MAX_CONTENT_LENGTH)
         if (trimmed.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Memory content cannot be empty."))
+        }
+        if (containsSensitiveCredentials(trimmed)) {
+            return@withContext Result.success(
+                "Blocked saving sensitive info: Passwords, OTP, PIN and card numbers are never stored in memory."
+            )
         }
 
         val existing = readAllInternal()
@@ -206,6 +219,8 @@ class ZoyaBrainRepository(context: Context) {
     companion object {
         private const val TAG = "ZoyaBrainLocal"
         private const val PREFS_NAME = "ZoyaLocalBrain"
+        private const val ZOYA_PREFS_NAME = "ZoyaPrefs"
+        private const val KEY_AUTO_MEMORY_ENABLED = "zoya_auto_memory_enabled"
         private const val KEY_MEMORIES_JSON = "brain_memories_json"
         const val MAX_CONTENT_LENGTH = 240
 
@@ -216,6 +231,32 @@ class ZoyaBrainRepository(context: Context) {
         }
         private val storageMutex = Mutex()
         private val refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+        fun isAutoMemoryEnabled(context: Context): Boolean {
+            return context.getSharedPreferences(ZOYA_PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTO_MEMORY_ENABLED, true)
+        }
+
+        fun setAutoMemoryEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(ZOYA_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_AUTO_MEMORY_ENABLED, enabled)
+                .apply()
+        }
+
+        fun containsSensitiveCredentials(text: String): Boolean {
+            val lower = text.lowercase()
+            if (Regex("\\b(password|passcode|otp|pin|cvv|cvc|atm\\s*pin|upi\\s*pin|mpin|card\\s*number|debit\\s*card|credit\\s*card)\\b")
+                    .containsMatchIn(lower)
+            ) {
+                return true
+            }
+            val digitsOnly = text.replace(Regex("[\\s-]+"), "")
+            if (Regex("\\d{13,19}").containsMatchIn(digitsOnly)) {
+                return true
+            }
+            return false
+        }
 
         fun notifyChanged() {
             refreshSignal.tryEmit(Unit)

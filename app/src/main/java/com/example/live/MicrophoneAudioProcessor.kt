@@ -7,22 +7,21 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Low-latency 16kHz PCM16 speech front-end processor:
+ * High-clarity, noise-immune 16kHz PCM16 speech front-end processor:
  * 1. First-order high-pass filter (~90 Hz) removes fan hum, AC rumble, wind, and DC bias.
- * 2. High-sensitivity adaptive dual-speed noise floor estimator with hysteresis catches
- *    soft, quick, and distant voices while rejecting steady background hum.
- * 3. Pre-roll ring buffer guarantees the first consonant/syllable of every utterance
- *    is transmitted intact when speech starts.
- * 4. Fast automatic speech gain + soft limiter brings quiet voices to an optimal level
- *    without distortion.
- * 5. Ultra-crisp hangover tail (150ms) feeds clean digital silence quickly after speech ends
- *    so end-of-turn VAD triggers an immediate reply.
+ * 2. Multi-frame onset confirmation (3 consecutive voice frames / 60ms) + strict adaptive
+ *    noise floor prevents clicks, breathing, fan bursts, and room chatter from falsely
+ *    opening the voice gate or triggering phantom AI commands.
+ * 3. Pre-roll ring buffer preserves the leading consonant/syllable once genuine speech begins.
+ * 4. Balanced soft AGC (capped at 2.5x) lifts soft speech cleanly without amplifying background noise.
+ * 5. Clean post-speaker pre-roll clearing prevents Zoya's own speaker echo from feeding back.
  */
 class MicrophoneAudioProcessor(
     private val sampleRate: Int = 16000,
     private val frameSize: Int = 320,
-    private val preRollFramesCount: Int = 7,
-    private val speechHangoverMs: Long = 150L
+    private val preRollFramesCount: Int = 10,
+    private val speechHangoverMs: Long = 220L,
+    private val minOnsetFrames: Int = 3
 ) {
     data class FrameOutput(
         val framesToSend: List<ShortArray>,
@@ -36,45 +35,53 @@ class MicrophoneAudioProcessor(
     private var prevRawSample = 0f
     private var prevFilteredSample = 0f
 
-    // Adaptive ambient noise floor tracker (tuned for high sensitivity to soft voices)
-    private var noiseFloorRms = 52.0
+    // Adaptive ambient noise floor tracker (tuned to reject room noise & breathing)
+    private var noiseFloorRms = 78.0
     private var speechGateOpen = false
+    private var consecutiveVoiceFrames = 0
     private var lastSpeechActiveMs = 0L
 
-    // Smooth software AGC state
-    private var currentGain = 1.25f
-    private val targetSpeechRms = 2850f
-    private val maxSoftGain = 4.4f
+    // Balanced software AGC state (avoids boosting faint noise into speech)
+    private var currentGain = 1.15f
+    private val targetSpeechRms = 2350f
+    private val maxSoftGain = 2.5f
 
     // Pre-roll ring buffer holding recent cleaned frames before speech triggers
     private val preRollQueue = ArrayDeque<ShortArray>(preRollFramesCount + 1)
     private val silentFrame = ShortArray(frameSize)
     private var smoothedUiLevel = 0f
+    private var lastKeepaliveSilenceSentMs = 0L
 
     fun reset() {
         prevRawSample = 0f
         prevFilteredSample = 0f
+        noiseFloorRms = 78.0
         speechGateOpen = false
+        consecutiveVoiceFrames = 0
         lastSpeechActiveMs = 0L
-        currentGain = 1.25f
+        currentGain = 1.15f
         smoothedUiLevel = 0f
+        lastKeepaliveSilenceSentMs = 0L
         preRollQueue.clear()
     }
 
     /**
-     * Soft reset used right after speaker playback finishes: keeps DC filter and noise floor
-     * calibrated and preserves pre-roll so the user's immediate reply isn't clipped.
+     * Soft reset used during/right after speaker playback: keeps DC filter and noise floor
+     * calibrated, optionally wiping pre-roll so residual speaker echo never leaks into the next turn.
      */
-    fun softResetGateOnly() {
+    fun softResetGateOnly(clearPreRoll: Boolean = false) {
         speechGateOpen = false
+        consecutiveVoiceFrames = 0
         lastSpeechActiveMs = 0L
         smoothedUiLevel = 0f
+        if (clearPreRoll) {
+            preRollQueue.clear()
+        }
     }
 
     fun process(rawInput: ShortArray, length: Int, nowMs: Long = System.currentTimeMillis()): FrameOutput {
         val cleaned = ShortArray(length)
         var sumSq = 0.0
-        var peakAbs = 0
         var zeroCrossings = 0
         var prevSign = 0
 
@@ -85,11 +92,7 @@ class MicrophoneAudioProcessor(
             prevRawSample = x
             prevFilteredSample = y
 
-            val clampedInt = y.toInt().coerceIn(-32768, 32767)
-            val absVal = abs(clampedInt)
-            if (absVal > peakAbs) peakAbs = absVal
-
-            val clamped = clampedInt.toShort()
+            val clamped = y.toInt().coerceIn(-32768, 32767).toShort()
             cleaned[i] = clamped
 
             val d = clamped.toDouble()
@@ -105,21 +108,30 @@ class MicrophoneAudioProcessor(
         val rms = sqrt(sumSq / length.coerceAtLeast(1))
         val zcrRatio = zeroCrossings.toDouble() / length.coerceAtLeast(1)
 
-        // Human voice at 16kHz spans vowels & fricatives (0.008..0.58 ZCR) or clear vocal peaks
-        val isPlausibleVoiceBand = zcrRatio in 0.008..0.58 || rms > 260.0 || peakAbs > 900
+        // Human speech band at 16kHz: reject pure low-freq hum and high-freq static hiss
+        val isPlausibleVoiceBand = zcrRatio in 0.014..0.46 || rms > maxOf(340.0, noiseFloorRms * 2.8)
 
-        // High-sensitivity adaptive speech thresholds so quiet/fast speech triggers immediately
-        val openThreshold = maxOf(62.0, noiseFloorRms * 1.42)
-        val holdThreshold = maxOf(44.0, noiseFloorRms * 1.18)
+        // Strict adaptive thresholds so breathing, fan hum, and faint room noise stay gated out
+        val openThreshold = maxOf(145.0, noiseFloorRms * 2.10)
+        val holdThreshold = maxOf(95.0, noiseFloorRms * 1.48)
 
         val wasGateOpen = speechGateOpen
-        val isInstantVoice = isPlausibleVoiceBand && (
+        val isFrameVoiceCandidate = isPlausibleVoiceBand && (
             if (speechGateOpen) rms >= holdThreshold else rms >= openThreshold
         )
 
+        if (isFrameVoiceCandidate) {
+            consecutiveVoiceFrames++
+        } else if (!speechGateOpen) {
+            consecutiveVoiceFrames = 0
+        }
+
+        // Fast 2-frame (40ms) onset for clear loud voice; 3-frame (60ms) onset for softer speech
+        val requiredOnset = if (rms >= 320.0) 2 else minOnsetFrames
+        val confirmedSpeechNow = speechGateOpen || consecutiveVoiceFrames >= requiredOnset
         val framesToSend = ArrayList<ShortArray>(preRollFramesCount + 1)
 
-        if (isInstantVoice) {
+        if (isFrameVoiceCandidate && confirmedSpeechNow) {
             speechGateOpen = true
             lastSpeechActiveMs = nowMs
 
@@ -132,45 +144,56 @@ class MicrophoneAudioProcessor(
             }
             framesToSend.add(applySmoothGain(cleaned, rms))
         } else {
-            // Update ambient noise floor quickly downward, very conservatively upward
-            if (rms < noiseFloorRms) {
-                noiseFloorRms = (noiseFloorRms * 0.80 + rms * 0.20).coerceIn(32.0, 185.0)
-            } else if (!speechGateOpen && rms < openThreshold) {
-                noiseFloorRms = (noiseFloorRms * 0.992 + rms * 0.008).coerceIn(32.0, 185.0)
+            // Update ambient noise floor cleanly during non-speech
+            if (!speechGateOpen) {
+                if (rms < noiseFloorRms) {
+                    noiseFloorRms = (noiseFloorRms * 0.85 + rms * 0.15).coerceIn(50.0, 450.0)
+                } else if (rms < openThreshold) {
+                    noiseFloorRms = (noiseFloorRms * 0.985 + rms * 0.015).coerceIn(50.0, 450.0)
+                }
             }
 
             if (speechGateOpen && (nowMs - lastSpeechActiveMs) <= speechHangoverMs) {
-                // Keep short inter-word pauses natural, then fade rapidly into silence for fast VAD
+                // Keep natural inter-word pauses smooth, then taper quickly into clean silence
                 val elapsed = nowMs - lastSpeechActiveMs
-                val tailScale = if (elapsed > speechHangoverMs - 50L) {
-                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / 50f).coerceIn(0.10f, 1f)
+                val tailScale = if (elapsed > speechHangoverMs - 60L) {
+                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / 60f).coerceIn(0.10f, 1f)
                 } else {
                     1f
                 }
                 framesToSend.add(applySmoothGain(cleaned, rms, extraScale = tailScale))
             } else {
                 speechGateOpen = false
-                // Store cleaned audio into pre-roll ring buffer for the next word onset
+                if (!isFrameVoiceCandidate) {
+                    consecutiveVoiceFrames = 0
+                }
+                // Store cleaned audio into pre-roll ring buffer for the next confirmed onset
                 if (preRollQueue.size >= preRollFramesCount) {
                     preRollQueue.removeFirst()
                 }
                 preRollQueue.addLast(cleaned)
 
-                // Gently relax AGC gain back toward 1.25 during silence
-                currentGain = currentGain * 0.92f + 1.25f * 0.08f
+                // Gently relax AGC gain back toward 1.15 during silence
+                currentGain = currentGain * 0.92f + 1.15f * 0.08f
 
-                // Send crisp digital silence so server VAD closes user turn immediately
-                if (length == silentFrame.size) {
-                    framesToSend.add(silentFrame)
-                } else {
-                    framesToSend.add(ShortArray(length))
+                // Send continuous digital silence for 750ms after speech closes so server VAD triggers fast,
+                // then drop to a 1Hz lightweight keepalive packet so dead air never causes hallucinations.
+                val msSinceSpeech = if (lastSpeechActiveMs > 0L) nowMs - lastSpeechActiveMs else Long.MAX_VALUE
+                val shouldSendSilenceNow = msSinceSpeech <= 750L || (nowMs - lastKeepaliveSilenceSentMs) >= 850L
+                if (shouldSendSilenceNow) {
+                    lastKeepaliveSilenceSentMs = nowMs
+                    if (length == silentFrame.size) {
+                        framesToSend.add(silentFrame)
+                    } else {
+                        framesToSend.add(ShortArray(length))
+                    }
                 }
             }
         }
 
         // Compute smooth 0..1 visual meter for UI orb
         val rawLevel = if (speechGateOpen) {
-            ((ln(1.0 + rms / 70.0) / ln(1.0 + 4200.0 / 70.0)).toFloat()).coerceIn(0.10f, 1f)
+            ((ln(1.0 + rms / 90.0) / ln(1.0 + 4400.0 / 90.0)).toFloat()).coerceIn(0.10f, 1f)
         } else {
             0f
         }
@@ -189,13 +212,12 @@ class MicrophoneAudioProcessor(
     }
 
     private fun applySmoothGain(frame: ShortArray, frameRms: Double, extraScale: Float = 1f): ShortArray {
-        val desiredGain = if (frameRms > 38.0) {
-            (targetSpeechRms / frameRms.toFloat()).coerceIn(0.90f, maxSoftGain)
+        val desiredGain = if (frameRms > 90.0) {
+            (targetSpeechRms / frameRms.toFloat()).coerceIn(0.88f, maxSoftGain)
         } else {
-            1.25f
+            1.15f
         }
-        // Fast attack to boost soft speech and prevent clipping
-        val alpha = if (desiredGain < currentGain) 0.38f else 0.22f
+        val alpha = if (desiredGain < currentGain) 0.36f else 0.20f
         currentGain = currentGain * (1f - alpha) + desiredGain * alpha
 
         val totalGain = currentGain * extraScale
@@ -206,7 +228,6 @@ class MicrophoneAudioProcessor(
         val out = ShortArray(frame.size)
         for (i in frame.indices) {
             val amplified = frame[i] * totalGain
-            // Soft knee limiter above 26000 to keep loud speech warm and undistorted
             val limited = when {
                 amplified > 26000f -> 26000f + min(6500f, (amplified - 26000f) * 0.35f)
                 amplified < -26000f -> -26000f - min(6500f, (-amplified - 26000f) * 0.35f)

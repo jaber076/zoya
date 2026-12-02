@@ -81,7 +81,7 @@ internal class VertexExpressSessionRunner(
     private var currentLanguage: ZoyaLanguage = ZoyaLanguage.BANGLISH
 
     @Volatile
-    private var silenceWindowMs: Long = 260L
+    private var silenceWindowMs: Long = 480L
 
     @Volatile
     private var latestVisionJpeg: ByteArray? = null
@@ -97,6 +97,7 @@ internal class VertexExpressSessionRunner(
     private val preRollBuffer = ByteArrayOutputStream()
     private val speechBuffer = ByteArrayOutputStream()
     private var speechActive = false
+    private var consecutiveVoicedFrames = 0
     private var lastVoiceMs = 0L
 
     // Android Text-to-Speech engine for Express mode spoken replies
@@ -115,17 +116,22 @@ internal class VertexExpressSessionRunner(
     ) {
         stop()
         this.apiKey = apiKey
+        val emotionDirective = if (personality == ZoyaPersonality.PROFESSIONAL) {
+            "- Keep spoken replies concise, crisp, calm, and clear without extra emotional filler (1 to 2 short sentences)."
+        } else {
+            "- Speak with rich, genuine human emotion, warmth, gentle expression, and heartfelt feeling matching your ${personality.label} persona (1 to 3 short natural sentences)."
+        }
         this.systemPrompt = """
             $systemPrompt
 
             8. VOICE RESPONSE STYLE (EXPRESS MODE):
-            - Keep spoken replies concise, warm, and natural (1 to 3 short sentences).
+            $emotionDirective
             - Use plain spoken words only without markdown formatting, asterisks, or bullet symbols.
         """.trimIndent()
         this.toolsJson = toolsJson
         this.currentPersonality = personality
         this.currentLanguage = language
-        this.silenceWindowMs = silenceMs.coerceIn(220L, 320L)
+        this.silenceWindowMs = silenceMs.coerceIn(480L, 680L)
         this.active = true
         this.runnerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         synchronized(historyLock) {
@@ -208,7 +214,7 @@ internal class VertexExpressSessionRunner(
         if (!active) return
         val state = zoyaState.value
         val now = System.currentTimeMillis()
-        if (state != ZoyaState.LISTENING || (now - lastTtsDoneMs) < 55L) {
+        if (state != ZoyaState.LISTENING || (now - lastTtsDoneMs) < 280L) {
             resetAudioBuffers()
             return
         }
@@ -226,23 +232,37 @@ internal class VertexExpressSessionRunner(
 
         var readyAudioToSend: ByteArray? = null
         synchronized(audioLock) {
-            if (rms > 40.0) {
+            if (rms > 165.0) {
+                consecutiveVoicedFrames++
                 if (!speechActive) {
-                    speechActive = true
-                    if (preRollBuffer.size() > 0) {
-                        speechBuffer.write(preRollBuffer.toByteArray())
+                    if (preRollBuffer.size() > 16_384) {
+                        val existing = preRollBuffer.toByteArray()
+                        val keepFrom = (existing.size - 12_288).coerceAtLeast(0)
                         preRollBuffer.reset()
+                        preRollBuffer.write(existing, keepFrom, existing.size - keepFrom)
+                    }
+                    preRollBuffer.write(byteArray)
+                    if (consecutiveVoicedFrames >= 6) {
+                        speechActive = true
+                        lastVoiceMs = now
+                        if (preRollBuffer.size() > 0) {
+                            speechBuffer.write(preRollBuffer.toByteArray())
+                            preRollBuffer.reset()
+                        }
+                    }
+                } else {
+                    lastVoiceMs = now
+                    if (speechBuffer.size() < 360_000) {
+                        speechBuffer.write(byteArray)
+                    } else {
+                        readyAudioToSend = speechBuffer.toByteArray()
+                        speechBuffer.reset()
+                        speechActive = false
+                        consecutiveVoicedFrames = 0
                     }
                 }
-                lastVoiceMs = now
-                if (speechBuffer.size() < 360_000) {
-                    speechBuffer.write(byteArray)
-                } else {
-                    readyAudioToSend = speechBuffer.toByteArray()
-                    speechBuffer.reset()
-                    speechActive = false
-                }
             } else {
+                consecutiveVoicedFrames = 0
                 if (speechActive) {
                     if (speechBuffer.size() < 360_000) {
                         speechBuffer.write(byteArray)
@@ -251,8 +271,8 @@ internal class VertexExpressSessionRunner(
                         val captured = speechBuffer.toByteArray()
                         speechBuffer.reset()
                         speechActive = false
-                        // Send even very short words/commands (~140ms = 4480 bytes at 16kHz PCM16)
-                        if (captured.size >= 4_400) {
+                        // Require ~340ms+ of speech+padding (11,000 bytes at 16kHz PCM16) to ignore pops/clicks
+                        if (captured.size >= 11_000) {
                             readyAudioToSend = captured
                         }
                     }
@@ -272,9 +292,14 @@ internal class VertexExpressSessionRunner(
         val wavBytes = wrapPcmAsWav(audioChunk)
         val wavBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val parts = mutableListOf<JsonObject>()
+        val expressPrompt = if (currentPersonality == ZoyaPersonality.PROFESSIONAL) {
+            "User spoke via microphone. Understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and ask briefly to repeat. Only execute a tool when clearly and explicitly requested, and reply crisply."
+        } else {
+            "User spoke via microphone. Understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and gently ask them to repeat. Only execute a tool when clearly and explicitly requested, and reply with warm, genuine human emotion."
+        }
         parts.add(
             buildJsonObject {
-                put("text", "User spoke via microphone. Understand the spoken audio accurately, run any requested tool silently if needed, and reply naturally.")
+                put("text", expressPrompt)
             }
         )
         parts.add(
@@ -557,8 +582,8 @@ internal class VertexExpressSessionRunner(
                         engineRef.voice = bestVoice
                     }
                 } catch (_: Exception) {}
-                engineRef.setSpeechRate(if (personality == ZoyaPersonality.PROFESSIONAL) 1.16f else 1.07f)
-                engineRef.setPitch(1.06f)
+                engineRef.setSpeechRate(if (personality == ZoyaPersonality.PROFESSIONAL) 1.14f else 1.03f)
+                engineRef.setPitch(if (personality == ZoyaPersonality.PROFESSIONAL) 1.00f else 1.10f)
                 engineRef.setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -651,6 +676,7 @@ internal class VertexExpressSessionRunner(
             preRollBuffer.reset()
             speechBuffer.reset()
             speechActive = false
+            consecutiveVoicedFrames = 0
             lastVoiceMs = 0L
         }
     }

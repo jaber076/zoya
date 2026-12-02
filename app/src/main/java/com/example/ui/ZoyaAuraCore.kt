@@ -20,6 +20,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +72,7 @@ internal class CircuitSphereGeometry {
     init {
         val latAnglesDeg = floatArrayOf(-68f, -48f, -29f, -10f, 10f, 29f, 48f, 68f)
         val lonSteps = 16
-        val subDivs = 4
+        val subDivs = 3
 
         val segList = ArrayList<Float>(160 * subDivs * 6)
         val nodeList = ArrayList<Float>(16 * 4)
@@ -159,7 +160,7 @@ internal class CircuitSphereGeometry {
         nodes = nodeList.toFloatArray()
         nodeCount = nodeList.size / 4
 
-        val ringSteps = 96
+        val ringSteps = 64
         ringCos = FloatArray(ringSteps + 1)
         ringSin = FloatArray(ringSteps + 1)
         for (k in 0..ringSteps) {
@@ -228,23 +229,25 @@ fun ObsidianAuroraBackdrop(
         label = "driftPhase"
     )
 
+    val bgGradient = remember {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color(0xFF040712),
+                0.35f to ObsidianSurface,
+                0.72f to Color(0xFF080D1F),
+                1.0f to ObsidianDeep
+            )
+        )
+    }
+
     Canvas(modifier = modifier.fillMaxSize()) {
         val drift = driftState.value
         val accent = accentColor.value
         val secondary = secondaryColor.value
         val tertiary = tertiaryColor.value
 
-        // Luxury deep vertical backdrop gradient
-        drawRect(
-            brush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to Color(0xFF040712),
-                    0.35f to ObsidianSurface,
-                    0.72f to Color(0xFF080D1F),
-                    1.0f to ObsidianDeep
-                )
-            )
-        )
+        // Luxury deep vertical backdrop gradient (cached to prevent per-frame Brush allocation)
+        drawRect(brush = bgGradient)
 
         // Subtle precision halo rings framing the centerpiece orb
         drawCircle(
@@ -324,16 +327,10 @@ fun ZoyaAuraCore(
     state: ZoyaState,
     audioLevel: Float = 0f,
     isPaused: Boolean = false,
+    audioLevelProvider: () -> Float = { audioLevel },
     modifier: Modifier = Modifier
 ) {
     val geometry = remember { CircuitSphereGeometry() }
-
-    val effectiveLevel = if (isPaused) 0f else audioLevel.coerceIn(0f, 1f)
-    val smoothLevel by animateFloatAsState(
-        targetValue = effectiveLevel,
-        animationSpec = tween(durationMillis = 75),
-        label = "orbAudioLevel"
-    )
 
     val lineAccentState = animateColorAsState(
         targetValue = when {
@@ -343,7 +340,7 @@ fun ZoyaAuraCore(
             state == ZoyaState.THINKING -> Color(0xFFFDE68A)
             else -> Color(0xFFA5F3FC)
         },
-        animationSpec = tween(550),
+        animationSpec = tween(420),
         label = "orbCircuitAccent"
     )
     val haloTintState = animateColorAsState(
@@ -354,7 +351,7 @@ fun ZoyaAuraCore(
             state == ZoyaState.THINKING -> AmberWarm
             else -> EmeraldGlow
         },
-        animationSpec = tween(550),
+        animationSpec = tween(420),
         label = "orbHaloTint"
     )
     val secondaryPlasmaState = animateColorAsState(
@@ -365,7 +362,7 @@ fun ZoyaAuraCore(
             state == ZoyaState.THINKING -> RoseSilk
             else -> AuroraTeal
         },
-        animationSpec = tween(550),
+        animationSpec = tween(420),
         label = "orbSecondaryPlasma"
     )
 
@@ -380,26 +377,32 @@ fun ZoyaAuraCore(
         }
         scaleAnim.animateTo(
             targetValue = targetScale,
-            animationSpec = spring(dampingRatio = 0.68f, stiffness = 200f)
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = 220f)
         )
     }
 
-    val targetSpeed by animateFloatAsState(
+    val baseSpeed by animateFloatAsState(
         targetValue = when {
             isPaused -> 0.16f
             state == ZoyaState.IDLE -> 0.45f
-            state == ZoyaState.LISTENING -> 0.90f + smoothLevel * 1.15f
+            state == ZoyaState.LISTENING -> 0.92f
             state == ZoyaState.THINKING -> 1.75f
-            else -> 1.32f + smoothLevel * 0.95f
+            else -> 1.32f
         },
         animationSpec = tween(220),
-        label = "orbAngularSpeed"
+        label = "orbBaseSpeed"
     )
 
-    // Frame-synced delta-time accumulators: smooth 60/90/120Hz with zero jumps
+    val latestState by rememberUpdatedState(state)
+    val latestPaused by rememberUpdatedState(isPaused)
+    val latestBaseSpeed by rememberUpdatedState(baseSpeed)
+    val latestAudioProvider by rememberUpdatedState(audioLevelProvider)
+
+    // Frame-synced delta-time accumulators: true 60/90/120Hz with zero Compose recompositions
     val phaseState = remember { mutableFloatStateOf(0f) }
     val pulseState = remember { mutableFloatStateOf(0f) }
     val rippleState = remember { mutableFloatStateOf(0f) }
+    val smoothAudioState = remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
         var lastNanos = 0L
@@ -407,9 +410,21 @@ fun ZoyaAuraCore(
             withFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
                     val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    phaseState.floatValue = (phaseState.floatValue + dt * targetSpeed) % (200f * PI.toFloat())
+                    val pausedNow = latestPaused
+                    val rawLevel = if (pausedNow) 0f else latestAudioProvider().coerceIn(0f, 1f)
+                    val audioBlend = (dt * 16f).coerceIn(0f, 1f)
+                    val smoothed = smoothAudioState.floatValue + (rawLevel - smoothAudioState.floatValue) * audioBlend
+                    smoothAudioState.floatValue = smoothed
+
+                    val dynamicSpeed = latestBaseSpeed + when {
+                        pausedNow -> 0f
+                        latestState == ZoyaState.LISTENING -> smoothed * 1.15f
+                        latestState == ZoyaState.SPEAKING -> smoothed * 0.95f
+                        else -> 0f
+                    }
+                    phaseState.floatValue = (phaseState.floatValue + dt * dynamicSpeed) % (200f * PI.toFloat())
                     pulseState.floatValue = (pulseState.floatValue + dt * 2.5f) % (2f * PI.toFloat())
-                    val rippleRate = if (isPaused) 0.25f else (0.65f + smoothLevel * 0.85f)
+                    val rippleRate = if (pausedNow) 0.25f else (0.65f + smoothed * 0.85f)
                     rippleState.floatValue = (rippleState.floatValue + dt * rippleRate) % 1f
                 }
                 lastNanos = frameNanos
@@ -425,6 +440,7 @@ fun ZoyaAuraCore(
             val yaw = phaseState.floatValue
             val pulse = pulseState.floatValue
             val ripplePhase = rippleState.floatValue
+            val smoothLevel = smoothAudioState.floatValue
             val lineColor = lineAccentState.value
             val haloColor = haloTintState.value
             val plasmaSecondary = secondaryPlasmaState.value

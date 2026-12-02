@@ -555,20 +555,18 @@ object ZoyaCyberPowerManager {
     }
 
     // --- FEATURE: AI AUTO-REPLY ASSISTANT BOT ---
-    fun setAutoReplyBotMode(context: Context, enabled: Boolean, customMessage: String = ""): String {
-        val msg = customMessage.trim().ifEmpty {
-            "Ami ekhon ektu busy achi. Pore apnake message ba call korbo. — Zoya AI Assistant"
-        }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_AUTO_REPLY_ENABLED, enabled)
-            .putString(KEY_AUTO_REPLY_TEXT, msg)
-            .apply()
-        return if (enabled) {
-            "Zoya Auto-Reply Assistant Mode ON. Auto-reply message set to: \"$msg\"."
-        } else {
-            "Zoya Auto-Reply Assistant Mode turned OFF."
-        }
+    fun setAutoReplyBotMode(
+        context: Context,
+        enabled: Boolean,
+        customMessage: String = "",
+        mode: String? = null
+    ): String {
+        return ZoyaAutoReplyManager.setAutoReplyEnabled(
+            context = context,
+            enabled = enabled,
+            customMessage = customMessage,
+            mode = mode
+        )
     }
 
     // --- FEATURE: VOICE SCREEN HIGHLIGHT & SNAPSHOT SAVER ---

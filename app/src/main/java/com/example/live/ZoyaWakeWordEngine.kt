@@ -317,13 +317,30 @@ class ZoyaWakeWordEngine(
             return false
         }
 
-        fun matchWakePhrase(rawText: String): String? {
+        fun matchWakePhrase(rawText: String, customAssistantName: String = "Zoya"): String? {
             val normalized = rawText
                 .lowercase(Locale.ROOT)
                 .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (normalized.isEmpty()) return null
+
+            val cleanCustom = customAssistantName
+                .lowercase(Locale.ROOT)
+                .replace(Regex("[^\\p{L}\\p{N}]"), "")
+                .trim()
+            if (cleanCustom.length >= 2 && cleanCustom != "zoya" && cleanCustom != "arohi") {
+                for (prefix in greetingPrefixTokens) {
+                    if (normalized.contains("$prefix $cleanCustom")) {
+                        return "Hey ${customAssistantName.trim()}"
+                    }
+                }
+                for (prefix in wakePrefixTokens) {
+                    if (normalized.contains("$prefix $cleanCustom") || normalized.contains("$prefix up $cleanCustom")) {
+                        return "Wake up ${customAssistantName.trim()}"
+                    }
+                }
+            }
 
             // Layer 1: Direct exact & phonetic phrase matches
             for ((pattern, canonical) in wakePatterns) {
@@ -344,6 +361,9 @@ class ZoyaWakeWordEngine(
                 for (j in (i + 1)..maxLookAhead) {
                     val candidate = tokens[j]
                     if (candidate == "up" || candidate == "of") continue
+                    if (cleanCustom.length >= 3 && (candidate == cleanCustom || editDistance(candidate, cleanCustom) <= 1)) {
+                        return if (isWake) "Wake up ${customAssistantName.trim()}" else "Hey ${customAssistantName.trim()}"
+                    }
                     if (matchesAnyStem(candidate, zoyaFuzzyStems) || candidate in standaloneZoyaTokens) {
                         return if (isWake) "Wake up Zoya" else "Hey Zoya"
                     }
@@ -661,7 +681,9 @@ class ZoyaWakeWordEngine(
 
                 if (!transcript.isNullOrBlank() && !transcript.equals("NOISE", ignoreCase = true)) {
                     _lastHeardTextFlow.value = transcript.take(48)
-                    val matched = matchWakePhrase(transcript)
+                    val customAssistantName = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
+                    val matched = matchWakePhrase(transcript, customAssistantName)
                     if (matched != null) {
                         Log.i(TAG, "Silent VAD Wake-word matched: '$matched' (heard='$transcript')")
                         _lastDetectedPhraseFlow.value = matched

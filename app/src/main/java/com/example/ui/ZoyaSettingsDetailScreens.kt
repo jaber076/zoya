@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Security
@@ -100,6 +101,8 @@ internal enum class SettingsDetailPage(val title: String) {
     MESSAGES_AND_ALERTS("Messages aur WhatsApp"),
     SCREEN_AND_CONTROL("Screen & Mobile Control"),
     SECURITY_GUARD("Security & Sensor Guard"),
+    TOUCH_GUARD("Touch Guard"),
+    REELS_AUTO_SCROLL("Reels auto-scroll"),
     API_KEYS("API Keys"),
     BATTERY_CHARGING("Battery Saver & Charging")
 }
@@ -116,6 +119,7 @@ internal fun ZoyaSettingsDetailPageHost(
     onRequestOverlayPermission: () -> Unit,
     onOpenAllPermissions: () -> Unit,
     onOpenApiKey: () -> Unit,
+    onOpenNotifications: () -> Unit = {},
     onBackToHub: () -> Unit
 ) {
     val context = LocalContext.current
@@ -155,11 +159,8 @@ internal fun ZoyaSettingsDetailPageHost(
     }
     val isAntiTheftArmed = ZoyaCyberPowerManager.isAntiTheftArmedFlow.value
     val isHandWaveActive = ZoyaCyberPowerManager.isHandWaveMagicFlow.value
-    var busyAutoReplyEnabled by remember {
-        mutableStateOf(prefs.getBoolean("zoya_auto_reply_enabled", false))
-    }
     var notificationReaderEnabled by remember {
-        mutableStateOf(prefs.getBoolean("zoya_notif_reader_enabled", true))
+        mutableStateOf(com.example.features.ZoyaSmartFeaturesManager.isVoiceNotificationReaderEnabled(context))
     }
     var batteryVoiceAlertEnabled by remember {
         mutableStateOf(prefs.getBoolean("zoya_battery_voice_alert", true))
@@ -184,13 +185,14 @@ internal fun ZoyaSettingsDetailPageHost(
                 .widthIn(max = 560.dp)
                 .align(Alignment.TopCenter)
         ) {
+            val useBellTrailing = page == SettingsDetailPage.TOUCH_GUARD || page == SettingsDetailPage.REELS_AUTO_SCROLL
             SubScreenTopBar(
                 title = page.title,
                 onBack = onBackToHub,
                 backTestTag = "settings_detail_back_button",
-                trailingIcon = Icons.Rounded.Security,
-                trailingDescription = "All Permissions",
-                onTrailingClick = onOpenAllPermissions
+                trailingIcon = if (useBellTrailing) Icons.Rounded.NotificationsNone else Icons.Rounded.Security,
+                trailingDescription = if (useBellTrailing) "Notifications" else "All Permissions",
+                onTrailingClick = if (useBellTrailing) onOpenNotifications else onOpenAllPermissions
             )
 
             Column(
@@ -449,6 +451,43 @@ internal fun ZoyaSettingsDetailPageHost(
                                         }
                                     }
 
+                                    var closenessLevel by remember {
+                                        mutableStateOf(
+                                            prefs.getString("secret_closeness_level", "romantic")?.ifBlank { "romantic" } ?: "romantic"
+                                        )
+                                    }
+                                    Text(
+                                        text = "Closeness Level (Kitni kareeb rahe)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = SilverMuted
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        listOf(
+                                            "friendly" to "Friendly",
+                                            "romantic" to "Romantic",
+                                            "deep_care" to "Deep Care (Sweet GF)"
+                                        ).forEach { (key, label) ->
+                                            SelectableSoftChip(
+                                                label = label,
+                                                selected = closenessLevel.equals(key, ignoreCase = true),
+                                                onClick = {
+                                                    if (isFreeTrial && key != "friendly") {
+                                                        onUnlockPro("Secret Closeness Mode")
+                                                    } else {
+                                                        closenessLevel = key
+                                                        prefs.edit().putString("secret_closeness_level", key).apply()
+                                                        ZoyaForegroundService.activeService?.refreshSession()
+                                                        Toast.makeText(context, "Closeness: $label", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+
                                     Text(
                                         text = "Special Anniversary / First Talk Date (YYYY-MM-DD)",
                                         style = MaterialTheme.typography.labelLarge,
@@ -527,13 +566,18 @@ internal fun ZoyaSettingsDetailPageHost(
                     }
 
                     SettingsDetailPage.MESSAGES_AND_ALERTS -> {
+                        MessagesAutoReplyPageContent(
+                            isFreeTrial = isFreeTrial,
+                            onUnlockPro = onUnlockPro
+                        )
+
                         PersonalSectionCard(
                             icon = Icons.Rounded.NotificationsActive,
-                            title = "Messages aur WhatsApp Alerts",
+                            title = "Voice Notification & Caller Reader",
                             subtitle = if (isFreeTrial) {
-                                "Pro Subscription Required • Voice Reader & Busy Auto-Reply"
+                                "Pro Subscription Required • Live Incoming Message Reader"
                             } else {
-                                "Incoming message reader, caller announce & busy reply"
+                                "Live thakle WhatsApp, SMS & Caller-er nam mukhe pore shonabe"
                             },
                             isLocked = isFreeTrial,
                             badge = {
@@ -544,60 +588,18 @@ internal fun ZoyaSettingsDetailPageHost(
                             }
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (isFreeTrial) {
-                                    ProLockedInlineBanner(
-                                        title = "Pro Subscription Required",
-                                        subtitle = "Notification Reader ও Auto-Reply শুধু Pro-তে চলবে।",
-                                        buttonLabel = "Unlock",
-                                        onClick = { onUnlockPro("Messages aur WhatsApp") },
-                                        modifier = Modifier.testTag("settings_control_locked_banner")
-                                    )
-                                }
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.alpha(if (isFreeTrial) 0.58f else 1f)
-                                ) {
-                                    SettingsToggleRow(
-                                        title = "Voice Notification & Caller Reader",
-                                        subtitle = "WhatsApp, SMS o Caller-er nam pore shonabe",
-                                        checked = notificationReaderEnabled,
-                                        isProFeature = true,
-                                        isLocked = isFreeTrial,
-                                        onLockedClick = { onUnlockPro("Voice Notification Reader") },
-                                        onCheckedChange = {
-                                            notificationReaderEnabled = it
-                                            prefs.edit().putBoolean("zoya_notif_reader_enabled", it).apply()
-                                        }
-                                    )
-                                    SettingsToggleRow(
-                                        title = "Smart Busy / Sleeping Auto-Reply",
-                                        subtitle = "Busy thakle message notification-e auto status bolbe",
-                                        checked = busyAutoReplyEnabled,
-                                        isProFeature = true,
-                                        isLocked = isFreeTrial,
-                                        onLockedClick = { onUnlockPro("Smart Busy Auto-Reply") },
-                                        onCheckedChange = {
-                                            busyAutoReplyEnabled = it
-                                            ZoyaCyberPowerManager.setAutoReplyBotMode(context, it, "")
-                                        }
-                                    )
-                                    SelectableSoftChip(
-                                        label = "Notification Reader Permission",
-                                        selected = (Settings.Secure.getString(
-                                            context.contentResolver,
-                                            "enabled_notification_listeners"
-                                        ) ?: "").contains(context.packageName),
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
+                                SettingsToggleRow(
+                                    title = "Voice Notification & Caller Reader",
+                                    subtitle = "WhatsApp, SMS o Caller-er nam pore shonabe",
+                                    checked = notificationReaderEnabled,
+                                    isProFeature = true,
+                                    isLocked = isFreeTrial,
+                                    onLockedClick = { onUnlockPro("Voice Notification Reader") },
+                                    onCheckedChange = {
+                                        notificationReaderEnabled = it
+                                        com.example.features.ZoyaSmartFeaturesManager.setVoiceNotificationReaderEnabled(context, it)
+                                    }
+                                )
                             }
                         }
 
@@ -1423,6 +1425,14 @@ internal fun ZoyaSettingsDetailPageHost(
                                 }
                             }
                         }
+                    }
+
+                    SettingsDetailPage.TOUCH_GUARD -> {
+                        TouchGuardPageContent(onOpenPermissions = onOpenAllPermissions)
+                    }
+
+                    SettingsDetailPage.REELS_AUTO_SCROLL -> {
+                        ReelsAutoScrollPageContent()
                     }
 
                     SettingsDetailPage.HUB -> Unit

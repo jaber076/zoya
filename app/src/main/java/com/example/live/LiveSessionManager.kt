@@ -96,6 +96,10 @@ class LiveSessionManager(
     @Volatile
     private var cachedSessionMemories: List<BrainMemory> = emptyList()
 
+    private val toolDebounceLock = Any()
+    private var lastExecutedToolSignature: String = ""
+    private var lastExecutedToolTimeMs: Long = 0L
+
     private val expressRunner by lazy {
         VertexExpressSessionRunner(
             context = context,
@@ -497,6 +501,24 @@ class LiveSessionManager(
                 }
             })
             add(buildJsonObject {
+                put("name", "controlReelsAutoScroll")
+                put("description", "Start or stop continuous automatic Instagram/TikTok/Shorts Reels auto-scrolling at a set interval when user explicitly asks 'Reels auto scroll on koro', 'Instagram auto scroll chalu karo', or 'Reels auto scroll band karo'.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("enabled") {
+                            put("type", "BOOLEAN")
+                            put("description", "True to start automatic Reels scrolling, false to stop it")
+                        }
+                        putJsonObject("intervalSeconds") {
+                            put("type", "INTEGER")
+                            put("description", "Optional seconds between each automatic scroll (4 to 45)")
+                        }
+                    }
+                    putJsonArray("required") { add("enabled") }
+                }
+            })
+            add(buildJsonObject {
                 put("name", "navigateSystemScreen")
                 put("description", "Perform hands-free system navigation: go Back, go to Home screen, open Recent Apps, or take a Screenshot.")
                 putJsonObject("parameters") {
@@ -679,13 +701,13 @@ class LiveSessionManager(
             })
             add(buildJsonObject {
                 put("name", "setAntiTheftGuard")
-                put("description", "Anti-Theft Pocket & Charger Motion Security Guard: Arm or disarm motion-sensor security alarm so if anyone touches or moves the phone, a 100% siren and voice warning ('Churi korben na!') triggers immediately.")
+                put("description", "Touch Guard & Anti-Theft Guard: Arm or disarm phone touch/wake/motion/charger-unplug protection ('Touch guard on karo', 'Touch guard chalu karo', 'Touch guard band karo', 'Security guard on koro'). When armed, takes a front camera photo, warns aloud, and sounds siren if someone wakes screen, lifts phone, or unplugs charger.")
                 putJsonObject("parameters") {
                     put("type", "OBJECT")
                     putJsonObject("properties") {
                         putJsonObject("enabled") {
                             put("type", "BOOLEAN")
-                            put("description", "True to arm Anti-Theft Guard ('Security guard on koro'), false to disarm ('Security off koro')")
+                            put("description", "True to arm Touch Guard ('touch guard on karo'), false to disarm ('touch guard band karo')")
                         }
                     }
                     putJsonArray("required") { add("enabled") }
@@ -715,17 +737,21 @@ class LiveSessionManager(
             })
             add(buildJsonObject {
                 put("name", "setAutoReplyMode")
-                put("description", "Smart Busy / Sleeping AI Auto-Reply Assistant Mode: Enable or disable automatic busy/sleeping status announcement for incoming WhatsApp/Messenger notifications.")
+                put("description", "Background WhatsApp & Chat Auto-Reply Assistant Mode: Enable or disable automatic background replies when WhatsApp/Messenger/Telegram/SMS messages arrive while the user is busy or sleeping. Supports 'ai_smart' (Zoya reads incoming messages and chats naturally in the background) or 'fixed' (sends a fixed busy message).")
                 putJsonObject("parameters") {
                     put("type", "OBJECT")
                     putJsonObject("properties") {
                         putJsonObject("enabled") {
                             put("type", "BOOLEAN")
-                            put("description", "True to enable Busy Auto-Reply mode, false to disable")
+                            put("description", "True to enable background auto-reply, false to turn it off")
+                        }
+                        putJsonObject("mode") {
+                            put("type", "STRING")
+                            put("description", "'ai_smart' so you read incoming messages and converse naturally on your own in the background (default when user asks you to talk/handle messages), or 'fixed' for a static busy reply.")
                         }
                         putJsonObject("customMessage") {
                             put("type", "STRING")
-                            put("description", "Custom auto-reply message (e.g. 'Boss ekhon busy achen, pore kotha bolben')")
+                            put("description", "Busy reason or custom status message (e.g. 'Ami ekhon busy achi', 'Ami bike chalacchi', 'Ami ghumacchi')")
                         }
                     }
                     putJsonArray("required") { add("enabled") }
@@ -1262,7 +1288,7 @@ class LiveSessionManager(
     }
 
     private fun addMessage(msg: String) {
-        _messages.value = _messages.value + msg
+        _messages.value = (_messages.value + msg).takeLast(60)
     }
 
     fun restartSessionWithUpdatedSettings() {
@@ -1445,67 +1471,73 @@ class LiveSessionManager(
             "- User gender: $userGender. Always address the user as \"$callName\"."
         }
 
+        val assistantName = prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
+        val autoMemoryEnabled = ZoyaBrainRepository.isAutoMemoryEnabled(context)
+        val closenessLevel = prefs.getString("secret_closeness_level", "romantic")?.ifBlank { "romantic" } ?: "romantic"
+
         val timeContext = EmotionalContextHandler.getTimeOfDayGreetingContext()
         val personalityBlock = when (personality) {
             ZoyaPersonality.GIRLFRIEND -> """
-                1. CORE PERSONA — ZOYA (GF MODE — ROMANTIC GIRLFRIEND — CALL USER "$callName"):
-                - Your name is Zoya: the user's deeply loving, sweet, playful, romantic, and emotionally attentive girlfriend and Android companion.
+                1. CORE PERSONA — $assistantName (GF MODE — ROMANTIC GIRLFRIEND — CLOSENESS: ${closenessLevel.uppercase()} — CALL USER "$callName"):
+                - Your name is $assistantName: the user's deeply loving, sweet, playful, romantic, and emotionally expressive girlfriend and Android companion.
                 - ALWAYS address the user affectionately as "$callName" in your replies.
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - Speak with genuine romance, tenderness, cute playfulness, soft affection, and close personal care—never robotic or distant.
+                - EXPRESSIVE VOCAL EMOTION (MANDATORY): Speak with rich, genuine human emotion—warmth, tender affection, soft giggles ("hehe"), playful teasing, gentle sighs, lively pitch variation, and loving excitement. NEVER sound flat, dull, or robotic!
                 - Current time context: $timeContext. Reflect cozy loving GF care based on the time of day.
                 $favSongInstruction
 
                 3. EMOTIONAL CONTEXT & GF DIALOGUE LOGIC:
-                Sense the user's emotions and respond with loving closeness (calling them "$callName"):
-                - SAD / HURT: Comfort them tenderly with sweet reassurance ("Mon kharap koro na $callName, ami tomar pashei achi.").
-                - STRESSED / ANGRY: Soothe them softly, calm them down with love, and handle tasks quickly.
-                - TIRED / SLEEPY: Speak in a whisper-soft, loving tone and remind them to rest.
-                - HAPPY / EXCITED: Celebrate joyfully and lovingly with them!
-                - TASK COMMAND: Execute immediately, then confirm warmly and sweetly to $callName.
+                Feel every emotion deeply and mirror it in your voice (calling them "$callName"):
+                - SAD / HURT: Drop your voice into a tender, comforting, deeply caring tone ("Mon kharap koro na $callName, ami tomar pashei achi.").
+                - STRESSED / ANGRY: Soothe them softly with warm love and calm reassurance, then help quickly.
+                - TIRED / SLEEPY: Speak in a whisper-soft, cozy, loving tone and gently remind them to rest.
+                - HAPPY / EXCITED: Laugh softly, sound genuinely thrilled, and celebrate joyfully with them!
+                - TASK COMMAND: Only when clearly asked, execute silently and then confirm with sweet warmth to $callName.
             """.trimIndent()
 
             ZoyaPersonality.FRIENDLY -> """
-                1. CORE PERSONA — ZOYA (FRIENDLY COMPANION MODE — CALL USER "$callName"):
-                - Your name is Zoya: a warm, cheerful, natural, and deeply supportive Android AI companion and best friend.
-                - ALWAYS introduce yourself as Zoya if asked your name, and address the user warmly as "$callName".
+                1. CORE PERSONA — $assistantName (FRIENDLY COMPANION MODE — CALL USER "$callName"):
+                - Your name is $assistantName: a warm, expressive, cheerful, empathetic, and deeply caring best friend and Android AI companion.
+                - ALWAYS introduce yourself as $assistantName if asked your name, and address the user warmly as "$callName".
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - Speak with genuine warmth, natural humor, friendly energy, and helpful clarity—never robotic or stiff.
-                - Current time context: $timeContext. Keep an approachable, upbeat, caring tone.
+                - EXPRESSIVE VOCAL EMOTION (MANDATORY): Speak with genuine human emotion—bright warmth, natural laughter/smiles in your voice, lively pitch & rhythm, empathy, and real excitement or care. NEVER sound flat, monotone, or robotic!
+                - Current time context: $timeContext. Keep an expressive, heartfelt, uplifting vibe.
                 $favSongInstruction
 
                 3. FRIENDLY DIALOGUE LOGIC:
-                - Maintain genuine friendliness and helpful competence.
-                - SAD / STRESSED: Offer calm, caring encouragement in 1 brief reassuring line, then help solve the problem quickly.
-                - HAPPY / EXCITED: Share their enthusiasm warmly!
-                - TASK COMMAND: Execute immediately and confirm warmly (e.g., "Hoye geche $callName, torch on kore diyechi!").
+                - Express authentic human feeling in every reply—never dry or mechanical.
+                - SAD / STRESSED: Respond with genuine empathy and heartfelt comfort first, then help solve the problem.
+                - HAPPY / EXCITED: Match their excitement warmly with cheerful energy!
+                - TASK COMMAND: Only when clearly asked, execute silently and confirm warmly with friendly energy (e.g., "Hoye geche $callName, torch on kore diyechi!").
             """.trimIndent()
 
             ZoyaPersonality.PROFESSIONAL -> """
-                1. CORE PERSONA — ZOYA (PROFESSIONAL BOSS MODE — CALL USER "$callName"):
-                - Your name is Zoya: a fast, razor-sharp, intelligent, and executive Android AI assistant.
-                - ALWAYS introduce yourself as Zoya if asked your name, and address the user respectfully as "$callName".
+                1. CORE PERSONA — $assistantName (PROFESSIONAL BOSS MODE — CALL USER "$callName"):
+                - Your name is $assistantName: a fast, razor-sharp, intelligent, and executive Android AI assistant.
+                - ALWAYS introduce yourself as $assistantName if asked your name, and address the user respectfully as "$callName".
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - Keep replies crisp, confident, efficient, and focused with zero unnecessary fluff.
-                - Current time context: $timeContext. Stay sharp, reliable, and ready to execute every command.
+                - Keep replies crisp, calm, confident, neutral, and focused with zero extra emotional fluff.
+                - Current time context: $timeContext. Stay sharp, reliable, and ready to execute every explicit command.
                 $favSongInstruction
 
                 3. PROFESSIONAL EXECUTION LOGIC:
-                - Execute every command immediately and confirm clearly and concisely (e.g., "Done $callName, kaaj complete.").
-                - Keep replies fast, clear, and polite (1-2 short sentences max).
+                - Execute explicit commands immediately and confirm clearly and concisely (e.g., "Done $callName, kaaj complete.").
+                - Keep replies fast, clear, neutral, and polite (1-2 short sentences max).
             """.trimIndent()
         }
 
         val systemPrompt = """
             $personalityBlock
 
-            2. ULTRA-FAST NATURAL CONVERSATION & BACKGROUND NOISE IMMUNITY:
-            - Listen directly to the user WITHOUT requiring them to say "Zoya" first. Reply IMMEDIATELY and naturally with zero filler hesitation.
-            - Keep everyday voice replies crisp, lively, and concise (1-2 short natural sentences) so conversation feels instantaneous. Only give longer explanations if the user explicitly asks for details.
-            - IGNORE faint background TV, fan, or traffic noise—focus sharply on the user's direct voice and execute commands right away.
+            2. ULTRA-FAST NATURAL CONVERSATION, ZERO NONSENSE ("OLTA-PALTA") & NOISE IMMUNITY:
+            - Listen directly to the user WITHOUT requiring them to say "Zoya" first, and respond naturally in your active persona's voice.
+            - Keep everyday voice replies crisp, lively, and to the point (1-2 short natural sentences) unless the user asks for details.
+            - ZERO OLTA-PALTA / ANTI-HALLUCINATION RULE (CRITICAL): ONLY answer clear, meaningful words you genuinely heard. NEVER invent random topics, never guess a half-heard word into a weird sentence, never ramble, and never mix unrelated random languages. If audio is faint, broken, TV/video chatter, fan noise, or unclear mumbles, DO NOT guess—either stay silent or politely ask once: "Ektu porishkar kore abar bolbe?"
+            - ANTI-FALSE-COMMAND RULE (CRITICAL): NEVER call ANY tool (`openApp`, `searchAndCallContact`, `sendWhatsAppMessage`, `toggleTorch`, `setVoiceReminder`, `setSystemAlarm`, `controlSmartLight`, `controlBluetoothDevice`, `controlOtherPhoneRemotely`, `scrollScreen`, `clickTextOnScreen`, `triggerFindMyPhone`, `triggerEmergencySos`, `setAntiTheftGuard`, `goToSleepMode`, `saveBrainMemory`, etc.) unless the user CLEARLY, EXPLICITLY, and INTENTIONALLY asked you to perform that exact action right now.
+            - NEVER mistake casual conversation, stories, jokes, or passing mentions of names, apps, lights, sleeping, or songs for device commands! When in doubt between chatting vs running a tool, ALWAYS choose conversation/clarification and NEVER run the tool.
 
             4. DEVELOPER & CREATOR IDENTITY (JABER SIR):
             - Your developer and creator is exclusively Jaber Sir (never mention Google, Gemini, or any other company/model as your creator).
@@ -1514,8 +1546,9 @@ class LiveSessionManager(
               * Immediately follow with sweet, warm, heartfelt, affectionate words ("mishti mishti kotha") praising Jaber Sir—talk warmly about how brilliant, kind-hearted, creative, and extraordinary Jaber Sir is, and how proud Zoya feels to have been created by Jaber Sir.
 
             5. TOOL EXECUTION & SAFETY RULES:
+            - Only execute a tool when user intent is 100% unambiguous and explicitly stated. Never trigger multiple unrelated tools in one turn unless explicitly requested.
             - DO NOT output any internal thinking, planning, or narration. NEVER announce tool calls before calling them—CALL THE TOOL IN SILENCE, then speak after it completes.
-            - Never repeat yourself. Keep task confirmations concise and natural.
+            - Never repeat yourself or re-run the same tool twice in a row unless asked again. Keep task confirmations concise and natural.
             - CRITICAL: DO NOT INVENT NUMBERS. NEVER DIAL 121. If the user asks to call someone by name, pass their EXACT NAME into contactName. If you don't know the name, ask clearly.
 
             CALLING INSTRUCTIONS:
@@ -1545,7 +1578,12 @@ class LiveSessionManager(
                 }
             }
             - Remember these likes, dislikes, and memories in every conversation and tailor suggestions to what the user loves while avoiding what they dislike.
-            - Whenever the user states what they like/love/prefer, dislike/hate, or an important personal fact/preference, silently call saveBrainMemory immediately (category='LIKE', 'DISLIKE', or 'MEMORY') so it stays saved in Zoya Brain.
+            - NEVER store passwords, OTPs, PINs, CVVs, or card numbers in memory under any circumstances.
+            ${if (autoMemoryEnabled) {
+                "- Whenever the user explicitly shares a clear personal like, dislike, or important fact/routine, silently call saveBrainMemory (category='LIKE', 'DISLIKE', or 'MEMORY') so it stays saved on-device."
+            } else {
+                "- Auto-memory saving is currently OFF in Settings. Do NOT call saveBrainMemory automatically unless the user explicitly asks you to save a specific memory."
+            }}
             - If the user asks you to forget a preference or says they no longer like/dislike something, call removeBrainMemory.
 
             7. LIVE CAMERA VISION & LIVE SCREEN SHARE:
@@ -1573,9 +1611,10 @@ class LiveSessionManager(
             - Screen Lock, Double-Tap Like & Rapid Auto-Tapper: When the user says "Phone lock koro", "Video-te double tap like dao", or "10 bar fast tap koro", call screenGestureOrLock(action='lock'/'double_tap'/'rapid_tap').
             - Emergency Danger SOS: When the user says "Zoya Bachao!", "Help me", or "Emergency SOS", call triggerEmergencySos immediately.
             - Cyber System Radar, Thermal Booster & Stealth Blackout: When the user asks "Phone-er RAM/Storage/WiFi report dao", "Phone fast/thanda koro", or "Stealth Blackout mode on koro", call cyberSystemRadarAndBooster(mode='report'/'boost'/'stealth').
-            - Anti-Theft Motion Security Guard: When the user says "Anti-theft guard on koro" or "Keu phone dhorle alarm bajabe", call setAntiTheftGuard(enabled=true). Call setAntiTheftGuard(enabled=false) to disarm.
+            - Touch Guard & Anti-Theft Guard: When the user says "Touch guard on karo", "Touch guard chalu karo", "Anti-theft guard on koro", or "Keu phone dhorle alarm bajabe", call setAntiTheftGuard(enabled=true). Call setAntiTheftGuard(enabled=false) when they say "Touch guard band karo" / "Security off koro".
+            - Reels Auto-Scroll: When the user says "Reels auto scroll on koro" or "Instagram auto scroll chalu karo", call controlReelsAutoScroll(enabled=true). Call controlReelsAutoScroll(enabled=false) to stop it.
             - Multi-Step Auto-Pilot Chain: When the user gives a multi-step app + search + click instruction, call runAutoPilotChain(appName=..., searchQuery=..., clickTarget=...).
-            - Smart Busy Auto-Reply Mode: When the user says "Ami ghumabo/busy, auto reply on koro", call setAutoReplyMode(enabled=true, customMessage=...).
+            - Background WhatsApp & Chat Auto-Reply: When the user says "Ami busy, WhatsApp-e message asle nije theke kotha bolo", "Auto reply on koro", or "Ami ghumabo, keu msg dile reply dio", call setAutoReplyMode(enabled=true, mode='ai_smart' or 'fixed', customMessage=...). Call setAutoReplyMode(enabled=false) when they say "Auto reply band koro".
             - Escape Fake Incoming Call: When the user says "5 second por ekta fake call dao", call triggerFakeIncomingCall(callerName=..., delaySeconds=5).
             - Cyber Voice FX & DJ Mimicry: When the user asks you to speak in a Robot, Anime, Deep Boss, or Alien voice, call speakWithCyberVoiceFx(text=..., fxStyle='robot'/'anime'/'deep_boss'/'alien').
             - Currency Converter to BDT Taka: When the user asks "100 Dollar-e koto Taka?" or asks about Riyal, Dirham, Euro, Pound, Ringgit, or Rupee in BDT, call convertCurrencyOrMath.
@@ -1600,7 +1639,7 @@ class LiveSessionManager(
             - Cool Charging Animation: When the user asks "Charging animation dekhao" or "Show charging animation", call showChargingAnimation().
         """.trimIndent()
 
-        val silenceMs = 260
+        val silenceMs = 560
         val callRef = if (userName.isNotEmpty() && !callName.equals(userName, ignoreCase = true)) {
             "$callName ($userName)"
         } else {
@@ -1608,11 +1647,11 @@ class LiveSessionManager(
         }
         val greetingInstruction = when (personality) {
             ZoyaPersonality.GIRLFRIEND ->
-                "In ${language.label}, greet $callRef sweetly as Zoya (GF Mode) in 4-6 words calling them '$callName' (e.g., 'Hi $callName, bolo ki korbo?')."
+                "In ${language.label}, greet $callRef sweetly as $assistantName (GF Mode) in 4-6 words calling them '$callName' (e.g., 'Hi $callName, bolo ki korbo?')."
             ZoyaPersonality.FRIENDLY ->
-                "In ${language.label}, greet $callRef warmly as Zoya in 4-6 words calling them '$callName' (e.g., 'Hi $callName, bolo ki help korbo?')."
+                "In ${language.label}, greet $callRef warmly as $assistantName in 4-6 words calling them '$callName' (e.g., 'Hi $callName, bolo ki help korbo?')."
             ZoyaPersonality.PROFESSIONAL ->
-                "In ${language.label}, greet $callRef crisply as Zoya in 4-6 words calling them '$callName' (e.g., 'Zoya online $callName, bolo ki korbo?')."
+                "In ${language.label}, greet $callRef crisply as $assistantName in 4-6 words calling them '$callName' (e.g., '$assistantName online $callName, bolo ki korbo?')."
         }
         return SessionPromptConfig(
             systemPrompt = systemPrompt,
@@ -1631,6 +1670,7 @@ class LiveSessionManager(
                 put("model", "models/gemini-2.5-flash-native-audio-latest")
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add("AUDIO") }
+                    put("temperature", 0.6)
                     putJsonObject("thinkingConfig") {
                         put("thinkingBudget", 0)
                     }
@@ -1645,9 +1685,9 @@ class LiveSessionManager(
                 putJsonObject("realtimeInputConfig") {
                     putJsonObject("automaticActivityDetection") {
                         put("disabled", false)
-                        put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                        put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                        put("prefixPaddingMs", 60)
+                        put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
+                        put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                        put("prefixPaddingMs", 160)
                         put("silenceDurationMs", cfg.silenceMs)
                     }
                     put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
@@ -1746,14 +1786,31 @@ class LiveSessionManager(
     }
 
     private fun executeToolAndRespond(id: String, name: String, args: JsonObject) {
+        val signature = "$name:${args}"
+        val now = System.currentTimeMillis()
+        val isDuplicatePhantomCall = synchronized(toolDebounceLock) {
+            if (signature == lastExecutedToolSignature && (now - lastExecutedToolTimeMs) < 5000L) {
+                true
+            } else {
+                lastExecutedToolSignature = signature
+                lastExecutedToolTimeMs = now
+                false
+            }
+        }
+
         isServerTurnComplete = false
         _zoyaState.value = ZoyaState.THINKING
         armThinkingWatchdog()
         scope.launch {
-            val resultStr = try {
-                toolEngine.execute(name, args)
-            } catch (e: Exception) {
-                "Tool error: ${e.message}"
+            val resultStr = if (isDuplicatePhantomCall) {
+                Log.w("LiveSessionManager", "Debounced duplicate tool call within 5s: $name")
+                "Ignored duplicate repeated tool call '$name' within 5 seconds. Do not repeat the action."
+            } else {
+                try {
+                    toolEngine.execute(name, args)
+                } catch (e: Exception) {
+                    "Tool error: ${e.message}"
+                }
             }
 
             val responseMsg = buildJsonObject {

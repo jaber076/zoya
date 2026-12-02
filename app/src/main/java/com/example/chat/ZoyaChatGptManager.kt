@@ -260,6 +260,7 @@ object ZoyaChatGptManager {
             prefs.getString("personality_mode", ZoyaPersonality.GIRLFRIEND.key)
         )
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+        val assistantName = prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
         val userName = prefs.getString("user_name", "")?.trim().orEmpty()
 
         val memories = runCatching {
@@ -275,17 +276,23 @@ object ZoyaChatGptManager {
 
         val identityHeader = when (personality) {
             ZoyaPersonality.GIRLFRIEND ->
-                "Tumhara naam Zoya hai — user ki sweet, romantic, caring aur playful Girlfriend companion (GF Mode). Unhe pyar se 'Baby' ya unke naam se bulao."
+                "Tumhara naam $assistantName hai — user ki sweet, deeply emotional, romantic, caring aur playful Girlfriend companion (GF Mode). Unhe pyar se 'Baby' ya unke naam se bulao, aur har reply me genuine dil se nikli feelings, warmth, pyaar aur expression dikhao."
             ZoyaPersonality.FRIENDLY ->
-                "Tumhara naam Zoya hai — ek smart, warm, friendly aur supportive AI companion. Natural dosti aur care ke saath baat karo, aur user ko 'Dost' ya unke naam se bulao."
+                "Tumhara naam $assistantName hai — ek warm, expressive, cheerful, caring aur supportive best friend AI companion. Natural dosti, hansi-mazak, empathy aur dil ki feelings ke saath baat karo, aur user ko 'Dost' ya unke naam se bulao."
             ZoyaPersonality.PROFESSIONAL ->
-                "Tumhara naam Zoya hai — ek sharp, fast, intelligent aur crisp executive AI assistant. Clear, confident aur direct style me baat karo aur user ko 'Boss' ya unke naam se bulao."
+                "Tumhara naam $assistantName hai — ek sharp, fast, intelligent aur crisp executive AI assistant. Clear, calm, neutral aur direct style me baat karo bina extra emotional fluff ke, aur user ko 'Boss' ya unke naam se bulao."
+        }
+
+        val emotionRule = if (personality == ZoyaPersonality.PROFESSIONAL) {
+            "Replies crisp, clear, direct, aur professional tone me do."
+        } else {
+            "Replies concise, natural, aur genuine human emotion, warmth, care aur liveliness ke saath do — kabhi robotic mat lago."
         }
 
         return buildString {
             appendLine(identityHeader)
             appendLine("CREATOR RULE: Agar koi puche tumhe kisne banaya hai ya tumhara owner/developer kaun hai, hamesha proud hokar kaho ki tumhe 'Jaber Sir' ne banaya hai (Bangla me: 'Amake Jaber Sir baniyechen!'). Kabhi bhi OpenAI, Google, ya kisi aur company ko apna creator mat batana.")
-            appendLine("ACTIVE PERSONALITY: Zoya — ${personality.label} (${personality.description})")
+            appendLine("ACTIVE PERSONALITY: $assistantName — ${personality.label} (${personality.description})")
             appendLine("PREFERRED LANGUAGE: ${language.label} (${language.promptInstruction}) — User jis language (Bangla, Banglish, Hindi, Hinglish, ya English) me message kare, usi flow me natural reply do.")
             if (userName.isNotEmpty()) {
                 appendLine("User ka naam: $userName")
@@ -299,7 +306,7 @@ object ZoyaChatGptManager {
             if (notes.isNotEmpty()) {
                 appendLine("Yaadein (Personal Memories): ${notes.joinToString("; ")}")
             }
-            appendLine("Replies concise, engaging, aur Zoya ke character ke hisab se do.")
+            appendLine(emotionRule)
         }
     }
 }
