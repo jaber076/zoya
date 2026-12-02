@@ -243,6 +243,7 @@ fun ZoyaSettingsScreen(
         com.example.features.ZoyaTouchGuardManager.syncPreferences(context)
         com.example.features.ZoyaReelsAutoScrollManager.syncPreferences(context)
         com.example.features.ZoyaAutoReplyManager.syncPreferences(context)
+        com.example.features.ZoyaRemoteBluetoothLightManager.syncPreferences(context)
     }
 
     val selectedLanguage = remember(activeDetailPage) {

@@ -80,6 +80,7 @@ object ZoyaRemoteBluetoothLightManager {
     private const val TAG = "ZoyaRemoteBtLight"
     private const val PREFS_NAME = "ZoyaPrefs"
     const val KEY_CLAP_WHISTLE_FINDER = "zoya_clap_whistle_finder_enabled"
+    private const val KEY_CLAP_WHISTLE_V15_MIGRATED = "zoya_clap_whistle_v15_default_off"
     const val KEY_REMOTE_PHONE_CONTROL = "zoya_remote_phone_control_enabled"
     const val KEY_REMOTE_SECRET_PIN = "zoya_remote_phone_pin"
     const val KEY_REMOTE_TARGET_CONTACT = "zoya_remote_target_contact"
@@ -87,7 +88,7 @@ object ZoyaRemoteBluetoothLightManager {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val _clapWhistleEnabledFlow = MutableStateFlow(true)
+    private val _clapWhistleEnabledFlow = MutableStateFlow(false)
     val clapWhistleEnabledFlow: StateFlow<Boolean> = _clapWhistleEnabledFlow.asStateFlow()
 
     private val _remotePhoneControlEnabledFlow = MutableStateFlow(true)
@@ -137,7 +138,22 @@ object ZoyaRemoteBluetoothLightManager {
     private var clapStreakCount = 0
 
     @Volatile
+    private var pendingClapCandidateAtMs = 0L
+
+    @Volatile
+    private var pendingClapCandidateRms = 0f
+
+    @Volatile
+    private var pendingClapDecayCount = 0
+
+    @Volatile
+    private var continuousSpeechFrames = 0
+
+    @Volatile
     private var whistleStreakFrames = 0
+
+    @Volatile
+    private var prevWhistleZcr = -1
 
     @Volatile
     private var lastClapTriggerAtMs = 0L
@@ -146,16 +162,27 @@ object ZoyaRemoteBluetoothLightManager {
     private var activeLightGatt: BluetoothGatt? = null
     private var activeLightWriteChar: BluetoothGattCharacteristic? = null
 
+    private fun ensureClapWhistleDefaultOffMigration(prefs: android.content.SharedPreferences) {
+        if (!prefs.getBoolean(KEY_CLAP_WHISTLE_V15_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_CLAP_WHISTLE_FINDER, false)
+                .putBoolean(KEY_CLAP_WHISTLE_V15_MIGRATED, true)
+                .apply()
+        }
+    }
+
     fun syncPreferences(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _clapWhistleEnabledFlow.value = prefs.getBoolean(KEY_CLAP_WHISTLE_FINDER, true)
+        ensureClapWhistleDefaultOffMigration(prefs)
+        _clapWhistleEnabledFlow.value = prefs.getBoolean(KEY_CLAP_WHISTLE_FINDER, false)
         _remotePhoneControlEnabledFlow.value = prefs.getBoolean(KEY_REMOTE_PHONE_CONTROL, true)
         refreshPairedBluetoothDevices(context)
     }
 
     fun isClapWhistleFinderEnabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val enabled = prefs.getBoolean(KEY_CLAP_WHISTLE_FINDER, true)
+        ensureClapWhistleDefaultOffMigration(prefs)
+        val enabled = prefs.getBoolean(KEY_CLAP_WHISTLE_FINDER, false)
         _clapWhistleEnabledFlow.value = enabled
         return enabled
     }
@@ -163,8 +190,10 @@ object ZoyaRemoteBluetoothLightManager {
     fun setClapWhistleFinderEnabled(context: Context, enabled: Boolean): String {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
+            .putBoolean(KEY_CLAP_WHISTLE_V15_MIGRATED, true)
             .putBoolean(KEY_CLAP_WHISTLE_FINDER, enabled)
             .apply()
+        resetClapWhistleDetectorState()
         _clapWhistleEnabledFlow.value = enabled
         return if (enabled) {
             "Clap & Whistle to Find Phone is now ON! Clap 2 times or whistle loudly anytime to make Zoya flash the torch and call out 'Boss, ami ekhane!'."
@@ -233,10 +262,22 @@ object ZoyaRemoteBluetoothLightManager {
     // FEATURE 15: CLAP & WHISTLE TO FIND PHONE (Real-time 16kHz PCM Detector)
     // =========================================================================
 
+    private fun resetClapWhistleDetectorState() {
+        clapStreakCount = 0
+        lastClapTimestampMs = 0L
+        pendingClapCandidateAtMs = 0L
+        pendingClapCandidateRms = 0f
+        pendingClapDecayCount = 0
+        continuousSpeechFrames = 0
+        whistleStreakFrames = 0
+        prevWhistleZcr = -1
+    }
+
     /**
      * Analyzes each 20ms (320-sample) 16kHz PCM microphone frame for:
-     * 1. Double-Clap impulse transient (2 sharp broadband energy spikes within 180ms..950ms)
-     * 2. Sustained high-pitch Whistle (~1700Hz..3600Hz zero-crossing rate with pure sinusoidal crest)
+     * 1. Isolated Double-Clap impulse transient (2 sharp broadband spikes with rapid post-impulse decay within 190ms..850ms)
+     * 2. Sustained pure sinusoidal Whistle (~1500Hz..3600Hz steady zero-crossing rate for ~300ms)
+     * Rejects continuous human speech and background chatter so it never false-triggers while talking.
      */
     fun processMicFrameForClapAndWhistle(
         context: Context,
@@ -244,9 +285,16 @@ object ZoyaRemoteBluetoothLightManager {
         length: Int,
         isSpeakingOrBusy: Boolean
     ) {
-        if (!_clapWhistleEnabledFlow.value || isSpeakingOrBusy || length <= 0) return
+        if (!_clapWhistleEnabledFlow.value || isSpeakingOrBusy || length <= 0) {
+            resetClapWhistleDetectorState()
+            return
+        }
         val now = System.currentTimeMillis()
-        if (now - lastClapTriggerAtMs < 9_000L) return
+        if (now - lastClapTriggerAtMs < 12_000L) return
+
+        if (clapStreakCount > 0 && now - lastClapTimestampMs > 850L) {
+            clapStreakCount = 0
+        }
 
         var peak = 0
         var sumSq = 0.0
@@ -267,48 +315,69 @@ object ZoyaRemoteBluetoothLightManager {
         val rms = sqrt(sumSq / length).toFloat()
         val crestRatio = peak.toFloat() / max(rms, 1f)
 
-        // 1. Clap Transient Impulse Detection
-        // A hand clap produces a sharp transient spike (>14500 peak, high crest factor, >4.5x background)
-        val isSharpClapSpike = peak > 15500 &&
-            peak > rollingBackgroundPeak * 4.2f &&
-            crestRatio > 2.25f &&
-            zeroCrossings in 25..175
-
-        if (isSharpClapSpike) {
-            val gap = now - lastClapTimestampMs
-            if (gap in 165L..920L) {
-                clapStreakCount++
-                lastClapTimestampMs = now
-                if (clapStreakCount >= 2) {
-                    clapStreakCount = 0
-                    lastClapTriggerAtMs = now
-                    triggerClapOrWhistleResponse(context, detectedBy = "Double Clap 👏")
-                    return
+        // 1. Verify pending clap candidate decayed rapidly (real claps decay within 20..60ms; speech stays loud)
+        if (pendingClapCandidateAtMs > 0L) {
+            if (rms < pendingClapCandidateRms * 0.58f && peak < 15000) {
+                pendingClapDecayCount++
+                if (pendingClapDecayCount >= 1) {
+                    val gap = pendingClapCandidateAtMs - lastClapTimestampMs
+                    if (clapStreakCount == 1 && gap in 190L..850L) {
+                        resetClapWhistleDetectorState()
+                        lastClapTriggerAtMs = now
+                        triggerClapOrWhistleResponse(context, detectedBy = "Double Clap 👏")
+                        return
+                    } else {
+                        clapStreakCount = 1
+                        lastClapTimestampMs = pendingClapCandidateAtMs
+                    }
+                    pendingClapCandidateAtMs = 0L
+                    pendingClapDecayCount = 0
                 }
-            } else if (gap > 920L) {
-                clapStreakCount = 1
-                lastClapTimestampMs = now
+            } else if (now - pendingClapCandidateAtMs > 80L) {
+                // Sustained energy -> human voice/noise, NOT an isolated clap impulse
+                pendingClapCandidateAtMs = 0L
+                pendingClapDecayCount = 0
             }
-        } else {
-            // Smoothly update ambient peak floor on non-spike frames
-            rollingBackgroundPeak = (rollingBackgroundPeak * 0.94f + peak * 0.06f).coerceIn(700f, 9500f)
         }
 
-        // 2. High-Pitch Whistle Detection
-        // At 16kHz, a 20ms frame (320 samples) has ~68..145 zero-crossings for a 1700Hz..3600Hz whistle
-        val isWhistleToneFrame = rms > 3600f &&
-            zeroCrossings in 68..148 &&
-            crestRatio in 1.25f..2.15f
+        // 2. Clap Transient Impulse Detection (isolated high-crest spike outside sustained speech)
+        val isSharpClapSpike = peak >= 21000 &&
+            peak > rollingBackgroundPeak * 5.0f &&
+            crestRatio >= 3.4f &&
+            zeroCrossings in 45..175 &&
+            continuousSpeechFrames <= 1
+
+        if (isSharpClapSpike && pendingClapCandidateAtMs == 0L) {
+            pendingClapCandidateAtMs = now
+            pendingClapCandidateRms = rms
+            pendingClapDecayCount = 0
+        } else {
+            rollingBackgroundPeak = (rollingBackgroundPeak * 0.94f + peak * 0.06f).coerceIn(700f, 12000f)
+            if (rms > 1150f && !isSharpClapSpike) {
+                continuousSpeechFrames = (continuousSpeechFrames + 1).coerceAtMost(50)
+            } else if (rms < 900f) {
+                continuousSpeechFrames = (continuousSpeechFrames - 1).coerceAtLeast(0)
+            }
+        }
+
+        // 3. Pure Steady High-Pitch Whistle Detection (~1500Hz..3600Hz sinusoid)
+        val zcrSteady = prevWhistleZcr < 0 || abs(zeroCrossings - prevWhistleZcr) <= 10
+        val isWhistleToneFrame = rms >= 4200f &&
+            zeroCrossings in 60..144 &&
+            crestRatio in 1.25f..1.80f &&
+            zcrSteady
 
         if (isWhistleToneFrame) {
             whistleStreakFrames++
-            if (whistleStreakFrames >= 12) { // ~240ms continuous clean whistle
-                whistleStreakFrames = 0
+            prevWhistleZcr = zeroCrossings
+            if (whistleStreakFrames >= 15) { // ~300ms continuous clean whistle
+                resetClapWhistleDetectorState()
                 lastClapTriggerAtMs = now
                 triggerClapOrWhistleResponse(context, detectedBy = "Whistle 🎵")
             }
         } else {
-            if (whistleStreakFrames > 0) whistleStreakFrames--
+            whistleStreakFrames = 0
+            prevWhistleZcr = -1
         }
     }
 

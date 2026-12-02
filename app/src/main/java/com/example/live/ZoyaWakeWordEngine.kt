@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -101,11 +102,15 @@ class ZoyaWakeWordEngine(
         private val wakePatterns: List<Pair<String, String>> = listOf(
             // --- Wake up Zoya variants (check before Hey Zoya) ---
             "wake up zoya" to "Wake up Zoya",
+            "wake up zoyaa" to "Wake up Zoya",
             "wakeup zoya" to "Wake up Zoya",
+            "weak up zoya" to "Wake up Zoya",
+            "weak up joya" to "Wake up Zoya",
             "wake up joya" to "Wake up Zoya",
             "wakeup joya" to "Wake up Zoya",
             "wake up zoia" to "Wake up Zoya",
             "wake up zoiya" to "Wake up Zoya",
+            "wake up joia" to "Wake up Zoya",
             "wake up soya" to "Wake up Zoya",
             "wake up so ya" to "Wake up Zoya",
             "wake up saw ya" to "Wake up Zoya",
@@ -135,10 +140,16 @@ class ZoyaWakeWordEngine(
             "ওয়েক আপ জয়া" to "Wake up Zoya",
             "ওয়েক আপ জয়া" to "Wake up Zoya",
             "ওয়েক আপ জয়া" to "Wake up Zoya",
+            "ওয়েক আপ যোয়া" to "Wake up Zoya",
+            "ওয়েক আপ যোয়া" to "Wake up Zoya",
+            "ওয়েক আপ জোয়া" to "Wake up Zoya",
+            "ওয়েক আপ জোয়া" to "Wake up Zoya",
             "জেগে ওঠো জয়া" to "Wake up Zoya",
             "জেগে ওঠো জয়া" to "Wake up Zoya",
+            "জেগে ওঠো যোয়া" to "Wake up Zoya",
             "জাগো জয়া" to "Wake up Zoya",
             "জাগো জয়া" to "Wake up Zoya",
+            "জাগো যোয়া" to "Wake up Zoya",
             "वेक अप जोया" to "Wake up Zoya",
             "वेक अप ज़ोया" to "Wake up Zoya",
             "जागो जोया" to "Wake up Zoya",
@@ -189,6 +200,10 @@ class ZoyaWakeWordEngine(
             "ezoya" to "Hey Zoya",
             "হেই জয়া" to "Hey Zoya",
             "হেই জয়া" to "Hey Zoya",
+            "হেই যোয়া" to "Hey Zoya",
+            "হেই যোয়া" to "Hey Zoya",
+            "হেই জোয়া" to "Hey Zoya",
+            "হেই জোয়া" to "Hey Zoya",
             "হে জয়া" to "Hey Zoya",
             "হে জয়া" to "Hey Zoya",
             "হে যোয়া" to "Hey Zoya",
@@ -263,7 +278,8 @@ class ZoyaWakeWordEngine(
         )
 
         private val wakePrefixTokens = setOf(
-            "wake", "wakeup", "woke", "makeup", "backup", "pick", "take", "break", "jago", "jege"
+            "wake", "wakeup", "weak", "woke", "makeup", "backup", "pick", "take", "break",
+            "jago", "jege", "ওয়েক", "ওয়েক", "জেগে", "জাগো"
         )
         private val greetingPrefixTokens = setOf(
             "hey", "he", "hay", "hai", "hi", "ok", "okay", "o", "ei", "ey", "aye", "a", "eh", "oh", "oi", "oye",
@@ -405,11 +421,21 @@ class ZoyaWakeWordEngine(
 
     private var audioRecord: AudioRecord? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
     private var captureThread: Thread? = null
     private var verifyScope: CoroutineScope? = null
 
     @Volatile
     private var lastVerificationAtMs = 0L
+
+    @Volatile
+    private var pendingVerifyPcm: ByteArray? = null
+
+    @Volatile
+    private var cachedEndpointKey: String = ""
+
+    @Volatile
+    private var cachedEndpointMode: String = "" // "gemini" or "vertex"
 
     fun startListening() {
         if (!isEnabled(context)) {
@@ -446,6 +472,7 @@ class ZoyaWakeWordEngine(
     fun stopListeningSync() {
         shouldBeListening.set(false)
         _isListeningFlow.value = false
+        pendingVerifyPcm = null
         try {
             verifyScope?.cancel()
         } catch (_: Exception) {}
@@ -468,6 +495,8 @@ class ZoyaWakeWordEngine(
         synchronized(micLock) {
             try { noiseSuppressor?.release() } catch (_: Exception) {}
             noiseSuppressor = null
+            try { gainControl?.release() } catch (_: Exception) {}
+            gainControl = null
             try { audioRecord?.release() } catch (_: Exception) {}
             audioRecord = null
         }
@@ -492,11 +521,17 @@ class ZoyaWakeWordEngine(
             appCtx
         }
 
-        val record = buildSilentAudioRecord(captureCtx, MediaRecorder.AudioSource.VOICE_RECOGNITION, bufBytes)
-            ?: buildSilentAudioRecord(captureCtx, MediaRecorder.AudioSource.MIC, bufBytes)
+        var record: AudioRecord? = null
+        for (attempt in 0..2) {
+            if (!shouldBeListening.get()) return
+            record = buildSilentAudioRecord(captureCtx, MediaRecorder.AudioSource.VOICE_RECOGNITION, bufBytes)
+                ?: buildSilentAudioRecord(captureCtx, MediaRecorder.AudioSource.MIC, bufBytes)
+            if (record != null) break
+            try { Thread.sleep(360L) } catch (_: InterruptedException) { return }
+        }
 
         if (record == null) {
-            Log.e(TAG, "Silent AudioRecord failed to initialize; wake-word standby inactive.")
+            Log.e(TAG, "Silent AudioRecord failed to initialize after retries; wake-word standby inactive.")
             shouldBeListening.set(false)
             _isListeningFlow.value = false
             return
@@ -512,6 +547,9 @@ class ZoyaWakeWordEngine(
                 if (NoiseSuppressor.isAvailable()) {
                     noiseSuppressor = NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
                 }
+                if (AutomaticGainControl.isAvailable()) {
+                    gainControl = AutomaticGainControl.create(record.audioSessionId)?.apply { enabled = true }
+                }
             } catch (_: Exception) {}
             try {
                 record.startRecording()
@@ -526,13 +564,14 @@ class ZoyaWakeWordEngine(
         }
 
         _isListeningFlow.value = true
-        Log.i(TAG, "Zero-beep Silent VAD Wake-Word listener started (no SpeechRecognizer loop).")
+        Log.i(TAG, "Zero-beep Silent VAD Wake-Word listener started (AGC + NoiseSuppressor).")
 
         val processor = MicrophoneAudioProcessor(
             sampleRate = SAMPLE_RATE,
             frameSize = FRAME_SAMPLES,
-            preRollFramesCount = 22, // 440ms pre-roll keeps leading "Hey" crisp and unclipped
-            speechHangoverMs = 280L
+            preRollFramesCount = 22, // 440ms pre-roll keeps leading "Hey"/"Wake" crisp and unclipped
+            speechHangoverMs = 450L, // Keeps "Wake up ... Zoya" together even with a slight breath pause
+            minOnsetFrames = 2
         )
 
         captureThread = thread(start = true, name = "ZoyaSilentWakeVad") {
@@ -578,7 +617,7 @@ class ZoyaWakeWordEngine(
                         totalCapturedFrames = 0
                     }
 
-                    if (vadOut.speechRms >= 135.0) {
+                    if (vadOut.speechRms >= 85.0) {
                         genuineSpeechFrames++
                     }
 
@@ -587,10 +626,10 @@ class ZoyaWakeWordEngine(
                         totalCapturedFrames++
                     }
 
-                    // Cap single wake utterance check at ~2.5s (125 frames) so continuous room chatter finishes quickly
-                    if (totalCapturedFrames >= 125) {
+                    // Cap single wake utterance check at ~2.6s (130 frames) so continuous chatter verifies promptly
+                    if (totalCapturedFrames >= 130) {
                         val wavBytes = utteranceBytes.toByteArray()
-                        val validSpeech = genuineSpeechFrames >= 10
+                        val validSpeech = genuineSpeechFrames >= 5
                         utteranceBytes.reset()
                         inUtterance = false
                         genuineSpeechFrames = 0
@@ -601,9 +640,9 @@ class ZoyaWakeWordEngine(
                         }
                     }
                 } else if (inUtterance) {
-                    // Utterance ended naturally after 280ms silence hangover
+                    // Utterance ended naturally after 450ms silence hangover
                     val wavBytes = utteranceBytes.toByteArray()
-                    val validSpeech = genuineSpeechFrames >= 9 && wavBytes.size >= 11_000
+                    val validSpeech = genuineSpeechFrames >= 4 && wavBytes.size >= 8_000
                     utteranceBytes.reset()
                     inUtterance = false
                     genuineSpeechFrames = 0
@@ -653,8 +692,16 @@ class ZoyaWakeWordEngine(
     private fun dispatchSilentWakeVerification(appCtx: Context, pcmBytes: ByteArray) {
         if (!shouldBeListening.get()) return
         val now = System.currentTimeMillis()
-        if (now - lastVerificationAtMs < 1100L) return
-        if (!isVerifyingUtterance.compareAndSet(false, true)) return
+        if (!isVerifyingUtterance.compareAndSet(false, true)) {
+            // Queue the latest speech clip instead of dropping "Wake up Zoya" spoken right after a noise burst
+            pendingVerifyPcm = pcmBytes
+            return
+        }
+        if (now - lastVerificationAtMs < 350L) {
+            isVerifyingUtterance.set(false)
+            pendingVerifyPcm = pcmBytes
+            return
+        }
         lastVerificationAtMs = now
 
         val scope = verifyScope
@@ -664,41 +711,54 @@ class ZoyaWakeWordEngine(
         }
 
         scope.launch {
+            var currentPcm: ByteArray? = pcmBytes
             try {
-                if (!shouldBeListening.get()) return@launch
-                val apiKey = VoicePreviewPlayer.resolveAnyGeminiKey(appCtx)
-                if (apiKey.isEmpty() || !isNetworkConnected(appCtx)) {
-                    _lastHeardTextFlow.value = if (apiKey.isEmpty()) {
-                        "API key needed for voice wake (Clap/Whistle active)"
-                    } else {
-                        "Offline — Clap/Whistle wake active"
+                while (currentPcm != null && shouldBeListening.get()) {
+                    val apiKey = VoicePreviewPlayer.resolveAnyGeminiKey(appCtx)
+                    if (apiKey.isEmpty() || !isNetworkConnected(appCtx)) {
+                        _lastHeardTextFlow.value = if (apiKey.isEmpty()) {
+                            "API key needed for voice wake (Clap/Whistle active)"
+                        } else {
+                            "Offline — Check internet for voice wake"
+                        }
+                        break
                     }
-                    return@launch
-                }
 
-                val transcript = transcribeWakeClipSilently(apiKey, wrapPcmAsWav(pcmBytes))
-                if (!shouldBeListening.get()) return@launch
+                    val transcript = transcribeWakeClipSilently(apiKey, wrapPcmAsWav(currentPcm))
+                    if (!shouldBeListening.get()) break
 
-                if (!transcript.isNullOrBlank() && !transcript.equals("NOISE", ignoreCase = true)) {
-                    _lastHeardTextFlow.value = transcript.take(48)
-                    val customAssistantName = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
-                    val matched = matchWakePhrase(transcript, customAssistantName)
-                    if (matched != null) {
-                        Log.i(TAG, "Silent VAD Wake-word matched: '$matched' (heard='$transcript')")
-                        _lastDetectedPhraseFlow.value = matched
-                        _lastHeardTextFlow.value = matched
-                        // Synchronously release mic BEFORE waking foreground service
-                        stopListeningSync()
-                        mainHandler.post {
-                            onWakeWordDetected(matched)
+                    if (!transcript.isNullOrBlank() && !transcript.equals("NOISE", ignoreCase = true)) {
+                        _lastHeardTextFlow.value = transcript.take(48)
+                        val customAssistantName = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
+                        val matched = matchWakePhrase(transcript, customAssistantName)
+                        if (matched != null) {
+                            Log.i(TAG, "Silent VAD Wake-word matched: '$matched' (heard='$transcript')")
+                            _lastDetectedPhraseFlow.value = matched
+                            _lastHeardTextFlow.value = matched
+                            pendingVerifyPcm = null
+                            // Synchronously release mic BEFORE waking foreground service
+                            stopListeningSync()
+                            mainHandler.post {
+                                onWakeWordDetected(matched)
+                            }
+                            break
                         }
                     }
+
+                    currentPcm = pendingVerifyPcm
+                    pendingVerifyPcm = null
+                    lastVerificationAtMs = System.currentTimeMillis()
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Silent wake verification error: ${e.message}")
             } finally {
                 isVerifyingUtterance.set(false)
+                val leftover = pendingVerifyPcm
+                if (leftover != null && shouldBeListening.get()) {
+                    pendingVerifyPcm = null
+                    dispatchSilentWakeVerification(appCtx, leftover)
+                }
             }
         }
     }
@@ -708,73 +768,92 @@ class ZoyaWakeWordEngine(
         val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
         val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
 
-        for (modelId in models) {
-            val payload = buildJsonObject {
-                putJsonArray("contents") {
-                    add(buildJsonObject {
-                        put("role", "user")
-                        putJsonArray("parts") {
-                            add(buildJsonObject {
-                                put(
-                                    "text",
-                                    "Transcribe ONLY the exact short words spoken in this audio clip (English, Bengali, or Hindi) on one brief line, paying attention to names like 'Hey Zoya', 'Wake up Zoya', or 'Hey Arohi'. If there is only background noise, coughing, or no clear speech, reply strictly: NOISE"
-                                )
-                            })
-                            add(buildJsonObject {
-                                putJsonObject("inlineData") {
-                                    put("mimeType", "audio/wav")
-                                    put("data", wavBase64)
-                                }
-                            })
+        // Google AI Studio AQ. keys work natively on generativelanguage.googleapis.com;
+        // Vertex-only AQ. keys use aiplatform.googleapis.com. Try cached mode first, then fallback.
+        val endpointOrder = if (!isAq) {
+            listOf("gemini")
+        } else if (cachedEndpointKey == apiKey && cachedEndpointMode == "vertex") {
+            listOf("vertex", "gemini")
+        } else {
+            listOf("gemini", "vertex")
+        }
+
+        for (endpointMode in endpointOrder) {
+            for (modelId in models) {
+                val payload = buildJsonObject {
+                    putJsonArray("contents") {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                add(buildJsonObject {
+                                    put(
+                                        "text",
+                                        "Transcribe ONLY the exact short words spoken in this audio clip (English, Bengali, or Hindi) on one brief line, paying close attention to wake phrases like 'Hey Zoya', 'Wake up Zoya', or 'Hey Arohi'. If there is only background noise, coughing, or no clear speech, reply strictly: NOISE"
+                                    )
+                                })
+                                add(buildJsonObject {
+                                    putJsonObject("inlineData") {
+                                        put("mimeType", "audio/wav")
+                                        put("data", wavBase64)
+                                    }
+                                })
+                            }
+                        })
+                    }
+                    putJsonObject("generationConfig") {
+                        put("temperature", 0.0)
+                        put("maxOutputTokens", 28)
+                        if (modelId.contains("2.5")) {
+                            putJsonObject("thinkingConfig") {
+                                put("thinkingBudget", 0)
+                            }
                         }
-                    })
+                    }
                 }
-                putJsonObject("generationConfig") {
-                    put("temperature", 0.0)
-                    put("maxOutputTokens", 28)
-                    if (modelId.contains("2.5")) {
-                        putJsonObject("thinkingConfig") {
-                            put("thinkingBudget", 0)
+
+                val reqBuilder = if (endpointMode == "vertex") {
+                    Request.Builder()
+                        .url("https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent")
+                        .header("x-goog-api-key", apiKey)
+                } else {
+                    Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
+                        .header("x-goog-api-key", apiKey)
+                }
+
+                val req = reqBuilder
+                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+
+                try {
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            Log.w(TAG, "Silent wake HTTP ${resp.code} ($endpointMode/$modelId)")
+                            // If this endpoint rejected the key (401/403), switch to next endpoint immediately
+                            if (resp.code == 401 || resp.code == 403) {
+                                break
+                            }
+                            return@use
+                        }
+                        cachedEndpointKey = apiKey
+                        cachedEndpointMode = endpointMode
+                        val body = resp.body?.string().orEmpty()
+                        val root = json.parseToJsonElement(body).jsonObject
+                        val text = root["candidates"]
+                            ?.jsonArray?.firstOrNull()
+                            ?.jsonObject?.get("content")
+                            ?.jsonObject?.get("parts")
+                            ?.jsonArray?.firstOrNull()
+                            ?.jsonObject?.get("text")
+                            ?.jsonPrimitive?.content
+                            ?.trim()
+                        if (!text.isNullOrBlank()) {
+                            return text
                         }
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Silent wake HTTP error ($endpointMode/$modelId): ${e.message}")
                 }
-            }
-
-            val reqBuilder = if (isAq) {
-                Request.Builder()
-                    .url("https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent")
-                    .header("x-goog-api-key", apiKey)
-            } else {
-                Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
-            }
-
-            val req = reqBuilder
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
-            try {
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        if (resp.code == 401 || resp.code == 403) return null
-                        return@use
-                    }
-                    val body = resp.body?.string().orEmpty()
-                    val root = json.parseToJsonElement(body).jsonObject
-                    val text = root["candidates"]
-                        ?.jsonArray?.firstOrNull()
-                        ?.jsonObject?.get("content")
-                        ?.jsonObject?.get("parts")
-                        ?.jsonArray?.firstOrNull()
-                        ?.jsonObject?.get("text")
-                        ?.jsonPrimitive?.content
-                        ?.trim()
-                    if (!text.isNullOrBlank()) {
-                        return text
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Silent wake HTTP error ($modelId): ${e.message}")
             }
         }
         return null

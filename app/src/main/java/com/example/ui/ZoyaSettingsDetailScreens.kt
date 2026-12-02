@@ -54,6 +54,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -1084,11 +1085,12 @@ internal fun ZoyaSettingsDetailPageHost(
                     }
 
                     SettingsDetailPage.SECURITY_GUARD -> {
+                        LaunchedEffect(Unit) {
+                            ZoyaRemoteBluetoothLightManager.syncPreferences(context)
+                        }
                         var localAntiTheft by remember(isAntiTheftArmed) { mutableStateOf(isAntiTheftArmed) }
                         var localHandWave by remember(isHandWaveActive) { mutableStateOf(isHandWaveActive) }
-                        var localClapWhistle by remember {
-                            mutableStateOf(ZoyaRemoteBluetoothLightManager.isClapWhistleFinderEnabled(context))
-                        }
+                        val localClapWhistle by ZoyaRemoteBluetoothLightManager.clapWhistleEnabledFlow.collectAsState()
                         val lastClapWhistleEvent by ZoyaRemoteBluetoothLightManager.lastClapWhistleEventFlow.collectAsState()
 
                         PersonalSectionCard(
@@ -1146,13 +1148,12 @@ internal fun ZoyaSettingsDetailPageHost(
                                     )
                                     SettingsToggleRow(
                                         title = "Clap & Whistle to Find Phone (#15)",
-                                        subtitle = "2 bar tali (👏) ba shis (😗) bajalei Torch flash korbe ar Zoya bolbe 'Boss, ami ekhane!'",
+                                        subtitle = "Default OFF • On korle 2 bar tali (👏) ba shis (😗) bajale Torch flash korbe ar Zoya bolbe 'Boss, ami ekhane!'",
                                         checked = localClapWhistle,
                                         isProFeature = false,
                                         isLocked = false,
                                         onLockedClick = {},
                                         onCheckedChange = {
-                                            localClapWhistle = it
                                             ZoyaRemoteBluetoothLightManager.setClapWhistleFinderEnabled(context, it)
                                             Toast.makeText(
                                                 context,

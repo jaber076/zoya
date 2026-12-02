@@ -266,6 +266,7 @@ fun ZoyaScreen(
     val isReelsAutoScrollRunning by com.example.features.ZoyaReelsAutoScrollManager.isRunningFlow.collectAsState()
     val isAutoReplyEnabled by com.example.features.ZoyaAutoReplyManager.isEnabledFlow.collectAsState()
     val isHandWaveMagicActive by ZoyaCyberPowerManager.isHandWaveMagicFlow.collectAsState()
+    val isClapWhistleActive by ZoyaRemoteBluetoothLightManager.clapWhistleEnabledFlow.collectAsState()
     val fakeCallState by ZoyaCyberPowerManager.fakeCallStateFlow.collectAsState()
     val romanticOverlayState by ZoyaRomanticFeaturesManager.heartOverlayFlow.collectAsState()
     val chargingAnimState by com.example.overlay.ZoyaChargingAnimationManager.chargingStateFlow.collectAsState()
@@ -758,7 +759,7 @@ fun ZoyaScreen(
                     }
                 }
 
-                if (isAntiTheftArmed || isTouchGuardArmed || isHandWaveMagicActive || isReelsAutoScrollRunning || isAutoReplyEnabled) {
+                if (isAntiTheftArmed || isTouchGuardArmed || isHandWaveMagicActive || isClapWhistleActive || isReelsAutoScrollRunning || isAutoReplyEnabled) {
                     Surface(
                         color = AuroraViolet.copy(alpha = 0.20f),
                         shape = RoundedCornerShape(14.dp),
@@ -780,6 +781,9 @@ fun ZoyaScreen(
                                 }
                                 if (isHandWaveMagicActive) {
                                     ZoyaCyberPowerManager.setHandWaveMagicMode(context, false)
+                                }
+                                if (isClapWhistleActive) {
+                                    ZoyaRemoteBluetoothLightManager.setClapWhistleFinderEnabled(context, false)
                                 }
                                 if (isReelsAutoScrollRunning) {
                                     com.example.features.ZoyaReelsAutoScrollManager.setAutoScrollEnabled(
@@ -809,6 +813,7 @@ fun ZoyaScreen(
                                 if (isAntiTheftArmed) add("Anti-Theft ARMED")
                                 if (isAutoReplyEnabled) add("WhatsApp Auto-Reply ON")
                                 if (isHandWaveMagicActive) add("Hand-Wave Torch ON")
+                                if (isClapWhistleActive) add("Clap & Whistle Finder ON")
                                 if (isReelsAutoScrollRunning) add("Reels Auto-Scroll ON")
                             }
                             Text(
