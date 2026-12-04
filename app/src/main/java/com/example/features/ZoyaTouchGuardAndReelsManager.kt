@@ -281,24 +281,17 @@ object ZoyaTouchGuardManager {
     }
 
     private fun speakTouchGuardWarningViaTts(context: Context, assistantName: String) {
-        mainHandler.post {
-            try {
-                warningTts?.shutdown()
-            } catch (_: Exception) {}
-            var engine: TextToSpeech? = null
-            engine = TextToSpeech(context) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    engine?.language = Locale("hi", "IN")
-                    engine?.setPitch(1.04f)
-                    engine?.setSpeechRate(1.08f)
-                    engine?.speak(
-                        "Warning! $assistantName Touch Guard alert! Kisi ne tumhara phone chhua hai. Phone pakadne wale, turant phone rakh do!",
-                        TextToSpeech.QUEUE_FLUSH,
-                        null,
-                        "touch_guard_${System.currentTimeMillis()}"
-                    )
-                }
-            }
+        runCatching { warningTts?.stop() }
+        runCatching { warningTts?.shutdown() }
+        warningTts = null
+        com.example.live.AudioPcmUtils.speakOneShotTts(
+            context = context,
+            text = "Warning! $assistantName Touch Guard alert! Kisi ne tumhara phone chhua hai. Phone pakadne wale, turant phone rakh do!",
+            locale = Locale("hi", "IN"),
+            pitch = 1.04f,
+            speechRate = 1.08f,
+            utterancePrefix = "touch_guard"
+        ) { engine ->
             warningTts = engine
         }
     }

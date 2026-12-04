@@ -36,13 +36,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -437,6 +436,9 @@ class ZoyaWakeWordEngine(
     @Volatile
     private var cachedEndpointMode: String = "" // "gemini" or "vertex"
 
+    @Volatile
+    private var activeTranscribeCall: Call? = null
+
     fun startListening() {
         if (!isEnabled(context)) {
             Log.i(TAG, "Silent wake-word disabled in preferences; skipping start.")
@@ -473,6 +475,11 @@ class ZoyaWakeWordEngine(
         shouldBeListening.set(false)
         _isListeningFlow.value = false
         pendingVerifyPcm = null
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            activeTranscribeCall?.cancel()
+        } catch (_: Exception) {}
+        activeTranscribeCall = null
         try {
             verifyScope?.cancel()
         } catch (_: Exception) {}
@@ -580,10 +587,12 @@ class ZoyaWakeWordEngine(
             } catch (_: Exception) {}
 
             val frame = ShortArray(FRAME_SAMPLES)
+            val scratchBytes = ByteArray(FRAME_SAMPLES * 2)
             val utteranceBytes = ByteArrayOutputStream(64_000)
             var inUtterance = false
             var genuineSpeechFrames = 0
             var totalCapturedFrames = 0
+            var consecutiveReadErrors = 0
 
             while (shouldBeListening.get() && !Thread.currentThread().isInterrupted) {
                 val read = try {
@@ -592,11 +601,27 @@ class ZoyaWakeWordEngine(
                     -1
                 }
 
-                if (read <= 0) {
+                if (read < 0) {
                     if (!shouldBeListening.get()) break
-                    Thread.sleep(20L)
+                    consecutiveReadErrors++
+                    Log.w(TAG, "Silent AudioRecord read error: $read (count=$consecutiveReadErrors)")
+                    if (consecutiveReadErrors >= 6) {
+                        _isListeningFlow.value = false
+                        mainHandler.postDelayed({
+                            if (shouldBeListening.get()) {
+                                startSilentVadCapture()
+                            }
+                        }, 1400L)
+                        break
+                    }
+                    try { Thread.sleep(25L) } catch (_: InterruptedException) { break }
+                    continue
+                } else if (read == 0) {
+                    if (!shouldBeListening.get()) break
+                    try { Thread.sleep(15L) } catch (_: InterruptedException) { break }
                     continue
                 }
+                consecutiveReadErrors = 0
 
                 // Feed Clap & Whistle phone finder even while Zoya is sleeping (0 extra mic overhead!)
                 ZoyaRemoteBluetoothLightManager.processMicFrameForClapAndWhistle(
@@ -622,7 +647,7 @@ class ZoyaWakeWordEngine(
                     }
 
                     for (pcmFrame in vadOut.framesToSend) {
-                        appendShortsAsLittleEndian(utteranceBytes, pcmFrame)
+                        AudioPcmUtils.appendShortsLittleEndian(utteranceBytes, pcmFrame, scratchBytes)
                         totalCapturedFrames++
                     }
 
@@ -681,14 +706,6 @@ class ZoyaWakeWordEngine(
         }
     }
 
-    private fun appendShortsAsLittleEndian(out: ByteArrayOutputStream, shorts: ShortArray) {
-        for (s in shorts) {
-            val v = s.toInt()
-            out.write(v and 0xFF)
-            out.write((v shr 8) and 0xFF)
-        }
-    }
-
     private fun dispatchSilentWakeVerification(appCtx: Context, pcmBytes: ByteArray) {
         if (!shouldBeListening.get()) return
         val now = System.currentTimeMillis()
@@ -724,7 +741,7 @@ class ZoyaWakeWordEngine(
                         break
                     }
 
-                    val transcript = transcribeWakeClipSilently(apiKey, wrapPcmAsWav(currentPcm))
+                    val transcript = transcribeWakeClipSilently(apiKey, AudioPcmUtils.wrapPcmAsWav(currentPcm))
                     if (!shouldBeListening.get()) break
 
                     if (!transcript.isNullOrBlank() && !transcript.equals("NOISE", ignoreCase = true)) {
@@ -832,7 +849,9 @@ class ZoyaWakeWordEngine(
                     .build()
 
                 try {
-                    httpClient.newCall(req).execute().use { resp ->
+                    val call = httpClient.newCall(req)
+                    activeTranscribeCall = call
+                    call.execute().use { resp ->
                         if (!resp.isSuccessful) {
                             Log.w(TAG, "Silent wake HTTP ${resp.code} ($endpointMode/$modelId)")
                             // If this endpoint rejected the key (401/403), switch to next endpoint immediately
@@ -860,32 +879,13 @@ class ZoyaWakeWordEngine(
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Silent wake HTTP error ($endpointMode/$modelId): ${e.message}")
+                } finally {
+                    activeTranscribeCall = null
                 }
                 if (authRejectedEndpoint) break
             }
         }
         return null
-    }
-
-    private fun wrapPcmAsWav(pcmData: ByteArray): ByteArray {
-        val totalDataLen = pcmData.size + 36
-        val byteRate = SAMPLE_RATE * 2
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray(Charsets.US_ASCII))
-            putInt(totalDataLen)
-            put("WAVE".toByteArray(Charsets.US_ASCII))
-            put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16)
-            putShort(1.toShort())
-            putShort(1.toShort())
-            putInt(SAMPLE_RATE)
-            putInt(byteRate)
-            putShort(2.toShort())
-            putShort(16.toShort())
-            put("data".toByteArray(Charsets.US_ASCII))
-            putInt(pcmData.size)
-        }.array()
-        return header + pcmData
     }
 
     private fun isNetworkConnected(ctx: Context): Boolean {

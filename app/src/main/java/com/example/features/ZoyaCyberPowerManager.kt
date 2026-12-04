@@ -230,21 +230,18 @@ object ZoyaCyberPowerManager {
             else -> Triple(0.58f, 0.90f, "Cyber Robot")
         }
 
-        val appCtx = context.applicationContext
-        mainHandler.post {
-            try {
-                fxTts?.shutdown()
-            } catch (_: Exception) {}
-            var engineRef: TextToSpeech? = null
-            engineRef = TextToSpeech(appCtx) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    engineRef?.language = Locale("bn", "BD")
-                    engineRef?.setPitch(pitch)
-                    engineRef?.setSpeechRate(rate)
-                    engineRef?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "fx_${System.currentTimeMillis()}")
-                }
-            }
-            fxTts = engineRef
+        runCatching { fxTts?.stop() }
+        runCatching { fxTts?.shutdown() }
+        fxTts = null
+        com.example.live.AudioPcmUtils.speakOneShotTts(
+            context = context,
+            text = textToSpeak,
+            locale = Locale("bn", "BD"),
+            pitch = pitch,
+            speechRate = rate,
+            utterancePrefix = "fx"
+        ) { engine ->
+            fxTts = engine
         }
         return "Playing '$textToSpeak' in $label Voice FX mode (pitch=$pitch, speed=$rate)."
     }

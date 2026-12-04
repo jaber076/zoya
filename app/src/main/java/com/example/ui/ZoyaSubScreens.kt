@@ -85,6 +85,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ZoyaForegroundService
+import com.example.live.ListeningPatienceMode
+import com.example.live.TtsSpeedPreset
+import com.example.live.VoiceConfigManager
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
@@ -109,6 +112,7 @@ import com.example.ui.theme.SkyGlowLight
 import com.example.ui.theme.SkyGlowPrimary
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceEngineScreen(
     onBack: () -> Unit
@@ -119,6 +123,14 @@ fun VoiceEngineScreen(
         mutableStateOf(prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede")
     }
     var previewingVoice by remember { mutableStateOf<String?>(null) }
+    var userNameInput by remember { mutableStateOf(VoiceConfigManager.getUserName(context)) }
+    var phoneticNameInput by remember { mutableStateOf(VoiceConfigManager.getUserPhoneticName(context)) }
+    var isTestingName by remember { mutableStateOf(false) }
+    var listeningPatience by remember { mutableStateOf(VoiceConfigManager.getListeningPatience(context)) }
+    var antiInterruptShield by remember {
+        mutableStateOf(VoiceConfigManager.isAntiInterruptShieldEnabled(context))
+    }
+    var ttsSpeedPreset by remember { mutableStateOf(VoiceConfigManager.getTtsSpeedPreset(context)) }
 
     BackHandler {
         VoicePreviewPlayer.stopPreview()
@@ -132,6 +144,7 @@ fun VoiceEngineScreen(
     }
 
     fun triggerPreview(voiceName: String) {
+        isTestingName = false
         if (previewingVoice == voiceName) {
             VoicePreviewPlayer.stopPreview()
             previewingVoice = null
@@ -155,6 +168,29 @@ fun VoiceEngineScreen(
         )
     }
 
+    fun triggerTestNamePronunciation() {
+        previewingVoice = null
+        if (isTestingName) {
+            VoicePreviewPlayer.stopPreview()
+            isTestingName = false
+            return
+        }
+        VoiceConfigManager.setUserName(context, userNameInput)
+        VoiceConfigManager.setUserPhoneticName(context, phoneticNameInput)
+        ZoyaForegroundService.activeService?.refreshSession()
+        VoicePreviewPlayer.testNamePronunciation(
+            context = context,
+            writtenName = userNameInput,
+            phoneticName = phoneticNameInput,
+            onStarted = { isTestingName = true },
+            onFinished = { isTestingName = false },
+            onError = { msg ->
+                isTestingName = false
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         ObsidianAuroraBackdrop(state = ZoyaState.IDLE)
 
@@ -163,6 +199,7 @@ fun VoiceEngineScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .widthIn(max = 560.dp)
                 .align(Alignment.TopCenter)
         ) {
@@ -173,19 +210,20 @@ fun VoiceEngineScreen(
                     onBack()
                 },
                 backTestTag = "voice_back_button",
-                trailingIcon = if (previewingVoice != null) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
-                trailingDescription = if (previewingVoice != null) "Stop preview" else "Test selected voice",
+                trailingIcon = if (previewingVoice != null || isTestingName) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
+                trailingDescription = if (previewingVoice != null || isTestingName) "Stop preview" else "Test selected voice",
                 onTrailingClick = {
-                    if (previewingVoice != null) {
+                    if (previewingVoice != null || isTestingName) {
                         VoicePreviewPlayer.stopPreview()
                         previewingVoice = null
+                        isTestingName = false
                     } else {
                         triggerPreview(selectedVoice)
                     }
                 }
             )
 
-            // Outer rounded midnight-indigo container matching Screenshot 1
+            // Outer rounded midnight-indigo container
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = Color.Transparent,
@@ -215,6 +253,173 @@ fun VoiceEngineScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        item(key = "tts_pronunciation_and_listening_config") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                // Section 1: Username Phonetic Pronunciation
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = ObsidianSurface.copy(alpha = 0.80f),
+                                    border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.10f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Name Pronunciation (TTS)",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PearlWhite
+                                        )
+                                        Text(
+                                            text = "Set phonetic spelling so Zoya speaks your name naturally without mispronouncing it.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SilverMuted
+                                        )
+                                        RecessedInputBox(
+                                            value = userNameInput,
+                                            onValueChange = {
+                                                userNameInput = it
+                                                VoiceConfigManager.setUserName(context, it)
+                                            },
+                                            placeholder = "Written name (e.g. Jabed / Arko)",
+                                            modifier = Modifier.testTag("tts_user_name_input")
+                                        )
+                                        RecessedInputBox(
+                                            value = phoneticNameInput,
+                                            onValueChange = {
+                                                phoneticNameInput = it
+                                                VoiceConfigManager.setUserPhoneticName(context, it)
+                                            },
+                                            placeholder = "Phonetic spelling (e.g. Jaa-bed বা জাবেদ)",
+                                            modifier = Modifier.testTag("tts_phonetic_name_input")
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            SelectableSoftChip(
+                                                label = if (isTestingName) "Stop Name Test" else "Test Name Audio",
+                                                selected = isTestingName,
+                                                onClick = { triggerTestNamePronunciation() },
+                                                modifier = Modifier.testTag("tts_test_name_button")
+                                            )
+                                            SelectableSoftChip(
+                                                label = "Apply Live",
+                                                selected = false,
+                                                onClick = {
+                                                    VoiceConfigManager.setUserName(context, userNameInput)
+                                                    VoiceConfigManager.setUserPhoneticName(context, phoneticNameInput)
+                                                    ZoyaForegroundService.activeService?.refreshSession()
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Name pronunciation updated!",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                },
+                                                modifier = Modifier.testTag("tts_apply_live_button")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Section 2: Active Listening, Anti-Interruption Shield & Speed
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = ObsidianSurface.copy(alpha = 0.80f),
+                                    border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.10f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Active Listening & Voice Flow",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PearlWhite
+                                        )
+                                        Text(
+                                            text = "Processes full thought before replying and prevents premature cut-offs.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SilverMuted
+                                        )
+                                        Text(
+                                            text = "Context Listening Window",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SilverMuted
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            ListeningPatienceMode.entries.forEach { mode ->
+                                                SelectableSoftChip(
+                                                    label = mode.label,
+                                                    selected = listeningPatience == mode,
+                                                    onClick = {
+                                                        listeningPatience = mode
+                                                        VoiceConfigManager.setListeningPatience(context, mode)
+                                                        ZoyaForegroundService.activeService?.refreshSession()
+                                                    },
+                                                    modifier = Modifier.testTag("listening_mode_${mode.key}")
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "Speech Protection & Pace",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SilverMuted
+                                        )
+                                        SelectableSoftChip(
+                                            label = if (antiInterruptShield) {
+                                                "Anti-Interruption Shield: ON"
+                                            } else {
+                                                "Anti-Interruption Shield: OFF"
+                                            },
+                                            selected = antiInterruptShield,
+                                            onClick = {
+                                                val updated = !antiInterruptShield
+                                                antiInterruptShield = updated
+                                                VoiceConfigManager.setAntiInterruptShieldEnabled(context, updated)
+                                                ZoyaForegroundService.activeService?.refreshSession()
+                                            },
+                                            modifier = Modifier.testTag("anti_interrupt_shield_toggle")
+                                        )
+
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            TtsSpeedPreset.entries.forEach { preset ->
+                                                SelectableSoftChip(
+                                                    label = preset.label,
+                                                    selected = ttsSpeedPreset == preset,
+                                                    onClick = {
+                                                        ttsSpeedPreset = preset
+                                                        VoiceConfigManager.setTtsSpeedPreset(context, preset)
+                                                        ZoyaForegroundService.activeService?.refreshSession()
+                                                    },
+                                                    modifier = Modifier.testTag("tts_speed_${preset.key}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = "Gemini & Neural Voice Library",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SilverMuted,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
                         items(ZoyaVoices.all, key = { it.voiceName }) { voice ->
                             VoiceOptionRow(
                                 voice = voice,
@@ -223,13 +428,14 @@ fun VoiceEngineScreen(
                                 onSelect = {
                                     selectedVoice = voice.voiceName
                                     prefs.edit().putString("voice_name", voice.voiceName).apply()
+                                    ZoyaForegroundService.activeService?.refreshSession()
                                 },
                                 onTogglePreview = { triggerPreview(voice.voiceName) }
                             )
                         }
                     }
 
-                    // Bottom soft-clay status pill matching Screenshot 1
+                    // Bottom soft-clay status pill
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color.Transparent,
@@ -263,7 +469,7 @@ fun VoiceEngineScreen(
                                     )
                             )
                             Text(
-                                text = "Agli baar Zoya start hone pe lagega.",
+                                text = "Pronunciation, speed aur active listening live apply hote hain.",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = PearlWhite
                             )
@@ -375,6 +581,8 @@ fun PersonalSettingsScreen(
     val scope = rememberCoroutineScope()
 
     var userName by remember { mutableStateOf(prefs.getString("user_name", "") ?: "") }
+    var userNamePhonetic by remember { mutableStateOf(prefs.getString("user_name_phonetic", "") ?: "") }
+    var isTestingName by remember { mutableStateOf(false) }
     var userGender by remember {
         mutableStateOf(prefs.getString("user_gender", "Ladka")?.ifBlank { "Ladka" } ?: "Ladka")
     }
@@ -396,6 +604,7 @@ fun PersonalSettingsScreen(
         val cleanedKey = apiKeyInput.trim()
         prefs.edit()
             .putString("user_name", userName.trim())
+            .putString("user_name_phonetic", userNamePhonetic.trim())
             .putString("user_gender", userGender)
             .putString("preferred_language", selectedLanguage.key)
             .putString("user_phone", userPhone.trim())
@@ -404,14 +613,22 @@ fun PersonalSettingsScreen(
             .putString("api_key", cleanedKey)
             .apply()
         onApiKeySaved(cleanedKey)
+        ZoyaForegroundService.activeService?.refreshSession()
         if (showToast) {
             Toast.makeText(context, "Personal settings save ho gayi!", Toast.LENGTH_SHORT).show()
         }
     }
 
     BackHandler {
+        VoicePreviewPlayer.stopPreview()
         saveAllPreferences(showToast = false)
         onBack()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            VoicePreviewPlayer.stopPreview()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -429,6 +646,7 @@ fun PersonalSettingsScreen(
             SubScreenTopBar(
                 title = "Personal",
                 onBack = {
+                    VoicePreviewPlayer.stopPreview()
                     saveAllPreferences(showToast = false)
                     onBack()
                 },
@@ -449,16 +667,56 @@ fun PersonalSettingsScreen(
                 PersonalSectionCard(
                     icon = Icons.Rounded.Person,
                     title = "Tumhara naam",
-                    subtitle = "Zoya tumhe kya bulaye (khaali = \"Boss\")"
+                    subtitle = "Zoya tumhe kya bulaye & TTS pronunciation fix"
                 ) {
-                    RecessedInputBox(
-                        value = userName,
-                        onValueChange = {
-                            userName = it
-                            prefs.edit().putString("user_name", it.trim()).apply()
-                        },
-                        placeholder = "Boss"
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RecessedInputBox(
+                            value = userName,
+                            onValueChange = {
+                                userName = it
+                                prefs.edit().putString("user_name", it.trim()).apply()
+                            },
+                            placeholder = "Boss",
+                            modifier = Modifier.testTag("personal_user_name_input")
+                        )
+                        RecessedInputBox(
+                            value = userNamePhonetic,
+                            onValueChange = {
+                                userNamePhonetic = it
+                                prefs.edit().putString("user_name_phonetic", it.trim()).apply()
+                            },
+                            placeholder = "TTS Phonetic spelling (e.g. Jaa-bed বা জাবেদ)",
+                            modifier = Modifier.testTag("personal_phonetic_name_input")
+                        )
+                        SelectableSoftChip(
+                            label = if (isTestingName) "Stop Name Audio" else "Test Name Audio",
+                            selected = isTestingName,
+                            onClick = {
+                                if (isTestingName) {
+                                    VoicePreviewPlayer.stopPreview()
+                                    isTestingName = false
+                                } else {
+                                    prefs.edit()
+                                        .putString("user_name", userName.trim())
+                                        .putString("user_name_phonetic", userNamePhonetic.trim())
+                                        .apply()
+                                    ZoyaForegroundService.activeService?.refreshSession()
+                                    VoicePreviewPlayer.testNamePronunciation(
+                                        context = context,
+                                        writtenName = userName,
+                                        phoneticName = userNamePhonetic,
+                                        onStarted = { isTestingName = true },
+                                        onFinished = { isTestingName = false },
+                                        onError = { msg ->
+                                            isTestingName = false
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("personal_test_name_button")
+                        )
+                    }
                 }
 
                 // Card 2: Tum ho
@@ -608,7 +866,7 @@ fun PersonalSettingsScreen(
                         }
 
                         Text(
-                            text = "AQ. key lo",
+                            text = "Gemini API key lo",
                             style = MaterialTheme.typography.labelLarge,
                             color = SkyGlowLight,
                             modifier = Modifier
@@ -646,17 +904,17 @@ fun PersonalSettingsScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "1. 'AQ. key lo' par tap karke API key page kholo.",
+                                        text = "1. 'Gemini API key lo' par tap karke AI Studio page kholo.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = SilverMuted
                                     )
                                     Text(
-                                        text = "2. Google account se sign in karke 'Create API key' dabao (ye 'AQ.' se shuru hogi).",
+                                        text = "2. Google account se sign in karke 'Create API key' dabao ('AIza...' ya 'AQ.' se shuru hogi).",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = SilverMuted
                                     )
                                     Text(
-                                        text = "3. 'AQ...' key copy karke niche paste karo aur 'Save karo' dabao.",
+                                        text = "3. Key copy karke niche paste karo aur 'Save karo' dabao.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = SilverMuted
                                     )
@@ -670,7 +928,7 @@ fun PersonalSettingsScreen(
                                 apiKeyInput = it
                                 keyTestMessage = null
                             },
-                            placeholder = "AQ....",
+                            placeholder = "AIza... / AQ....",
                             visualTransformation = if (hideKey) PasswordVisualTransformation() else VisualTransformation.None,
                             trailingIcon = {
                                 IconButton(
@@ -713,16 +971,16 @@ fun PersonalSettingsScreen(
                                     )
                                     .clickable {
                                         val cleaned = VoicePreviewPlayer.sanitizeApiKey(apiKeyInput)
-                                        if (cleaned.isNotEmpty() && !VoicePreviewPlayer.isVertexExpressKey(cleaned)) {
-                                            keyTestMessage = false to "Sirf 'AQ.' key chalega — 'AQ...' key paste karo."
-                                            Toast.makeText(context, "Sirf 'AQ.' key paste karo", Toast.LENGTH_SHORT).show()
+                                        if (cleaned.isNotEmpty() && !VoicePreviewPlayer.isValidGeminiKey(cleaned)) {
+                                            keyTestMessage = false to "Valid Gemini key ('AIza...' ya 'AQ.') paste karo."
+                                            Toast.makeText(context, "Valid Gemini key paste karo", Toast.LENGTH_SHORT).show()
                                             return@clickable
                                         }
                                         apiKeyInput = cleaned
                                         prefs.edit().putString("api_key", cleaned).apply()
                                         onApiKeySaved(cleaned)
                                         keyTestMessage = if (cleaned.isNotEmpty()) {
-                                            true to "AQ. API key save ho gayi!"
+                                            true to "Gemini API key save ho gayi!"
                                         } else {
                                             false to "Khaali key save hui hai."
                                         }
@@ -1002,6 +1260,7 @@ internal fun RecessedInputBox(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
+    modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: (@Composable () -> Unit)? = null
@@ -1010,7 +1269,7 @@ internal fun RecessedInputBox(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianDeep.copy(alpha = 0.72f),
         border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.08f)),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(50.dp)
     ) {
@@ -1055,7 +1314,8 @@ internal fun RecessedInputBox(
 internal fun SelectableSoftChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val bgBrush = if (selected) {
         Brush.verticalGradient(listOf(SkyGlowLight, SkyGlowPrimary))
@@ -1069,7 +1329,8 @@ internal fun SelectableSoftChip(
             1.dp,
             if (selected) SkyGlowLight.copy(alpha = 0.65f) else PearlWhite.copy(alpha = 0.12f)
         ),
-        modifier = Modifier
+        modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
             .background(bgBrush, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)

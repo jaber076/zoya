@@ -747,22 +747,22 @@ object ZoyaIntruderSelfieManager {
             return
         }
 
-        mainHandler.post {
-            runCatching { alertTts?.shutdown() }
-            var engine: TextToSpeech? = null
-            engine = TextToSpeech(context) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    engine?.language = Locale("bn", "BD")
-                    engine?.setPitch(1.03f)
-                    engine?.setSpeechRate(1.04f)
-                    val msg = if (attemptCount == 1) {
-                        "Boss! Keu tomar phone-e bhul password diyechilo. Intruder Vault-e chobi save ache."
-                    } else {
-                        "Boss! Keu $attemptCount bar bhul password diyechilo. Intruder Vault-e chobi save ache."
-                    }
-                    engine?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "intruder_unlock_${System.currentTimeMillis()}")
-                }
-            }
+        val msg = if (attemptCount == 1) {
+            "Boss! Keu tomar phone-e bhul password diyechilo. Intruder Vault-e chobi save ache."
+        } else {
+            "Boss! Keu $attemptCount bar bhul password diyechilo. Intruder Vault-e chobi save ache."
+        }
+        runCatching { alertTts?.stop() }
+        runCatching { alertTts?.shutdown() }
+        alertTts = null
+        com.example.live.AudioPcmUtils.speakOneShotTts(
+            context = context,
+            text = msg,
+            locale = Locale("bn", "BD"),
+            pitch = 1.03f,
+            speechRate = 1.04f,
+            utterancePrefix = "intruder_unlock"
+        ) { engine ->
             alertTts = engine
         }
     }

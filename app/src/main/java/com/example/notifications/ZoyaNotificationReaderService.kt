@@ -1,9 +1,12 @@
 package com.example.notifications
 
 import android.app.Notification
+import android.os.Build
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.example.features.ObservedChatMessage
 import com.example.features.ZoyaSmartFeaturesManager
 
 class ZoyaNotificationReaderService : NotificationListenerService() {
@@ -17,6 +20,8 @@ class ZoyaNotificationReaderService : NotificationListenerService() {
             if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
             val extras = notification.extras ?: return
             val isGroupConversation = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+            val selfDisplayName = extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)
+                ?.toString()?.trim().orEmpty()
 
             var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
                 ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
@@ -25,21 +30,54 @@ class ZoyaNotificationReaderService : NotificationListenerService() {
                 ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
                 ?: ""
 
-            // Prefer the latest MessagingStyle message when available (accurate sender + latest text on WhatsApp)
+            val observedMessages = mutableListOf<ObservedChatMessage>()
+            var isLatestFromOwner = false
+
+            // Extract up to the last 10 MessagingStyle messages (preserving owner vs contact turns)
             @Suppress("DEPRECATION")
             val messagesArray = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
             if (!messagesArray.isNullOrEmpty()) {
-                val lastBundle = messagesArray.lastOrNull() as? android.os.Bundle
-                val msgText = lastBundle?.getCharSequence("text")?.toString()?.trim().orEmpty()
-                val msgSender = lastBundle?.getCharSequence("sender")?.toString()?.trim().orEmpty()
-                if (msgText.isNotEmpty()) {
-                    text = msgText
+                val parsedRaw = messagesArray.mapNotNull { item ->
+                    val bundle = item as? Bundle ?: return@mapNotNull null
+                    val msgText = bundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+                    if (msgText.isEmpty()) return@mapNotNull null
+                    var msgSender = bundle.getCharSequence("sender")?.toString()?.trim().orEmpty()
+                    if (msgSender.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        @Suppress("DEPRECATION")
+                        val person = bundle.getParcelable<android.app.Person>("sender_person")
+                        msgSender = person?.name?.toString()?.trim().orEmpty()
+                    }
+                    val msgTime = bundle.getLong("time", 0L)
+                    Triple(msgSender, msgText, msgTime)
                 }
-                if (!isGroupConversation && msgSender.isNotEmpty() && title.isBlank()) {
-                    title = msgSender
+
+                val hasExplicitNamedSender = parsedRaw.any { it.first.isNotEmpty() }
+                var latestNonOwnerSender = ""
+                for ((msgSender, msgText, msgTime) in parsedRaw.takeLast(10)) {
+                    val isOwner = msgSender.equals("You", ignoreCase = true) ||
+                        msgSender.equals("Ami", ignoreCase = true) ||
+                        (selfDisplayName.isNotEmpty() && msgSender.equals(selfDisplayName, ignoreCase = true)) ||
+                        (msgSender.isEmpty() && hasExplicitNamedSender)
+                    if (!isOwner && msgSender.isNotEmpty()) {
+                        latestNonOwnerSender = msgSender
+                    }
+                    observedMessages.add(
+                        ObservedChatMessage(
+                            isFromOwner = isOwner,
+                            text = msgText,
+                            senderLabel = msgSender,
+                            timestampMs = msgTime
+                        )
+                    )
                 }
-                if (msgSender.equals("You", ignoreCase = true)) {
-                    return
+
+                val lastParsed = observedMessages.lastOrNull()
+                if (lastParsed != null) {
+                    text = lastParsed.text
+                    isLatestFromOwner = lastParsed.isFromOwner
+                    if (!isGroupConversation && latestNonOwnerSender.isNotEmpty() && title.isBlank()) {
+                        title = latestNonOwnerSender
+                    }
                 }
             }
 
@@ -55,7 +93,9 @@ class ZoyaNotificationReaderService : NotificationListenerService() {
                     title = title,
                     text = text,
                     replyAction = replyAction,
-                    isGroupConversation = isGroupConversation
+                    isGroupConversation = isGroupConversation,
+                    conversationMessages = observedMessages,
+                    isLatestFromOwner = isLatestFromOwner
                 )
             }
         } catch (e: Exception) {

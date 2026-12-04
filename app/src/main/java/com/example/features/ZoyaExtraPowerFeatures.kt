@@ -266,7 +266,7 @@ object ZoyaExtraPowerFeatures {
         return@withContext try {
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Zoya-Assistant-Android/1.7")
+                .header("User-Agent", "Zoya-Assistant-Android/1.8")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->

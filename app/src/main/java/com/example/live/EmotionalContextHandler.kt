@@ -153,4 +153,34 @@ object EmotionalContextHandler {
         val strategy = getEmpatheticResponseStrategy(detectedTone)
         return "[Personality=${personality.label}; CallUser=${personality.callName}; Language=${language.label}; EXPRESSIVE EMOTION REQUIRED: Speak with heartfelt, natural human emotion, lively pitch warmth, and genuine feeling (never flat or robotic); User tone=${detectedTone.name}; Time=$timeContext; $strategy]\n$userText"
     }
+
+    data class VoiceProsodyProfile(
+        val speechRate: Float,
+        val pitch: Float
+    )
+
+    fun resolveProsodyProfile(
+        personality: ZoyaPersonality,
+        tone: EmotionalTone
+    ): VoiceProsodyProfile {
+        return when (personality) {
+            ZoyaPersonality.PROFESSIONAL -> VoiceProsodyProfile(speechRate = 1.13f, pitch = 1.00f)
+            ZoyaPersonality.GIRLFRIEND -> when (tone) {
+                EmotionalTone.SAD -> VoiceProsodyProfile(speechRate = 0.94f, pitch = 1.03f)
+                EmotionalTone.TIRED -> VoiceProsodyProfile(speechRate = 0.92f, pitch = 1.02f)
+                EmotionalTone.STRESSED -> VoiceProsodyProfile(speechRate = 0.96f, pitch = 1.04f)
+                EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.06f, pitch = 1.11f)
+                EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.01f, pitch = 1.09f)
+                EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.02f, pitch = 1.07f)
+            }
+            ZoyaPersonality.FRIENDLY -> when (tone) {
+                EmotionalTone.SAD -> VoiceProsodyProfile(speechRate = 0.95f, pitch = 1.02f)
+                EmotionalTone.TIRED -> VoiceProsodyProfile(speechRate = 0.93f, pitch = 1.01f)
+                EmotionalTone.STRESSED -> VoiceProsodyProfile(speechRate = 0.97f, pitch = 1.03f)
+                EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.07f, pitch = 1.09f)
+                EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.03f, pitch = 1.07f)
+                EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.03f, pitch = 1.05f)
+            }
+        }
+    }
 }

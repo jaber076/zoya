@@ -32,6 +32,13 @@ data class CapturedAppNotification(
     val timestampMs: Long
 )
 
+data class ObservedChatMessage(
+    val isFromOwner: Boolean,
+    val text: String,
+    val senderLabel: String = "",
+    val timestampMs: Long = 0L
+)
+
 data class CachedDirectReplyAction(
     val appLabel: String,
     val packageName: String,
@@ -104,7 +111,9 @@ object ZoyaSmartFeaturesManager {
         title: String,
         text: String,
         replyAction: android.app.Notification.Action? = null,
-        isGroupConversation: Boolean = false
+        isGroupConversation: Boolean = false,
+        conversationMessages: List<ObservedChatMessage> = emptyList(),
+        isLatestFromOwner: Boolean = false
     ) {
         val pkgLower = packageName.lowercase()
         if (pkgLower == context.packageName.lowercase() || pkgLower == "android" || pkgLower == "com.android.systemui") {
@@ -116,7 +125,7 @@ object ZoyaSmartFeaturesManager {
         if (cleanTitle.isEmpty() && cleanText.isEmpty()) return
 
         // Intercept Phone ⇄ Phone Remote Control commands (#ZOYA-CMD:<PIN>:<ACTION>:<PARAM>)
-        if (ZoyaRemoteBluetoothLightManager.onIncomingMessageInspectForRemoteControl(context, cleanTitle, cleanText)) {
+        if (!isLatestFromOwner && ZoyaRemoteBluetoothLightManager.onIncomingMessageInspectForRemoteControl(context, cleanTitle, cleanText)) {
             return
         }
 
@@ -157,6 +166,23 @@ object ZoyaSmartFeaturesManager {
             while (directReplyActions.size > 25) {
                 directReplyActions.removeAt(directReplyActions.size - 1)
             }
+        }
+
+        // Always record observed chat turns (including owner replies & pre-auto-reply history) for 5-10 msg Gemini context
+        if (cleanTitle.isNotEmpty() && appLabel in ZoyaAutoReplyManager.SUPPORTED_APPS) {
+            ZoyaAutoReplyManager.recordObservedConversationContext(
+                context = context,
+                appLabel = appLabel,
+                senderOrTitle = cleanTitle,
+                conversationMessages = conversationMessages,
+                fallbackLatestText = cleanText,
+                isLatestFromOwner = isLatestFromOwner,
+                isGroupConversation = isGroupConversation
+            )
+        }
+
+        if (isLatestFromOwner) {
+            return
         }
 
         val signature = "$appLabel|$cleanTitle|$cleanText"
@@ -255,6 +281,12 @@ object ZoyaSmartFeaturesManager {
             }
             android.app.RemoteInput.addResultsToIntent(remoteInputs, fillInIntent, bundle)
             pendingIntent.send(context, 0, fillInIntent)
+            ZoyaAutoReplyManager.recordOutgoingDirectReply(
+                context = context,
+                appLabel = target.appLabel,
+                senderName = target.senderName,
+                replyText = messageText
+            )
             "Sent ${target.appLabel} message to '${target.senderName}' directly in the background without opening the app: \"$messageText\"."
         } catch (e: Exception) {
             Log.w(TAG, "Background RemoteInput reply failed: ${e.message}")

@@ -7,6 +7,8 @@ import android.media.AudioTrack
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -16,6 +18,7 @@ import com.example.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +76,9 @@ object VoicePreviewPlayer {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
+    private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var activeSocket: WebSocket? = null
     private var activeTrack: AudioTrack? = null
     private var activeJob: Job? = null
@@ -84,7 +90,11 @@ object VoicePreviewPlayer {
     private var sharedTtsReady = false
     private val pendingTtsCallbacks = mutableListOf<(TextToSpeech?) -> Unit>()
 
-    private val guideAudioCache = mutableMapOf<String, ByteArray>()
+    private val guideAudioCache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean {
+            return size > 12
+        }
+    }
     private val trackLock = Any()
     private val playbackSessionId = AtomicLong(0L)
 
@@ -101,6 +111,8 @@ object VoicePreviewPlayer {
 
     fun isVertexExpressKey(apiKey: String): Boolean = isAqApiKey(apiKey)
 
+    fun isValidGeminiKey(apiKey: String): Boolean = isLikelyValidGeminiKey(apiKey)
+
     private fun isLikelyValidGeminiKey(raw: String): Boolean {
         val cleaned = sanitizeApiKey(raw)
         if (cleaned.length < 20) return false
@@ -111,14 +123,7 @@ object VoicePreviewPlayer {
         return cleaned.startsWith("AQ.") || cleaned.startsWith("AIza")
     }
 
-    fun resolveApiKey(context: Context): String {
-        val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-        val saved = sanitizeApiKey(prefs.getString("api_key", "") ?: "")
-        if (saved.startsWith("AQ.")) return saved
-        return sanitizeApiKey(BuildConfig.GEMINI_API_KEY).takeIf {
-            it.startsWith("AQ.")
-        } ?: ""
-    }
+    fun resolveApiKey(context: Context): String = resolveAnyGeminiKey(context)
 
     fun resolveAnyGeminiKey(context: Context): String {
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
@@ -337,7 +342,7 @@ object VoicePreviewPlayer {
                 if (playbackSessionId.get() == session) {
                     stopAndAdvanceSession()
                 }
-                CoroutineScope(Dispatchers.Main).launch {
+                mainHandler.post {
                     onAudioLevel(0f)
                     onFinished()
                 }
@@ -347,11 +352,11 @@ object VoicePreviewPlayer {
         // 1. Instant replay from in-memory PCM cache if already synthesized via Gemini
         val cachedPcm = synchronized(guideAudioCache) { guideAudioCache[cacheKey] }
         if (cachedPcm != null && cachedPcm.isNotEmpty()) {
-            activeJob = CoroutineScope(Dispatchers.IO).launch {
+            activeJob = playerScope.launch {
                 try {
                     val track = createSpeechTrack()
                     if (!setActiveTrackSafely(session, track)) return@launch
-                    withContext(Dispatchers.Main) {
+                    mainHandler.post {
                         if (!isStale()) onStarted()
                     }
                     val chunkSize = 2400
@@ -359,8 +364,8 @@ object VoicePreviewPlayer {
                     while (offset < cachedPcm.size && !isStale()) {
                         val len = minOf(chunkSize, cachedPcm.size - offset)
                         if (!writePcmSafely(session, cachedPcm, offset, len)) break
-                        val level = computePcmLevel(cachedPcm, offset, len)
-                        withContext(Dispatchers.Main) {
+                        val level = AudioPcmUtils.computePcm16BytesLevel(cachedPcm, offset, len)
+                        mainHandler.post {
                             if (!isStale()) onAudioLevel(level)
                         }
                         offset += len
@@ -430,7 +435,7 @@ object VoicePreviewPlayer {
         }
 
         // Guard against stalled network: fall back cleanly to natural female TTS if audio doesn't arrive within 6s
-        activeJob = CoroutineScope(Dispatchers.IO).launch {
+        activeJob = playerScope.launch {
             delay(6000L)
             if (!gotAudio.get() && !isStale()) {
                 triggerTtsFallback("Gemini guide audio timeout")
@@ -443,16 +448,11 @@ object VoicePreviewPlayer {
         fun openGuideSocket(useV1Beta: Boolean) {
             if (isStale()) return
             val versionPath = if (useV1Beta) "v1beta" else "v1alpha"
-            val url =
-                "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$versionPath.GenerativeService.BidiGenerateContent?key=$apiKey"
-            val request = Request.Builder()
-                .url(url)
-                .header("x-goog-api-key", apiKey)
-                .build()
+            val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
 
             activeSocket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    if (isStale()) {
+                    if (isStale() || activeSocket !== webSocket) {
                         runCatching { webSocket.close(1000, "Stale") }
                         return
                     }
@@ -493,7 +493,7 @@ object VoicePreviewPlayer {
                 }
 
                 private fun handleGuideMessage(ws: WebSocket, payload: String) {
-                    if (isStale()) return
+                    if (isStale() || activeSocket !== ws) return
                     try {
                         val obj = json.parseToJsonElement(payload).jsonObject
                         if (obj.containsKey("setupComplete")) {
@@ -526,13 +526,13 @@ object VoicePreviewPlayer {
                                 val wrote = writePcmSafely(session, raw, 0, raw.size)
                                 if (wrote) {
                                     if (gotAudio.compareAndSet(false, true)) {
-                                        CoroutineScope(Dispatchers.Main).launch {
+                                        mainHandler.post {
                                             if (!isStale()) onStarted()
                                         }
                                     }
                                     pcmBuffer.write(raw)
-                                    val level = computePcmLevel(raw, 0, raw.size)
-                                    CoroutineScope(Dispatchers.Main).launch {
+                                    val level = AudioPcmUtils.computePcm16BytesLevel(raw, 0, raw.size)
+                                    mainHandler.post {
                                         if (!isStale()) onAudioLevel(level)
                                     }
                                 }
@@ -546,7 +546,7 @@ object VoicePreviewPlayer {
                             if (fullBytes.isNotEmpty()) {
                                 synchronized(guideAudioCache) { guideAudioCache[cacheKey] = fullBytes }
                             }
-                            CoroutineScope(Dispatchers.IO).launch {
+                            playerScope.launch {
                                 delay(850L)
                                 finishOnce()
                             }
@@ -559,7 +559,7 @@ object VoicePreviewPlayer {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (isStale()) return
+                    if (isStale() || activeSocket !== webSocket) return
                     if (!gotAudio.get()) {
                         if (useV1Beta) {
                             openGuideSocket(useV1Beta = false)
@@ -572,7 +572,7 @@ object VoicePreviewPlayer {
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (isStale()) return
+                    if (isStale() || activeSocket !== webSocket) return
                     if (!gotAudio.get() && code != 1000) {
                         if (useV1Beta) {
                             openGuideSocket(useV1Beta = false)
@@ -621,26 +621,7 @@ object VoicePreviewPlayer {
         return track
     }
 
-    private fun computePcmLevel(pcm: ByteArray, offset: Int, length: Int): Float {
-        if (length < 2) return 0f
-        var sumSq = 0.0
-        var samples = 0
-        var i = offset
-        val end = offset + length - 1
-        while (i < end) {
-            val lo = pcm[i].toInt() and 0xFF
-            val hi = pcm[i + 1].toInt()
-            val sample = (hi shl 8) or lo
-            sumSq += sample * sample
-            samples++
-            i += 4 // stride 2 samples for speed
-        }
-        if (samples == 0) return 0f
-        val rms = kotlin.math.sqrt(sumSq / samples) / 14000.0
-        return rms.toFloat().coerceIn(0.08f, 1.0f)
-    }
-
-    private data class SelectedVoiceResult(
+    internal data class SelectedVoiceResult(
         val languageCode: String,
         val isNetworkVoice: Boolean
     )
@@ -665,7 +646,7 @@ object VoicePreviewPlayer {
                 return@ensureSharedTts
             }
 
-            CoroutineScope(Dispatchers.IO).launch {
+            activeJob = playerScope.launch {
                 // On fresh cold install, Google TTS may populate engine.voices ~50-150ms after onInit
                 var attempts = 0
                 while (attempts < 4 && !finished.get() && playbackSessionId.get() == session) {
@@ -686,21 +667,24 @@ object VoicePreviewPlayer {
 
                     // Match text script to the chosen neural voice's native language so it NEVER
                     // tries to read Latin Banglish with a Bengali-script voice or vice versa!
-                    val textToSpeak = when (selection.languageCode) {
+                    val rawTextToSpeak = when (selection.languageCode) {
                         "bn" -> bengaliText?.takeIf { it.isNotBlank() } ?: spokenText
                         "en" -> englishText?.takeIf { it.isNotBlank() } ?: spokenText
                         else -> spokenText
                     }
+                    val textToSpeak = VoiceConfigManager.applyPhoneticNameToTtsText(appContext, rawTextToSpeak)
 
                     // Natural human female tone — NO 1.32f metallic robot pitch shifting!
                     engine.setPitch(1.03f)
-                    engine.setSpeechRate(if (selection.languageCode == "bn") 0.98f else 1.00f)
+                    val baseRate = if (selection.languageCode == "bn") 0.98f else 1.00f
+                    val rateMultiplier = VoiceConfigManager.getTtsRateMultiplier(appContext)
+                    engine.setSpeechRate((baseRate * rateMultiplier).coerceIn(0.80f, 1.25f))
 
                     val utteranceId = "zoya_guide_tts_${UUID.randomUUID()}"
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(id: String?) {
                             if (id == utteranceId && !finished.get() && playbackSessionId.get() == session) {
-                                CoroutineScope(Dispatchers.Main).launch { onStarted() }
+                                mainHandler.post { onStarted() }
                             }
                         }
 
@@ -712,7 +696,7 @@ object VoicePreviewPlayer {
                         override fun onError(id: String?) {
                             if (id != utteranceId) return
                             if (allowRetryOffline && selection.isNetworkVoice) {
-                                CoroutineScope(Dispatchers.IO).launch {
+                                playerScope.launch {
                                     speakWithPreference(preferNetwork = false, allowRetryOffline = false)
                                 }
                             } else {
@@ -723,7 +707,7 @@ object VoicePreviewPlayer {
                         override fun onError(id: String?, errorCode: Int) {
                             if (id != utteranceId) return
                             if (allowRetryOffline && selection.isNetworkVoice) {
-                                CoroutineScope(Dispatchers.IO).launch {
+                                playerScope.launch {
                                     speakWithPreference(preferNetwork = false, allowRetryOffline = false)
                                 }
                             } else {
@@ -745,6 +729,23 @@ object VoicePreviewPlayer {
                         } else {
                             onFinished()
                         }
+                        return
+                    }
+
+                    // Watchdog guarantees UI state resets even if an OEM TTS engine drops onDone
+                    val maxWaitMs = (textToSpeak.length * 85L + 2000L).coerceIn(3000L, 18000L)
+                    playerScope.launch {
+                        delay(1200L)
+                        var elapsed = 1200L
+                        while (!finished.get() && playbackSessionId.get() == session && elapsed < maxWaitMs) {
+                            val stillSpeaking = runCatching { engine.isSpeaking }.getOrDefault(false)
+                            if (!stillSpeaking) break
+                            delay(250L)
+                            elapsed += 250L
+                        }
+                        if (!finished.get() && playbackSessionId.get() == session) {
+                            onFinished()
+                        }
                     }
                 }
 
@@ -753,7 +754,7 @@ object VoicePreviewPlayer {
         }
     }
 
-    private fun selectNaturalFemaleVoice(
+    internal fun selectNaturalFemaleVoice(
         engine: TextToSpeech,
         preferNetwork: Boolean,
         hasBengaliScript: Boolean
@@ -887,6 +888,48 @@ object VoicePreviewPlayer {
         }
     }
 
+    fun testNamePronunciation(
+        context: Context,
+        writtenName: String,
+        phoneticName: String,
+        onStarted: () -> Unit,
+        onFinished: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val target = phoneticName.trim().ifEmpty { writtenName.trim() }
+        if (target.isEmpty()) {
+            onError("Pehle apna naam ya phonetic spelling likho.")
+            return
+        }
+        val session = stopAndAdvanceSession()
+        val finished = AtomicBoolean(false)
+        fun finishOnce() {
+            if (finished.compareAndSet(false, true)) {
+                if (playbackSessionId.get() == session) {
+                    stopAndAdvanceSession()
+                }
+                mainHandler.post { onFinished() }
+            }
+        }
+
+        val hasBengali = target.any { it in '\u0980'..'\u09FF' }
+        val sampleLine = if (hasBengali) {
+            "হ্যালো $target! আমি জোয়া বলছি।"
+        } else {
+            "Hi $target, I am Zoya. Nice to talk with you!"
+        }
+        speakNaturalFemaleFallbackTts(
+            context = context,
+            session = session,
+            spokenText = sampleLine,
+            bengaliText = if (hasBengali) sampleLine else null,
+            englishText = if (hasBengali) null else sampleLine,
+            finished = finished,
+            onStarted = onStarted,
+            onFinished = { finishOnce() }
+        )
+    }
+
     fun previewVoice(
         context: Context,
         voiceName: String,
@@ -896,10 +939,14 @@ object VoicePreviewPlayer {
     ) {
         val previewSession = stopAndAdvanceSession()
         val apiKey = resolveApiKey(context)
-        if (!isAqApiKey(apiKey)) {
-            onError("Pehle Personal me 'AQ.' API key save karo.")
+        if (!isValidGeminiKey(apiKey)) {
+            onError("Pehle Personal me valid Gemini API key ('AIza...' ya 'AQ.') save karo.")
             return
         }
+
+        val spokenUser = VoiceConfigManager.getSpokenUserName(context)
+        val greetingPrefix = if (spokenUser.isNotEmpty()) "Hi $spokenUser! " else "Namaste! "
+        val bengaliGreetingPrefix = if (spokenUser.isNotEmpty()) "হ্যালো $spokenUser! " else "হ্যালো! "
 
         val finished = AtomicBoolean(false)
         val gotAudio = AtomicBoolean(false)
@@ -909,16 +956,7 @@ object VoicePreviewPlayer {
                 if (playbackSessionId.get() == previewSession) {
                     stopAndAdvanceSession()
                 }
-                CoroutineScope(Dispatchers.Main).launch { onFinished() }
-            }
-        }
-
-        fun errorOnce(msg: String) {
-            if (finished.compareAndSet(false, true)) {
-                if (playbackSessionId.get() == previewSession) {
-                    stopAndAdvanceSession()
-                }
-                CoroutineScope(Dispatchers.Main).launch { onError(msg) }
+                mainHandler.post { onFinished() }
             }
         }
 
@@ -930,9 +968,9 @@ object VoicePreviewPlayer {
             speakNaturalFemaleFallbackTts(
                 context = context,
                 session = previewSession,
-                spokenText = "Namaste! Main Zoya hoon, aapki har baat sunne ke liye tayyar hoon.",
-                bengaliText = "হ্যালো! আমি জোয়া, তোমার সব কথা শোনার জন্য একদম রেডি।",
-                englishText = "Hello! I am Zoya, always ready to listen and help you.",
+                spokenText = "${greetingPrefix}Main Zoya hoon, aapki har baat sunne ke liye tayyar hoon.",
+                bengaliText = "${bengaliGreetingPrefix}আমি জোয়া, তোমার সব কথা শোনার জন্য একদম রেডি।",
+                englishText = "${greetingPrefix}I am Zoya, always ready to listen and help you.",
                 finished = finished,
                 onStarted = onStarted,
                 onFinished = { finishOnce() }
@@ -947,21 +985,21 @@ object VoicePreviewPlayer {
             return
         }
 
-        CoroutineScope(Dispatchers.Main).launch { onStarted() }
+        mainHandler.post { onStarted() }
 
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
-        val request = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", apiKey)
-            .build()
+        val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest("v1beta", apiKey)
 
-        activeJob = CoroutineScope(Dispatchers.IO).launch {
+        activeJob = playerScope.launch {
             delay(16000)
             finishOnce()
         }
 
         activeSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (finished.get() || playbackSessionId.get() != previewSession || activeSocket !== webSocket) {
+                    runCatching { webSocket.close(1000, "Stale") }
+                    return
+                }
                 val setupMsg = buildJsonObject {
                     putJsonObject("setup") {
                         put("model", "models/gemini-2.5-flash-native-audio-latest")
@@ -989,7 +1027,7 @@ object VoicePreviewPlayer {
             }
 
             private fun handleMessage(ws: WebSocket, payload: String) {
-                if (finished.get() || playbackSessionId.get() != previewSession) return
+                if (finished.get() || playbackSessionId.get() != previewSession || activeSocket !== ws) return
                 try {
                     val obj = json.parseToJsonElement(payload).jsonObject
                     if (obj.containsKey("setupComplete")) {
@@ -1002,7 +1040,7 @@ object VoicePreviewPlayer {
                                             add(buildJsonObject {
                                                 put(
                                                     "text",
-                                                    "Say warmly and briefly in one short sentence: Namaste! Main Zoya hoon, aapki dost."
+                                                    "Say warmly and briefly in one short sentence: ${greetingPrefix}Main Zoya hoon, aapki dost."
                                                 )
                                             })
                                         }
@@ -1028,7 +1066,7 @@ object VoicePreviewPlayer {
                     val turnComplete = serverContent?.get("turnComplete")?.jsonPrimitive?.booleanOrNull == true ||
                         serverContent?.get("turnComplete")?.jsonPrimitive?.content == "true"
                     if (turnComplete) {
-                        CoroutineScope(Dispatchers.IO).launch {
+                        playerScope.launch {
                             delay(800)
                             finishOnce()
                         }
@@ -1039,6 +1077,7 @@ object VoicePreviewPlayer {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (finished.get() || playbackSessionId.get() != previewSession || activeSocket !== webSocket) return
                 if (!gotAudio.get()) {
                     fallbackToTtsPreview()
                 } else {
@@ -1047,6 +1086,7 @@ object VoicePreviewPlayer {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (finished.get() || playbackSessionId.get() != previewSession || activeSocket !== webSocket) return
                 if (!gotAudio.get() && code != 1000) {
                     fallbackToTtsPreview()
                 } else {
@@ -1059,48 +1099,54 @@ object VoicePreviewPlayer {
     suspend fun testGeminiApiKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
         val cleaned = sanitizeApiKey(apiKey)
         if (cleaned.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("Pehle 'AQ.' API key paste karo."))
+            return@withContext Result.failure(IllegalArgumentException("Pehle apni Gemini API key paste karo."))
         }
-        if (!cleaned.startsWith("AQ.")) {
+        if (!isValidGeminiKey(cleaned)) {
             return@withContext Result.failure(
-                IllegalArgumentException("Sirf 'AQ.' key chalega — 'AQ...' se shuru hone wali key paste karo.")
+                IllegalArgumentException("Valid Gemini API key paste karo ('AIza...' ya 'AQ.' se shuru hone wali).")
             )
         }
 
-        // 1. Primary check: Gemini API (generativelanguage.googleapis.com) — Google AI Studio's new AQ. keys work here natively!
+        // 1. Primary check: Gemini API (generativelanguage.googleapis.com)
         val geminiResult = testGeminiRestEndpoint(cleaned)
         if (geminiResult.isSuccess) {
             return@withContext geminiResult
         }
 
-        // 2. Fallback check: Vertex Express (aiplatform.googleapis.com) — in case key is from a Vertex-only project
-        val vertexResult = testVertexExpressEndpoint(cleaned)
-        if (vertexResult.isSuccess) {
-            return@withContext vertexResult
+        // 2. Fallback check: Vertex Express (aiplatform.googleapis.com) for AQ. keys
+        if (isAqApiKey(cleaned)) {
+            val vertexResult = testVertexExpressEndpoint(cleaned)
+            if (vertexResult.isSuccess) {
+                return@withContext vertexResult
+            }
         }
 
-        // Prefer the clearer error message (Gemini API error when available)
         geminiResult
     }
 
     private fun testGeminiRestEndpoint(cleanedKey: String): Result<String> {
         return try {
+            val url = if (isAqApiKey(cleanedKey)) {
+                "https://generativelanguage.googleapis.com/v1beta/models"
+            } else {
+                "https://generativelanguage.googleapis.com/v1beta/models?key=$cleanedKey"
+            }
             val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models")
+                .url(url)
                 .header("x-goog-api-key", cleanedKey)
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    Result.success("AQ. API key bilkul sahi kaam kar rahi hai!")
+                    Result.success("Gemini API key bilkul sahi kaam kar rahi hai!")
                 } else {
                     val bodyStr = resp.body?.string().orEmpty()
                     val apiMsg = extractErrorMessage(bodyStr)
                     val reason = when (resp.code) {
-                        401 -> "AQ. key unauthorized hai (HTTP 401). Nayi valid 'AQ.' key paste karo."
-                        403 -> "AQ. key blocked ya permission nahi hai (HTTP 403): ${apiMsg ?: "API access check karo"}"
-                        400 -> "AQ. key format galat hai (HTTP 400): ${apiMsg ?: "Poori 'AQ.' key copy karo"}"
-                        else -> "AQ. key test fail (HTTP ${resp.code})${if (!apiMsg.isNullOrBlank()) ": $apiMsg" else ""}"
+                        401 -> "API key unauthorized hai (HTTP 401). Nayi valid key paste karo."
+                        403 -> "API key blocked ya permission nahi hai (HTTP 403): ${apiMsg ?: "API access check karo"}"
+                        400 -> "API key format galat hai (HTTP 400): ${apiMsg ?: "Poori key copy karo"}"
+                        else -> "API key test fail (HTTP ${resp.code})${if (!apiMsg.isNullOrBlank()) ": $apiMsg" else ""}"
                     }
                     Result.failure(IllegalStateException(reason))
                 }

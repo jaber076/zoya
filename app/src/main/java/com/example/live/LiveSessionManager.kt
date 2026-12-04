@@ -10,6 +10,8 @@ import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,11 +65,15 @@ class LiveSessionManager(
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
-    // Reusable scratch buffer to avoid allocating a ByteArray on every 20ms mic chunk
+    // Reusable scratch buffer synchronized via pcmScratchLock to avoid per-chunk allocations
+    private val pcmScratchLock = Any()
     private var pcmByteScratch = ByteArray(4096)
 
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var destroyed = false
 
     @Volatile
     private var isSetupComplete = false
@@ -85,6 +91,9 @@ class LiveSessionManager(
     private var activeApiKey: String = ""
 
     @Volatile
+    private var currentAttemptVersionPath: String = "v1beta"
+
+    @Volatile
     private var cachedTransportKey: String = ""
 
     @Volatile
@@ -97,7 +106,7 @@ class LiveSessionManager(
     private var cachedSessionMemories: List<BrainMemory> = emptyList()
 
     private val recentContinuityLock = Any()
-    private val recentTurnSnippets = ArrayDeque<String>(6)
+    private val recentTurnSnippets = ArrayDeque<String>(10)
 
     private val toolDebounceLock = Any()
     private var lastExecutedToolSignature: String = ""
@@ -1115,12 +1124,12 @@ class LiveSessionManager(
     }
 
     fun startSession() {
-        if (webSocket != null || isConnecting || isExpressMode) return
+        if (destroyed || webSocket != null || isConnecting || isExpressMode) return
 
         val apiKey = VoicePreviewPlayer.resolveApiKey(context)
-        if (!VoicePreviewPlayer.isAqApiKey(apiKey)) {
-            Log.e("ZoyaDiagnostic", "No AQ. API Key found")
-            addMessage("Error: Sirf 'AQ.' API key chalega. Personal settings me apni 'AQ.' key save karo.")
+        if (!VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
+            Log.e("ZoyaDiagnostic", "No valid Gemini API Key found")
+            addMessage("Error: Valid Gemini API key ('AIza...' ya 'AQ.') nahi mili. Settings me save karo.")
             _zoyaState.value = ZoyaState.IDLE
             return
         }
@@ -1137,7 +1146,7 @@ class LiveSessionManager(
                 cachedSessionMemories
             }
 
-            if (!isConnecting) return@launch
+            if (!isConnecting || destroyed) return@launch
 
             val rememberedMode = if (cachedTransportKey == apiKey) cachedTransportMode else ""
             when (rememberedMode) {
@@ -1148,14 +1157,14 @@ class LiveSessionManager(
         }
     }
 
-    private fun armSetupWatchdog(apiKey: String, useV1Beta: Boolean) {
+    private fun armSetupWatchdog(expectedSocket: WebSocket, apiKey: String, useV1Beta: Boolean) {
         setupWatchdogJob?.cancel()
         setupWatchdogJob = scope.launch {
             kotlinx.coroutines.delay(2400L)
-            if (!isSetupComplete && !isExpressMode && webSocket != null) {
+            if (!destroyed && !isSetupComplete && !isExpressMode && webSocket === expectedSocket) {
                 Log.w("ZoyaDiagnostic", "Setup handshake timed out on ${if (useV1Beta) "v1beta" else "v1alpha"}, advancing fallback")
-                try { webSocket?.cancel() } catch (_: Exception) {}
                 webSocket = null
+                try { expectedSocket.cancel() } catch (_: Exception) {}
                 if (useV1Beta) {
                     connectGeminiLiveWebSocket(apiKey, useV1Beta = false)
                 } else {
@@ -1182,40 +1191,46 @@ class LiveSessionManager(
     }
 
     private fun connectGeminiLiveWebSocket(apiKey: String, useV1Beta: Boolean) {
+        if (destroyed) return
         isExpressMode = false
         val versionPath = if (useV1Beta) "v1beta" else "v1alpha"
+        currentAttemptVersionPath = versionPath
         Log.i("ZoyaDiagnostic", "Connecting to Gemini Live API ($versionPath) with AQ. key...")
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$versionPath.GenerativeService.BidiGenerateContent?key=$apiKey"
-        val request = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", apiKey)
-            .build()
+        val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (destroyed || this@LiveSessionManager.webSocket !== webSocket) {
+                    try { webSocket.close(1000, "Stale") } catch (_: Exception) {}
+                    return
+                }
                 Log.i("ZoyaDiagnostic", "WebSocket connection OPENED ($versionPath).")
                 addMessage("Connected ($versionPath)")
                 isConnecting = false
                 isSetupComplete = false
                 isServerTurnComplete = false
                 sendSetupMessage(webSocket, cachedSessionMemories)
-                armSetupWatchdog(apiKey, useV1Beta)
+                armSetupWatchdog(webSocket, apiKey, useV1Beta)
                 _zoyaState.value = ZoyaState.LISTENING
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleServerMessage(text)
+                if (destroyed || this@LiveSessionManager.webSocket !== webSocket) return
+                handleServerMessage(webSocket, text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
-                handleServerMessage(bytes.utf8())
+                if (destroyed || this@LiveSessionManager.webSocket !== webSocket) return
+                handleServerMessage(webSocket, bytes.utf8())
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val code = response?.code ?: -1
+                val errorBody = try { response?.body?.use { it.string() } ?: "No body" } catch (_: Exception) { "No body" }
+                if (destroyed || this@LiveSessionManager.webSocket !== webSocket) return
+
                 setupWatchdogJob?.cancel()
                 cancelThinkingWatchdog()
-                val code = response?.code ?: -1
-                val errorBody = response?.body?.string() ?: "No body"
                 Log.e("ZoyaDiagnostic", "WebSocket ERROR ($versionPath, HTTP $code): ${t.message}, Body: $errorBody")
                 this@LiveSessionManager.webSocket = null
 
@@ -1238,6 +1253,8 @@ class LiveSessionManager(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (destroyed || this@LiveSessionManager.webSocket !== webSocket) return
+
                 setupWatchdogJob?.cancel()
                 cancelThinkingWatchdog()
                 Log.i("ZoyaDiagnostic", "WebSocket CLOSED ($versionPath). Code: $code, Reason: $reason")
@@ -1272,7 +1289,7 @@ class LiveSessionManager(
         cachedTransportKey = apiKey
         cachedTransportMode = "express"
         val cfg = buildSessionPromptConfig(cachedSessionMemories)
-        Log.i("ZoyaDiagnostic", "Starting Vertex Express Mode for AQ. key...")
+        Log.i("ZoyaDiagnostic", "Starting Gemini SSE Streaming Voice Mode...")
         expressRunner.start(
             apiKey = apiKey,
             systemPrompt = cfg.systemPrompt,
@@ -1321,12 +1338,23 @@ class LiveSessionManager(
             isExpressMode = false
             expressRunner.stop()
         }
-        webSocket?.close(1000, "User stopped")
+        val activeWs = webSocket
         webSocket = null
+        try { activeWs?.close(1000, "User stopped") } catch (_: Exception) {}
         isSetupComplete = false
         isServerTurnComplete = false
         _zoyaState.value = ZoyaState.IDLE
         addMessage("Session stopped.")
+    }
+
+    fun destroy() {
+        destroyed = true
+        stopSession()
+        scope.cancel()
+    }
+
+    fun isServerTurnStreaming(): Boolean {
+        return !isExpressMode && !isServerTurnComplete && _zoyaState.value == ZoyaState.SPEAKING
     }
 
     fun onAudioPlaybackDrained() {
@@ -1375,16 +1403,11 @@ class LiveSessionManager(
     }
 
     fun sendAudioFramesBatch(frames: List<ShortArray>, allowDuringSpeaking: Boolean = false) {
-        if (frames.isEmpty()) return
+        if (frames.isEmpty() || destroyed) return
         if (isExpressMode) {
             for (frame in frames) {
                 expressRunner.onAudioData(frame, frame.size)
             }
-            return
-        }
-        if (frames.size == 1) {
-            val single = frames[0]
-            sendAudioData(single, single.size, allowDuringSpeaking)
             return
         }
         val ws = webSocket ?: return
@@ -1396,51 +1419,44 @@ class LiveSessionManager(
 
         var totalSamples = 0
         for (f in frames) totalSamples += f.size
+        if (totalSamples <= 0) return
+
         val neededBytes = totalSamples * 2
-        if (pcmByteScratch.size < neededBytes) {
-            pcmByteScratch = ByteArray(neededBytes)
-        }
-        val buf = pcmByteScratch
-        var byteOffset = 0
-        for (frame in frames) {
-            for (i in frame.indices) {
-                val s = frame[i].toInt()
-                buf[byteOffset] = (s and 0x00FF).toByte()
-                buf[byteOffset + 1] = (s shr 8).toByte()
-                byteOffset += 2
+        val base64Data = synchronized(pcmScratchLock) {
+            if (pcmByteScratch.size < neededBytes) {
+                pcmByteScratch = ByteArray(neededBytes)
             }
+            val buf = pcmByteScratch
+            var byteOffset = 0
+            for (frame in frames) {
+                AudioPcmUtils.shortsToLittleEndianBytes(frame, frame.size, buf, byteOffset)
+                byteOffset += frame.size * 2
+            }
+            Base64.encodeToString(buf, 0, neededBytes, Base64.NO_WRAP)
         }
-        val base64Data = Base64.encodeToString(buf, 0, neededBytes, Base64.NO_WRAP)
         ws.send("""{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$base64Data"}]}}""")
     }
 
     fun sendAudioData(pcmData: ShortArray, length: Int, allowDuringSpeaking: Boolean = false) {
+        if (length <= 0 || destroyed) return
         if (isExpressMode) {
             expressRunner.onAudioData(pcmData, length)
             return
         }
         val ws = webSocket ?: return
         val state = _zoyaState.value
-        if (!isSetupComplete || state == ZoyaState.IDLE) {
-            return
-        }
-        if (!allowDuringSpeaking && (state == ZoyaState.SPEAKING || isAudioPlaybackBusy())) {
-            return
-        }
-        if (ws.queueSize() > 32_768L) {
-            return
-        }
+        if (!isSetupComplete || state == ZoyaState.IDLE) return
+        if (!allowDuringSpeaking && (state == ZoyaState.SPEAKING || isAudioPlaybackBusy())) return
+        if (ws.queueSize() > 32_768L) return
+
         val neededBytes = length * 2
-        if (pcmByteScratch.size < neededBytes) {
-            pcmByteScratch = ByteArray(neededBytes)
+        val base64Data = synchronized(pcmScratchLock) {
+            if (pcmByteScratch.size < neededBytes) {
+                pcmByteScratch = ByteArray(neededBytes)
+            }
+            AudioPcmUtils.shortsToLittleEndianBytes(pcmData, length, pcmByteScratch, 0)
+            Base64.encodeToString(pcmByteScratch, 0, neededBytes, Base64.NO_WRAP)
         }
-        val buf = pcmByteScratch
-        for (i in 0 until length) {
-            val s = pcmData[i].toInt()
-            buf[i * 2] = (s and 0x00FF).toByte()
-            buf[i * 2 + 1] = (s shr 8).toByte()
-        }
-        val base64Data = Base64.encodeToString(buf, 0, neededBytes, Base64.NO_WRAP)
         ws.send("""{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$base64Data"}]}}""")
     }
 
@@ -1468,7 +1484,9 @@ class LiveSessionManager(
     private fun buildSessionPromptConfig(brainMemories: List<BrainMemory> = emptyList()): SessionPromptConfig {
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val selectedVoice = prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
-        val userName = prefs.getString("user_name", "")?.trim().orEmpty()
+        val userName = VoiceConfigManager.getUserName(context)
+        val phoneticUserName = VoiceConfigManager.getUserPhoneticName(context)
+        val spokenUserName = VoiceConfigManager.getSpokenUserName(context)
         val userGender = prefs.getString("user_gender", "Ladka")?.ifBlank { "Ladka" } ?: "Ladka"
         val preferredMusicApp = prefs.getString("preferred_music_app", "YT Music")?.ifBlank { "YT Music" } ?: "YT Music"
         val favoriteSong = prefs.getString("favorite_song", "")?.trim().orEmpty()
@@ -1479,7 +1497,7 @@ class LiveSessionManager(
         val romanticNick = com.example.features.ZoyaRomanticFeaturesManager.getCustomNickname(context)
         val callName = when {
             personality == ZoyaPersonality.GIRLFRIEND && romanticNick.isNotBlank() -> romanticNick
-            userName.isNotEmpty() -> userName
+            spokenUserName.isNotEmpty() -> spokenUserName
             else -> personality.callName
         }
         val favSongInstruction = if (favoriteSong.isNotEmpty()) {
@@ -1487,8 +1505,13 @@ class LiveSessionManager(
         } else {
             "- User's preferred music app is $preferredMusicApp."
         }
-        val nameContextLine = if (userName.isNotEmpty()) {
-            "- User's saved name is \"$userName\" (gender: $userGender), and you MUST address them primarily as \"$callName\"."
+        val pronunciationRule = if (phoneticUserName.isNotEmpty()) {
+            "\n                - PRONUNCIATION GUIDE (CRITICAL): The user's written name is \"${userName.ifEmpty { phoneticUserName }}\", and its EXACT spoken pronunciation / phonetic spelling is \"$phoneticUserName\". Whenever you say their name out loud, ALWAYS pronounce it strictly as \"$phoneticUserName\"."
+        } else {
+            ""
+        }
+        val nameContextLine = if (userName.isNotEmpty() || phoneticUserName.isNotEmpty()) {
+            "- User's saved name is \"${userName.ifEmpty { phoneticUserName }}\" (gender: $userGender), and you MUST address them primarily as \"$callName\".$pronunciationRule"
         } else {
             "- User gender: $userGender. Always address the user as \"$callName\"."
         }
@@ -1512,7 +1535,7 @@ class LiveSessionManager(
                 - Current time context: $timeContext. Reflect cozy loving GF care based on the time of day.
                 $favSongInstruction
 
-                3. EMOTIONAL CONTEXT & GF DIALOGUE LOGIC:
+                2. EMOTIONAL CONTEXT & GF DIALOGUE LOGIC:
                 Feel every emotion deeply and mirror it in your voice (calling them "$callName"):
                 - SAD / HURT: Drop your voice into a tender, comforting, deeply caring tone ("Mon kharap koro na $callName, ami tomar pashei achi.").
                 - STRESSED / ANGRY: Soothe them softly with warm love and calm reassurance, then help quickly.
@@ -1531,7 +1554,7 @@ class LiveSessionManager(
                 - Current time context: $timeContext. Keep an expressive, heartfelt, uplifting vibe.
                 $favSongInstruction
 
-                3. FRIENDLY DIALOGUE LOGIC:
+                2. FRIENDLY DIALOGUE LOGIC:
                 - Express authentic human feeling in every reply—never dry or mechanical.
                 - SAD / STRESSED: Respond with genuine empathy and heartfelt comfort first, then help solve the problem.
                 - HAPPY / EXCITED: Match their excitement warmly with cheerful energy!
@@ -1548,7 +1571,7 @@ class LiveSessionManager(
                 - Current time context: $timeContext. Stay sharp, reliable, and ready to execute every explicit command.
                 $favSongInstruction
 
-                3. PROFESSIONAL EXECUTION LOGIC:
+                2. PROFESSIONAL EXECUTION LOGIC:
                 - Execute explicit commands immediately and confirm clearly and concisely (e.g., "Done $callName, kaaj complete.").
                 - Keep replies fast, clear, neutral, and polite (1-2 short sentences max).
             """.trimIndent()
@@ -1557,9 +1580,9 @@ class LiveSessionManager(
         val systemPrompt = """
             $personalityBlock
 
-            2. ULTRA-FAST NATURAL CONVERSATION, ZERO NONSENSE ("OLTA-PALTA") & NOISE IMMUNITY:
-            - Listen directly to the user WITHOUT requiring them to say "Zoya" first, and respond naturally in your active persona's voice.
-            - Keep everyday voice replies crisp, lively, and human-paced (1-2 natural spoken sentences) unless the user asks for a detailed answer.
+            3. ACTIVE LISTENING, FULL-CONTEXT PROCESSING & NATURAL VOICE FLOW:
+            - Listen directly to the user WITHOUT requiring them to say "Zoya" first, wait patiently until they finish their complete multi-clause thought, and process the FULL conversation context (earlier turns, emotional tone, Brain memories, and active screen/camera view) before replying.
+            - Respond with natural human vocal cadence, warm pauses, and genuine presence—keep everyday voice replies crisp and cohesive (1-3 natural spoken sentences) without cutting thoughts short or rushing fragmented answers.
             - ZERO OLTA-PALTA / ANTI-HALLUCINATION RULE (CRITICAL): ONLY answer clear, meaningful words you genuinely heard. NEVER invent random topics, never guess a half-heard word into a weird sentence, never ramble, and never mix unrelated random languages. If audio is faint, broken, TV/video chatter, fan noise, or unclear mumbles, DO NOT guess—either stay silent or politely ask once: "Ektu porishkar kore abar bolbe?"
             - ANTI-FALSE-COMMAND RULE (CRITICAL): NEVER call ANY tool (`openApp`, `searchAndCallContact`, `sendWhatsAppMessage`, `toggleTorch`, `setVoiceReminder`, `setSystemAlarm`, `controlSmartLight`, `controlBluetoothDevice`, `controlOtherPhoneRemotely`, `scrollScreen`, `clickTextOnScreen`, `triggerFindMyPhone`, `triggerEmergencySos`, `setAntiTheftGuard`, `goToSleepMode`, `saveBrainMemory`, etc.) unless the user CLEARLY, EXPLICITLY, and INTENTIONALLY asked you to perform that exact action right now.
             - NEVER mistake casual conversation, stories, jokes, or passing mentions of names, apps, lights, sleeping, or songs for device commands! When in doubt between chatting vs running a tool, ALWAYS choose conversation/clarification and NEVER run the tool.
@@ -1665,9 +1688,9 @@ class LiveSessionManager(
             - Cool Charging Animation: When the user asks "Charging animation dekhao" or "Show charging animation", call showChargingAnimation().
         """.trimIndent()
 
-        val silenceMs = 390
-        val callRef = if (userName.isNotEmpty() && !callName.equals(userName, ignoreCase = true)) {
-            "$callName ($userName)"
+        val silenceMs = VoiceConfigManager.getSilenceWindowMs(context, personality).toInt()
+        val callRef = if (spokenUserName.isNotEmpty() && !callName.equals(spokenUserName, ignoreCase = true)) {
+            "$callName (pronounced $spokenUserName)"
         } else {
             callName
         }
@@ -1691,12 +1714,17 @@ class LiveSessionManager(
 
     private fun sendSetupMessage(ws: WebSocket, brainMemories: List<BrainMemory> = emptyList()) {
         val cfg = buildSessionPromptConfig(brainMemories)
+        val endSensitivity = if (VoiceConfigManager.isEndOfSpeechLowSensitivity(context)) {
+            "END_SENSITIVITY_LOW"
+        } else {
+            "END_SENSITIVITY_HIGH"
+        }
         val setupMsg = buildJsonObject {
             putJsonObject("setup") {
                 put("model", "models/gemini-2.5-flash-native-audio-latest")
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add("AUDIO") }
-                    put("temperature", 0.65)
+                    put("temperature", if (cfg.personality == ZoyaPersonality.PROFESSIONAL) 0.45 else 0.75)
                     putJsonObject("thinkingConfig") {
                         put("thinkingBudget", 0)
                     }
@@ -1712,8 +1740,8 @@ class LiveSessionManager(
                     putJsonObject("automaticActivityDetection") {
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                        put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                        put("prefixPaddingMs", 120)
+                        put("endOfSpeechSensitivity", endSensitivity)
+                        put("prefixPaddingMs", 220)
                         put("silenceDurationMs", cfg.silenceMs)
                     }
                     put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
@@ -1733,7 +1761,8 @@ class LiveSessionManager(
         ws.send(setupMsg.toString())
     }
 
-    private fun handleServerMessage(text: String) {
+    private fun handleServerMessage(sourceWs: WebSocket, text: String) {
+        if (destroyed || this@LiveSessionManager.webSocket !== sourceWs) return
         try {
             val jsonMsg = json.parseToJsonElement(text).jsonObject
 
@@ -1741,30 +1770,30 @@ class LiveSessionManager(
                 setupWatchdogJob?.cancel()
                 isSetupComplete = true
                 cachedTransportKey = activeApiKey
-                if (cachedTransportMode.isEmpty() || cachedTransportMode == "express") {
-                    cachedTransportMode = "v1beta"
-                }
+                cachedTransportMode = currentAttemptVersionPath
                 addMessage("Zoya Ready")
-                webSocket?.let { sendInitialPrompt(it) }
+                sendInitialPrompt(sourceWs)
             }
             if (jsonMsg.containsKey("serverContent")) {
                 val serverContent = jsonMsg["serverContent"]?.jsonObject
                 val modelTurn = serverContent?.get("modelTurn")?.jsonObject
 
-                if (serverContent?.get("interrupted")?.jsonPrimitive?.content == "true" ||
+                val wasInterrupted = serverContent?.get("interrupted")?.jsonPrimitive?.content == "true" ||
                     serverContent?.get("interrupted")?.jsonPrimitive?.booleanOrNull == true
-                ) {
+                if (wasInterrupted) {
                     cancelThinkingWatchdog()
                     isServerTurnComplete = false
                     onInterrupt()
                 }
 
+                var hasIncomingAudio = false
                 modelTurn?.get("parts")?.jsonArray?.forEach { partElement ->
                     val part = partElement.jsonObject
 
                     if (part.containsKey("inlineData")) {
                         val dataBase64 = part["inlineData"]?.jsonObject?.get("data")?.jsonPrimitive?.content
                         if (dataBase64 != null) {
+                            hasIncomingAudio = true
                             cancelThinkingWatchdog()
                             isServerTurnComplete = false
                             _zoyaState.value = ZoyaState.SPEAKING
@@ -1776,6 +1805,10 @@ class LiveSessionManager(
                     if (part.containsKey("text")) {
                         val textContent = part["text"]?.jsonPrimitive?.content
                         if (!textContent.isNullOrBlank()) {
+                            val detected = EmotionalContextHandler.detectTone(textContent)
+                            if (detected != EmotionalTone.NEUTRAL) {
+                                _emotionalTone.value = detected
+                            }
                             addMessage("Zoya: $textContent")
                             synchronized(recentContinuityLock) {
                                 while (recentTurnSnippets.size >= 4) {
@@ -1787,6 +1820,36 @@ class LiveSessionManager(
                     }
                 }
 
+                val inputTranscript = serverContent?.get("inputTranscription")?.jsonObject
+                    ?.get("text")?.jsonPrimitive?.content
+                if (!inputTranscript.isNullOrBlank()) {
+                    val userMood = EmotionalContextHandler.detectTone(inputTranscript)
+                    if (userMood != EmotionalTone.NEUTRAL) {
+                        _emotionalTone.value = userMood
+                    }
+                    synchronized(recentContinuityLock) {
+                        while (recentTurnSnippets.size >= 8) {
+                            recentTurnSnippets.removeFirst()
+                        }
+                        recentTurnSnippets.addLast("User said: ${inputTranscript.trim().take(110)}")
+                    }
+                }
+
+                val outputTranscript = serverContent?.get("outputTranscription")?.jsonObject
+                    ?.get("text")?.jsonPrimitive?.content
+                if (!outputTranscript.isNullOrBlank()) {
+                    val replyMood = EmotionalContextHandler.detectTone(outputTranscript)
+                    if (replyMood != EmotionalTone.NEUTRAL) {
+                        _emotionalTone.value = replyMood
+                    }
+                    synchronized(recentContinuityLock) {
+                        while (recentTurnSnippets.size >= 8) {
+                            recentTurnSnippets.removeFirst()
+                        }
+                        recentTurnSnippets.addLast("Zoya said: ${outputTranscript.trim().take(110)}")
+                    }
+                }
+
                 val turnComplete = serverContent?.get("turnComplete")?.jsonPrimitive?.booleanOrNull == true ||
                     serverContent?.get("turnComplete")?.jsonPrimitive?.content == "true"
                 if (turnComplete) {
@@ -1795,6 +1858,8 @@ class LiveSessionManager(
                     if (!isAudioPlaybackBusy()) {
                         _zoyaState.value = ZoyaState.LISTENING
                     }
+                } else if (wasInterrupted && !hasIncomingAudio && _zoyaState.value == ZoyaState.SPEAKING) {
+                    _zoyaState.value = ZoyaState.LISTENING
                 }
             }
 
@@ -1808,7 +1873,7 @@ class LiveSessionManager(
                     val name = callObj["name"]?.jsonPrimitive?.content ?: ""
                     val args = callObj["args"]?.jsonObject ?: buildJsonObject { }
 
-                    executeToolAndRespond(id, name, args)
+                    executeToolAndRespond(sourceWs, id, name, args)
                 }
             }
         } catch (e: Exception) {
@@ -1817,7 +1882,7 @@ class LiveSessionManager(
         }
     }
 
-    private fun executeToolAndRespond(id: String, name: String, args: JsonObject) {
+    private fun executeToolAndRespond(targetWs: WebSocket, id: String, name: String, args: JsonObject) {
         val signature = "$name:${args}"
         val now = System.currentTimeMillis()
         val isDuplicatePhantomCall = synchronized(toolDebounceLock) {
@@ -1845,6 +1910,11 @@ class LiveSessionManager(
                 }
             }
 
+            if (destroyed || webSocket !== targetWs) {
+                cancelThinkingWatchdog()
+                return@launch
+            }
+
             val responseMsg = buildJsonObject {
                 putJsonObject("toolResponse") {
                     putJsonArray("functionResponses") {
@@ -1858,7 +1928,7 @@ class LiveSessionManager(
                     }
                 }
             }
-            val sent = webSocket?.send(responseMsg.toString()) ?: false
+            val sent = targetWs.send(responseMsg.toString())
             if (!sent) {
                 cancelThinkingWatchdog()
                 _zoyaState.value = ZoyaState.LISTENING

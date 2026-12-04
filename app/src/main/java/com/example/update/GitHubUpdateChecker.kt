@@ -48,7 +48,7 @@ object GitHubUpdateChecker {
     private const val TAGS_ATOM_URL = "$GITHUB_BASE/$REPO_OWNER/$REPO_NAME/tags.atom"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     private const val TAGS_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/tags?per_page=1"
-    private const val USER_AGENT = "Zoya-Assistant-Android/1.7"
+    private const val USER_AGENT = "Zoya-Assistant-Android/1.8"
 
     @Volatile
     private var apiRateLimitedUntilMs: Long = 0L

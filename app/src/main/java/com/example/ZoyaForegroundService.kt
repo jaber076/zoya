@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -17,7 +18,6 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
-import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
@@ -30,6 +30,7 @@ import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.license.ZoyaLicenseController
+import com.example.live.AudioPcmUtils
 import com.example.live.LiveSessionManager
 import com.example.live.MicrophoneAudioProcessor
 import com.example.live.ZoyaState
@@ -41,11 +42,10 @@ import com.example.screenshare.ZoyaScreenShareManager
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -54,15 +54,16 @@ import kotlin.concurrent.thread
 
 class ZoyaForegroundService : Service() {
 
-    private val job = Job()
+    private val job = SupervisorJob()
     private val scope = CoroutineScope(Dispatchers.IO + job)
+    private val audioTrackLock = Any()
+    private val micLifecycleLock = Any()
 
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var gainControl: AutomaticGainControl? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
 
@@ -88,12 +89,12 @@ class ZoyaForegroundService : Service() {
     private val outputSampleRate = 24000
     private val outChannelConfig = AudioFormat.CHANNEL_OUT_MONO
 
-    // High-clarity noise-immune speech front-end: 90Hz HPF + 3-frame onset gate + pre-roll + 220ms VAD
+    // High-clarity noise-immune speech front-end: 90Hz HPF + 3-frame onset gate + 280ms pre-roll + 420ms active-listening VAD
     private val micProcessor = MicrophoneAudioProcessor(
         sampleRate = sampleRate,
         frameSize = captureFrameSamples,
-        preRollFramesCount = 10,
-        speechHangoverMs = 220L,
+        preRollFramesCount = 14,
+        speechHangoverMs = 420L,
         minOnsetFrames = 3
     )
 
@@ -185,42 +186,37 @@ class ZoyaForegroundService : Service() {
     private val totalPlaybackFramesWritten = AtomicLong(0L)
     private val playbackHeadOffset = AtomicLong(0L)
 
+    @Volatile
+    private var cachedHeadsetConnected = false
+
+    @Volatile
+    private var lastHeadsetCheckMs = 0L
+
+    @Volatile
+    private var postTurnEchoGuardUntilMs = 0L
+
+    @Volatile
+    private var cachedAntiInterruptShield = true
+
+    private var consecutiveBargeInFrames = 0
+
     // Room-echo settle guard after AudioTrack finishes so Zoya never hears her own voice echo
-    private val speakerEchoTailGuardMs = 155L
+    private val speakerEchoTailGuardMs = 230L
 
-    private fun isAudioPlaybackBusy(): Boolean {
-        if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
-        val now = System.currentTimeMillis()
-        val lastWriteAgeMs = if (lastPlaybackActivityTime > 0L) now - lastPlaybackActivityTime else Long.MAX_VALUE
-
-        // Hard deadline guarantee: prevents OEM playbackHeadPosition stalls from ever locking SPEAKING state
-        if (lastWriteAgeMs > 380L) {
-            return false
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            refreshHeadsetConnectedCache()
         }
 
-        val track = audioTrack
-        val writtenFrames = totalPlaybackFramesWritten.get()
-        if (track != null && writtenFrames > 0L && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-            val headPos = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - playbackHeadOffset.get()
-            val remainingFrames = writtenFrames - headPos
-            if (remainingFrames > 260L && lastWriteAgeMs <= 250L) {
-                lastHardwareDrainCompleteTime = 0L
-                return true
-            }
-            if (lastHardwareDrainCompleteTime == 0L) {
-                lastHardwareDrainCompleteTime = now
-            }
-            val sinceDrain = now - lastHardwareDrainCompleteTime
-            val guardMs = if (isHeadsetConnected()) 15L else speakerEchoTailGuardMs
-            return sinceDrain < guardMs
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            refreshHeadsetConnectedCache()
         }
-        val fallbackGuard = if (isHeadsetConnected()) 20L else 165L
-        return lastWriteAgeMs < fallbackGuard
     }
 
-    private fun isHeadsetConnected(): Boolean {
-        val am = audioManager ?: return false
-        return try {
+    private fun refreshHeadsetConnectedCache() {
+        val am = audioManager ?: return
+        lastHeadsetCheckMs = System.currentTimeMillis()
+        cachedHeadsetConnected = try {
             val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             devices.any { device ->
                 when (device.type) {
@@ -238,17 +234,87 @@ class ZoyaForegroundService : Service() {
         }
     }
 
+    private fun isHeadsetConnectedCached(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastHeadsetCheckMs > 3000L) {
+            refreshHeadsetConnectedCache()
+        }
+        return cachedHeadsetConnected
+    }
+
+    private fun isAudioPlaybackBusy(): Boolean {
+        if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
+        val now = System.currentTimeMillis()
+        val lastWriteAgeMs = if (lastPlaybackActivityTime > 0L) now - lastPlaybackActivityTime else Long.MAX_VALUE
+
+        // While the server is actively streaming a voice turn, allow up to 1400ms network chunk jitter
+        // without pausing AudioTrack or dropping out of SPEAKING state mid-sentence.
+        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming()) {
+            if (lastWriteAgeMs < 1400L) {
+                return true
+            }
+        }
+
+        // Hard deadline guarantee: prevents OEM playbackHeadPosition stalls from ever locking SPEAKING state
+        if (lastWriteAgeMs > 480L) {
+            return false
+        }
+
+        val track = audioTrack
+        val writtenFrames = totalPlaybackFramesWritten.get()
+        if (track != null && writtenFrames > 0L && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+            val headPos = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - playbackHeadOffset.get()
+            val remainingFrames = writtenFrames - headPos
+            if (remainingFrames > 260L && lastWriteAgeMs <= 280L) {
+                lastHardwareDrainCompleteTime = 0L
+                return true
+            }
+            if (lastHardwareDrainCompleteTime == 0L) {
+                lastHardwareDrainCompleteTime = now
+            }
+            val sinceDrain = now - lastHardwareDrainCompleteTime
+            val guardMs = if (isHeadsetConnectedCached()) 20L else speakerEchoTailGuardMs
+            return sinceDrain < guardMs
+        }
+        val fallbackGuard = if (isHeadsetConnectedCached()) 25L else 185L
+        return lastWriteAgeMs < fallbackGuard
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                flushAudioOutputImmediately()
+                if (::liveSessionManager.isInitialized) {
+                    liveSessionManager.interruptCurrentPlayback()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                synchronized(audioTrackLock) {
+                    try { audioTrack?.setVolume(0.32f) } catch (_: Exception) {}
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                synchronized(audioTrackLock) {
+                    try { audioTrack?.setVolume(1.0f) } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
     private fun requestVoiceAudioFocus() {
         val am = audioManager ?: return
+        abandonVoiceAudioFocus()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
+                    .setOnAudioFocusChangeListener(audioFocusListener, serviceHandler)
                     .setAcceptsDelayedFocusGain(false)
                     .build()
                 audioFocusRequest = req
@@ -256,7 +322,7 @@ class ZoyaForegroundService : Service() {
             } else {
                 @Suppress("DEPRECATION")
                 am.requestAudioFocus(
-                    null,
+                    audioFocusListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )
@@ -274,7 +340,7 @@ class ZoyaForegroundService : Service() {
                 audioFocusRequest = null
             } else {
                 @Suppress("DEPRECATION")
-                am.abandonAudioFocus(null)
+                am.abandonAudioFocus(audioFocusListener)
             }
         } catch (_: Exception) {}
     }
@@ -283,7 +349,12 @@ class ZoyaForegroundService : Service() {
         super.onCreate()
         try {
             activeService = this
+            cachedAntiInterruptShield = com.example.live.VoiceConfigManager.isAntiInterruptShieldEnabled(this)
             audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            refreshHeadsetConnectedCache()
+            try {
+                audioManager?.registerAudioDeviceCallback(audioDeviceCallback, serviceHandler)
+            } catch (_: Exception) {}
             ZoyaOverlayManager.setServiceActive(this, true)
             com.example.features.ZoyaRemoteBluetoothLightManager.syncPreferences(this)
             com.example.features.ZoyaTouchGuardManager.registerSystemReceiver(this)
@@ -386,13 +457,17 @@ class ZoyaForegroundService : Service() {
             lastPlaybackActivityTime = 0L
             lastHardwareDrainCompleteTime = 0L
             totalPlaybackFramesWritten.set(0L)
+            consecutiveBargeInFrames = 0
             _audioLevelFlow.value = 0f
-            audioTrack?.let { track ->
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.pause()
-                    track.flush()
-                    playbackHeadOffset.set(track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
-                    track.play()
+            synchronized(audioTrackLock) {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                            track.pause()
+                        }
+                        track.flush()
+                        playbackHeadOffset.set(track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -400,24 +475,46 @@ class ZoyaForegroundService : Service() {
         }
     }
 
-    private fun applyTurnStartSoftFadeIn(pcmBytes: ByteArray) {
-        // 5ms fade-in @ 24kHz PCM16 mono = 120 samples (240 bytes) to eliminate initial speaker pop/click
-        val fadeSamples = minOf(120, pcmBytes.size / 2)
-        if (fadeSamples <= 1) return
-        for (i in 0 until fadeSamples) {
-            val gain = i.toFloat() / fadeSamples.toFloat()
-            val lo = pcmBytes[i * 2].toInt() and 0xFF
-            val hi = pcmBytes[i * 2 + 1].toInt() shl 8
-            val sample = ((hi or lo).toShort() * gain).toInt().coerceIn(-32768, 32767)
-            pcmBytes[i * 2] = (sample and 0xFF).toByte()
-            pcmBytes[i * 2 + 1] = (sample shr 8).toByte()
+    private fun buildAudioTrackInstance(): AudioTrack? {
+        val minBuf = AudioTrack.getMinBufferSize(outputSampleRate, outChannelConfig, audioFormat)
+        // 4x minBuf (~340ms PCM ring buffer) prevents choppy underruns on mobile network jitter
+        // while MODE_STREAM still starts outputting the first syllable immediately.
+        val finalBuf = if (minBuf > 0) maxOf(minBuf * 4, 16384) else 16384
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(audioFormat)
+                    .setSampleRate(outputSampleRate)
+                    .setChannelMask(outChannelConfig)
+                    .build()
+            )
+            .setBufferSizeInBytes(finalBuf)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { track.release() }
+            return null
         }
+        return track
     }
 
-    private fun refreshVoiceClarityGain() {
-        try {
-            loudnessEnhancer?.setTargetGain(if (isHeadsetConnected()) 60 else 220)
-        } catch (_: Exception) {}
+    private fun rebuildAudioTrackLocked(): AudioTrack? {
+        try { audioTrack?.pause() } catch (_: Exception) {}
+        try { audioTrack?.flush() } catch (_: Exception) {}
+        try { audioTrack?.stop() } catch (_: Exception) {}
+        try { audioTrack?.release() } catch (_: Exception) {}
+        audioTrack = null
+        val fresh = buildAudioTrackInstance()
+        audioTrack = fresh
+        playbackHeadOffset.set(0L)
+        totalPlaybackFramesWritten.set(0L)
+        return fresh
     }
 
     private fun startAudioPlaybackLoop() {
@@ -427,44 +524,77 @@ class ZoyaForegroundService : Service() {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             } catch (_: Exception) {}
 
+            var hasPendingDrainNotify = false
             while (isAudioPlaybackActive && !Thread.currentThread().isInterrupted) {
                 try {
-                    val data = audioOutputQueue.poll(8, TimeUnit.MILLISECONDS)
+                    val data = if (hasPendingDrainNotify) {
+                        audioOutputQueue.poll(24, TimeUnit.MILLISECONDS)
+                    } else {
+                        audioOutputQueue.take()
+                    }
                     if (data != null) {
                         val isNewTurnChunk = totalPlaybackFramesWritten.get() == 0L
+                        hasPendingDrainNotify = true
                         isWritingAudio = true
                         lastHardwareDrainCompleteTime = 0L
                         lastPlaybackActivityTime = System.currentTimeMillis()
-                        val track = audioTrack
-                        if (track != null) {
-                            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                                playbackHeadOffset.set(track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                        val track = synchronized(audioTrackLock) {
+                            var t = audioTrack
+                            if (t == null || t.state != AudioTrack.STATE_INITIALIZED) {
+                                t = rebuildAudioTrackLocked()
+                            }
+                            if (t != null && t.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                                playbackHeadOffset.set(t.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
                                 totalPlaybackFramesWritten.set(0L)
-                                track.play()
+                                t.setVolume(1.0f)
+                                t.play()
+                            }
+                            t
+                        }
+                        if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+                            if (!isHeadsetConnectedCached()) {
+                                AudioPcmUtils.applySoftSpeakerBoost(data, gain = 1.18f)
                             }
                             if (isNewTurnChunk) {
-                                refreshVoiceClarityGain()
-                                applyTurnStartSoftFadeIn(data)
+                                AudioPcmUtils.applyTurnStartSoftFadeIn(data, outputSampleRate)
                             }
-                            _audioLevelFlow.value = MicrophoneAudioProcessor.computePcm16BytesLevel(data)
+                            _audioLevelFlow.value = AudioPcmUtils.computePcm16BytesLevel(data)
                             val writtenBytes = track.write(data, 0, data.size, AudioTrack.WRITE_BLOCKING)
                             if (writtenBytes > 0) {
                                 totalPlaybackFramesWritten.addAndGet((writtenBytes / 2).toLong())
+                            } else if (writtenBytes < 0) {
+                                Log.w("ZoyaDiagnostic", "AudioTrack write error=$writtenBytes — rebuilding track")
+                                synchronized(audioTrackLock) {
+                                    rebuildAudioTrackLocked()?.let { recovered ->
+                                        recovered.play()
+                                        val retryWritten = recovered.write(data, 0, data.size, AudioTrack.WRITE_BLOCKING)
+                                        if (retryWritten > 0) {
+                                            totalPlaybackFramesWritten.addAndGet((retryWritten / 2).toLong())
+                                        }
+                                    }
+                                }
                             }
                         }
                         lastPlaybackActivityTime = System.currentTimeMillis()
                         isWritingAudio = false
-                    } else if (!isWritingAudio && audioOutputQueue.isEmpty()) {
-                        if (!isAudioPlaybackBusy()) {
-                            totalPlaybackFramesWritten.set(0L)
+                    } else if (hasPendingDrainNotify && !isWritingAudio && audioOutputQueue.isEmpty() && !isAudioPlaybackBusy()) {
+                        totalPlaybackFramesWritten.set(0L)
+                        synchronized(audioTrackLock) {
                             audioTrack?.let { track ->
-                                playbackHeadOffset.set(track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                                if (track.state == AudioTrack.STATE_INITIALIZED) {
+                                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                                        track.pause()
+                                    }
+                                    playbackHeadOffset.set(track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                                }
                             }
-                            if (currentState == ZoyaState.SPEAKING) {
-                                _audioLevelFlow.value = 0f
-                            }
-                            liveSessionManager.onAudioPlaybackDrained()
                         }
+                        _audioLevelFlow.value = 0f
+                        hasPendingDrainNotify = false
+                        postTurnEchoGuardUntilMs = System.currentTimeMillis() +
+                            if (isHeadsetConnectedCached()) 30L else 250L
+                        micProcessor.softResetGateOnly(clearPreRoll = true)
+                        liveSessionManager.onAudioPlaybackDrained()
                     }
                 } catch (_: InterruptedException) {
                     break
@@ -478,44 +608,16 @@ class ZoyaForegroundService : Service() {
 
     private fun initAudioTrack() {
         try {
-            val minBuf = AudioTrack.getMinBufferSize(outputSampleRate, outChannelConfig, audioFormat)
-            // Tight 1.5x minimum buffer starts first syllable immediately without crackles
-            val finalBuf = if (minBuf > 0) (minBuf * 3 / 2).coerceAtLeast(minBuf) else 3072
-
-            val builder = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(audioFormat)
-                        .setSampleRate(outputSampleRate)
-                        .setChannelMask(outChannelConfig)
-                        .build()
-                )
-                .setBufferSizeInBytes(finalBuf)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            val track = buildAudioTrackInstance()
+            if (track == null) {
+                Log.e("ZoyaService", "AudioTrack failed to initialize")
+                return
             }
-
-            val track = builder.build()
-            audioTrack = track
-            try {
-                loudnessEnhancer = LoudnessEnhancer(track.audioSessionId).apply {
-                    setTargetGain(if (isHeadsetConnected()) 60 else 220)
-                    enabled = true
-                }
-            } catch (e: Exception) {
-                Log.w("ZoyaDiagnostic", "LoudnessEnhancer unavailable: ${e.message}")
+            synchronized(audioTrackLock) {
+                audioTrack = track
+                playbackHeadOffset.set(0L)
+                totalPlaybackFramesWritten.set(0L)
             }
-            playbackHeadOffset.set(0L)
-            totalPlaybackFramesWritten.set(0L)
-            track.play()
             startAudioPlaybackLoop()
         } catch (e: Exception) {
             Log.e("ZoyaService", "Error initializing AudioTrack", e)
@@ -533,86 +635,110 @@ class ZoyaForegroundService : Service() {
     }
 
     private fun startMicrophoneLoop(allowRetry: Boolean = true) {
-        if (isPausedByUser) return
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            Log.e("ZoyaDiagnostic", "Missing RECORD_AUDIO permission")
-            return
-        }
-
-        try {
-            val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-            val finalBuf = if (minBuf > 0) maxOf(minBuf * 2, captureFrameSamples * 4) else 4096
-
-            Log.i("ZoyaDiagnostic", "Starting enhanced microphone loop. bufSize=$finalBuf")
-
-            val ctx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                createAttributionContext("zoya_audio")
-            } else {
-                this
-            }
-
-            // VOICE_COMMUNICATION enables hardware AEC/NS; fallback to VOICE_RECOGNITION if init fails
-            audioRecord = buildAudioRecord(ctx, MediaRecorder.AudioSource.VOICE_COMMUNICATION, finalBuf)
-                ?: buildAudioRecord(ctx, MediaRecorder.AudioSource.VOICE_RECOGNITION, finalBuf)
-
-            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e("ZoyaDiagnostic", "AudioRecord initialization failed! allowRetry=$allowRetry")
-                if (allowRetry && !isPausedByUser) {
-                    serviceHandler.postDelayed({
-                        if (!isPausedByUser && !isRecording) {
-                            startMicrophoneLoop(allowRetry = false)
-                        }
-                    }, 420L)
-                }
+        synchronized(micLifecycleLock) {
+            if (isPausedByUser) return
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Log.e("ZoyaDiagnostic", "Missing RECORD_AUDIO permission")
                 return
             }
 
-            val sessionId = audioRecord!!.audioSessionId
+            // Always tear down any prior AudioRecord/effects before opening a fresh capture loop
+            if (audioRecord != null || isRecording || micThread != null) {
+                stopMicrophoneOnly()
+            }
+
             try {
-                if (NoiseSuppressor.isAvailable()) {
-                    noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+                val finalBuf = if (minBuf > 0) maxOf(minBuf * 2, captureFrameSamples * 4) else 4096
+
+                Log.i("ZoyaDiagnostic", "Starting enhanced microphone loop. bufSize=$finalBuf")
+
+                val ctx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    createAttributionContext("zoya_audio")
+                } else {
+                    this
                 }
-                if (AcousticEchoCanceler.isAvailable()) {
-                    echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+
+                // VOICE_COMMUNICATION enables hardware AEC/NS; fallback to VOICE_RECOGNITION if init fails
+                audioRecord = buildAudioRecord(ctx, MediaRecorder.AudioSource.VOICE_COMMUNICATION, finalBuf)
+                    ?: buildAudioRecord(ctx, MediaRecorder.AudioSource.VOICE_RECOGNITION, finalBuf)
+
+                val activeRecord = audioRecord
+                if (activeRecord == null || activeRecord.state != AudioRecord.STATE_INITIALIZED) {
+                    Log.e("ZoyaDiagnostic", "AudioRecord initialization failed! allowRetry=$allowRetry")
+                    stopMicrophoneOnly()
+                    if (allowRetry && !isPausedByUser) {
+                        serviceHandler.postDelayed({
+                            if (!isPausedByUser && !isRecording) {
+                                startMicrophoneLoop(allowRetry = false)
+                            }
+                        }, 420L)
+                    }
+                    return
                 }
-                if (AutomaticGainControl.isAvailable()) {
-                    gainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+
+                val sessionId = activeRecord.audioSessionId
+                try {
+                    if (NoiseSuppressor.isAvailable()) {
+                        noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                    }
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                    }
+                    if (AutomaticGainControl.isAvailable()) {
+                        gainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                    }
+                } catch (e: Exception) {
+                    Log.w("ZoyaDiagnostic", "AudioEffect setup warning: ${e.message}")
+                }
+
+                micProcessor.reset()
+                activeRecord.startRecording()
+                isRecording = true
+
+                micThread = thread(start = true, name = "ZoyaMicCapture") {
+                    try {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+                    } catch (_: Exception) {}
+
+                    val audioBuffer = ShortArray(captureFrameSamples)
+                    var consecutiveErrors = 0
+                    while (isRecording && !Thread.currentThread().isInterrupted) {
+                        try {
+                            val readResult = audioRecord?.read(
+                                audioBuffer,
+                                0,
+                                captureFrameSamples,
+                                AudioRecord.READ_BLOCKING
+                            ) ?: -1
+                            if (readResult > 0) {
+                                consecutiveErrors = 0
+                                processAudio(audioBuffer, readResult)
+                            } else if (readResult < 0) {
+                                consecutiveErrors++
+                                Log.w("ZoyaDiagnostic", "Microphone read error: $readResult (count=$consecutiveErrors)")
+                                if (consecutiveErrors >= 6 && isRecording && !isPausedByUser) {
+                                    serviceHandler.post {
+                                        if (!isPausedByUser) {
+                                            startMicrophoneLoop(allowRetry = true)
+                                        }
+                                    }
+                                    break
+                                }
+                                Thread.sleep(25L)
+                            }
+                        } catch (_: InterruptedException) {
+                            break
+                        } catch (e: Exception) {
+                            Log.e("ZoyaDiagnostic", "Error reading audio", e)
+                        }
+                    }
+                    Log.i("ZoyaDiagnostic", "Microphone loop stopped.")
                 }
             } catch (e: Exception) {
-                Log.w("ZoyaDiagnostic", "AudioEffect setup warning: ${e.message}")
+                Log.e("ZoyaDiagnostic", "Error starting microphone", e)
+                stopMicrophoneOnly()
             }
-
-            micProcessor.reset()
-            audioRecord?.startRecording()
-            isRecording = true
-
-            micThread = thread(start = true, name = "ZoyaMicCapture") {
-                try {
-                    Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-                } catch (_: Exception) {}
-
-                val audioBuffer = ShortArray(captureFrameSamples)
-                while (isRecording && !Thread.currentThread().isInterrupted) {
-                    try {
-                        val readResult = audioRecord?.read(
-                            audioBuffer,
-                            0,
-                            captureFrameSamples,
-                            AudioRecord.READ_BLOCKING
-                        ) ?: 0
-                        if (readResult > 0) {
-                            processAudio(audioBuffer, readResult)
-                        } else if (readResult < 0) {
-                            Log.w("ZoyaDiagnostic", "Microphone read error: $readResult")
-                        }
-                    } catch (e: Exception) {
-                        Log.e("ZoyaDiagnostic", "Error reading audio", e)
-                    }
-                }
-                Log.i("ZoyaDiagnostic", "Microphone loop stopped.")
-            }
-        } catch (e: Exception) {
-            Log.e("ZoyaDiagnostic", "Error starting microphone", e)
         }
     }
 
@@ -642,7 +768,7 @@ class ZoyaForegroundService : Service() {
         }
     }
 
-    private var lastFlushTime = 0L
+    private val lastReconnectAttemptMs = AtomicLong(0L)
 
     private fun processAudio(buffer: ShortArray, length: Int) {
         val state = liveSessionManager.zoyaState.value
@@ -656,37 +782,66 @@ class ZoyaForegroundService : Service() {
         )
 
         if (state != ZoyaState.IDLE) {
+            val nowMs = System.currentTimeMillis()
             if (speakingOrDraining) {
-                val processed = micProcessor.process(buffer, length)
-                val bargeInRmsThreshold = if (isHeadsetConnected()) 220.0 else 1350.0
+                val processed = micProcessor.process(buffer, length, nowMs)
+                val isHeadset = isHeadsetConnectedCached()
+                val shieldOn = cachedAntiInterruptShield
+                val bargeInRmsThreshold = if (isHeadset) {
+                    if (shieldOn) 750.0 else 380.0
+                } else {
+                    if (shieldOn) 4200.0 else 2800.0
+                }
+                val requiredFrames = if (isHeadset) {
+                    if (shieldOn) 5 else 3
+                } else {
+                    if (shieldOn) 7 else 4
+                }
                 if (processed.isSpeechActive && processed.speechRms >= bargeInRmsThreshold) {
-                    // User actively interrupted Zoya (barge-in)
-                    flushAudioOutputImmediately()
-                    liveSessionManager.interruptCurrentPlayback()
-                    _audioLevelFlow.value = processed.normalizedLevel
-                    liveSessionManager.sendAudioFramesBatch(processed.framesToSend, allowDuringSpeaking = true)
-                } else if (processed.speechRms < bargeInRmsThreshold) {
-                    // Only wipe pre-roll & reset gate when below barge-in threshold so 2-frame onset can build cleanly
-                    micProcessor.softResetGateOnly(clearPreRoll = true)
+                    consecutiveBargeInFrames++
+                    if (consecutiveBargeInFrames >= requiredFrames) {
+                        consecutiveBargeInFrames = 0
+                        postTurnEchoGuardUntilMs = 0L
+                        // User actively interrupted Zoya (sustained intentional barge-in)
+                        flushAudioOutputImmediately()
+                        liveSessionManager.interruptCurrentPlayback()
+                        _audioLevelFlow.value = processed.normalizedLevel
+                        liveSessionManager.sendAudioFramesBatch(processed.framesToSend, allowDuringSpeaking = true)
+                    }
+                } else {
+                    consecutiveBargeInFrames = 0
+                    if (processed.speechRms < bargeInRmsThreshold) {
+                        // Only wipe pre-roll & reset gate when below barge-in threshold so real interruption builds cleanly
+                        micProcessor.softResetGateOnly(clearPreRoll = true)
+                    }
                 }
                 return
             }
 
-            val processed = micProcessor.process(buffer, length)
+            consecutiveBargeInFrames = 0
+            if (nowMs < postTurnEchoGuardUntilMs) {
+                micProcessor.softResetGateOnly(clearPreRoll = true)
+                _audioLevelFlow.value = 0f
+                return
+            }
+
+            val processed = micProcessor.process(buffer, length, nowMs)
             if (state == ZoyaState.LISTENING) {
                 _audioLevelFlow.value = processed.normalizedLevel
             }
             liveSessionManager.sendAudioFramesBatch(processed.framesToSend)
         } else {
             _audioLevelFlow.value = 0f
-            // Reconnect rapidly if not manually paused by the user and an API key exists
+            // Reconnect asynchronously if not manually paused by the user
             if (!isPausedByUser) {
                 val now = System.currentTimeMillis()
-                if (now - lastFlushTime > 1500) {
-                    lastFlushTime = now
-                    val apiKey = com.example.live.VoicePreviewPlayer.resolveApiKey(this)
-                    if (com.example.live.VoicePreviewPlayer.isAqApiKey(apiKey)) {
-                        liveSessionManager.startSession()
+                val prev = lastReconnectAttemptMs.get()
+                if (now - prev > 1800L && lastReconnectAttemptMs.compareAndSet(prev, now)) {
+                    scope.launch {
+                        val apiKey = com.example.live.VoicePreviewPlayer.resolveApiKey(this@ZoyaForegroundService)
+                        if (com.example.live.VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
+                            liveSessionManager.startSession()
+                        }
                     }
                 }
             }
@@ -773,73 +928,51 @@ class ZoyaForegroundService : Service() {
     }
 
     private fun playWakeUpChime() {
-        thread(start = true, name = "ZoyaWakeChime") {
-            var track: AudioTrack? = null
-            try {
-                val chimeRate = 24000
-                val totalSamples = (chimeRate * 0.175f).toInt() // ~175ms short pleasant two-note chime
-                val pcm = ShortArray(totalSamples)
-                val noteSplit = (totalSamples * 0.44f).toInt()
-                val twoPi = 2.0 * kotlin.math.PI
-
-                for (i in 0 until totalSamples) {
-                    val isFirst = i < noteSplit
-                    val localIdx = if (isFirst) i else (i - noteSplit)
-                    val localLen = if (isFirst) noteSplit else (totalSamples - noteSplit)
-                    val progress = localIdx.toDouble() / localLen.coerceAtLeast(1)
-
-                    // Smooth bell envelope: rapid soft attack + silky exponential decay
-                    val attack = (localIdx / (chimeRate * 0.008)).coerceAtMost(1.0)
-                    val decay = kotlin.math.exp(-progress * 3.6)
-                    val env = attack * decay
-
-                    // Soft ascending chime: G5 (784 Hz) -> C6 (1046.5 Hz) with subtle octave shimmer
-                    val baseFreq = if (isFirst) 784.0 else 1046.5
-                    val t = i.toDouble() / chimeRate
-                    val wave = kotlin.math.sin(twoPi * baseFreq * t) * 0.78 +
-                        kotlin.math.sin(twoPi * (baseFreq * 2.0) * t) * 0.22
-                    pcm[i] = (wave * env * 13500.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                }
-
-                val byteCount = pcm.size * 2
-                track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(chimeRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(byteCount)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-
-                track.write(pcm, 0, pcm.size)
-                track.play()
-                Thread.sleep(210L)
-            } catch (e: Exception) {
-                Log.w("ZoyaDiagnostic", "Wake chime playback skipped: ${e.message}")
-            } finally {
-                try { track?.stop() } catch (_: Exception) {}
-                try { track?.release() } catch (_: Exception) {}
-            }
-        }
+        playChimeTone(
+            threadName = "ZoyaWakeChime",
+            firstFreqHz = 784.0,
+            secondFreqHz = 1046.5,
+            durationSec = 0.175f,
+            splitRatio = 0.44f,
+            attackSec = 0.008,
+            decayRate = 3.6,
+            harmonicMix = 0.22,
+            amplitude = 13500.0
+        )
     }
 
     private fun playSleepChime() {
-        thread(start = true, name = "ZoyaSleepChime") {
+        playChimeTone(
+            threadName = "ZoyaSleepChime",
+            firstFreqHz = 1046.5,
+            secondFreqHz = 784.0,
+            durationSec = 0.165f,
+            splitRatio = 0.46f,
+            attackSec = 0.010,
+            decayRate = 3.8,
+            harmonicMix = 0.15,
+            amplitude = 11000.0
+        )
+    }
+
+    private fun playChimeTone(
+        threadName: String,
+        firstFreqHz: Double,
+        secondFreqHz: Double,
+        durationSec: Float,
+        splitRatio: Float,
+        attackSec: Double,
+        decayRate: Double,
+        harmonicMix: Double,
+        amplitude: Double
+    ) {
+        thread(start = true, name = threadName) {
             var track: AudioTrack? = null
             try {
                 val chimeRate = 24000
-                val totalSamples = (chimeRate * 0.165f).toInt()
+                val totalSamples = (chimeRate * durationSec).toInt().coerceAtLeast(1)
                 val pcm = ShortArray(totalSamples)
-                val noteSplit = (totalSamples * 0.46f).toInt()
+                val noteSplit = (totalSamples * splitRatio).toInt()
                 val twoPi = 2.0 * kotlin.math.PI
 
                 for (i in 0 until totalSamples) {
@@ -847,15 +980,18 @@ class ZoyaForegroundService : Service() {
                     val localIdx = if (isFirst) i else (i - noteSplit)
                     val localLen = if (isFirst) noteSplit else (totalSamples - noteSplit)
                     val progress = localIdx.toDouble() / localLen.coerceAtLeast(1)
-                    val attack = (localIdx / (chimeRate * 0.010)).coerceAtMost(1.0)
-                    val decay = kotlin.math.exp(-progress * 3.8)
+
+                    val attack = (localIdx / (chimeRate * attackSec)).coerceAtMost(1.0)
+                    val decay = kotlin.math.exp(-progress * decayRate)
                     val env = attack * decay
-                    // Soft descending lullaby chime: C6 (1046.5 Hz) -> G5 (784 Hz)
-                    val baseFreq = if (isFirst) 1046.5 else 784.0
+
+                    val baseFreq = if (isFirst) firstFreqHz else secondFreqHz
                     val t = i.toDouble() / chimeRate
-                    val wave = kotlin.math.sin(twoPi * baseFreq * t) * 0.85 +
-                        kotlin.math.sin(twoPi * (baseFreq * 2.0) * t) * 0.15
-                    pcm[i] = (wave * env * 11000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    val wave = kotlin.math.sin(twoPi * baseFreq * t) * (1.0 - harmonicMix) +
+                        kotlin.math.sin(twoPi * (baseFreq * 2.0) * t) * harmonicMix
+                    pcm[i] = (wave * env * amplitude).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
                 }
 
                 track = AudioTrack.Builder()
@@ -878,8 +1014,9 @@ class ZoyaForegroundService : Service() {
 
                 track.write(pcm, 0, pcm.size)
                 track.play()
-                Thread.sleep(190L)
-            } catch (_: Exception) {
+                Thread.sleep((durationSec * 1000L).toLong() + 30L)
+            } catch (e: Exception) {
+                Log.w("ZoyaDiagnostic", "$threadName playback skipped: ${e.message}")
             } finally {
                 try { track?.stop() } catch (_: Exception) {}
                 try { track?.release() } catch (_: Exception) {}
@@ -962,15 +1099,21 @@ class ZoyaForegroundService : Service() {
 
     private fun stopMicrophoneOnly() {
         isRecording = false
-        try { micThread?.interrupt() } catch (_: Exception) {}
+        val threadRef = micThread
         micThread = null
+        try { audioRecord?.stop() } catch (_: Exception) {}
+        if (threadRef != null && threadRef != Thread.currentThread()) {
+            try {
+                threadRef.interrupt()
+                threadRef.join(180L)
+            } catch (_: Exception) {}
+        }
         try { noiseSuppressor?.release() } catch (_: Exception) {}
         try { echoCanceler?.release() } catch (_: Exception) {}
         try { gainControl?.release() } catch (_: Exception) {}
         noiseSuppressor = null
         echoCanceler = null
         gainControl = null
-        try { audioRecord?.stop() } catch (_: Exception) {}
         try { audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
     }
@@ -1014,6 +1157,7 @@ class ZoyaForegroundService : Service() {
     }
 
     fun refreshSession() {
+        cachedAntiInterruptShield = com.example.live.VoiceConfigManager.isAntiInterruptShieldEnabled(this)
         if (::liveSessionManager.isInitialized) {
             if (!isPausedByUser) {
                 liveSessionManager.restartSessionWithUpdatedSettings()
@@ -1035,7 +1179,6 @@ class ZoyaForegroundService : Service() {
         ZoyaOverlayManager.setServiceActive(this, false)
         isPausedByUser = false
         _isPausedFlow.value = false
-        isRecording = false
         isAudioPlaybackActive = false
         isWritingAudio = false
         lastPlaybackActivityTime = 0L
@@ -1047,24 +1190,31 @@ class ZoyaForegroundService : Service() {
         ZoyaOverlayManager.updateState(ZoyaState.IDLE)
         onStateChange?.invoke(currentState)
         audioOutputQueue.clear()
-        try { micThread?.interrupt() } catch (_: Exception) {}
-        try { playbackThread?.interrupt() } catch (_: Exception) {}
-        micThread = null
+        stopMicrophoneOnly()
+        val outThread = playbackThread
         playbackThread = null
+        if (outThread != null) {
+            try {
+                outThread.interrupt()
+                outThread.join(180L)
+            } catch (_: Exception) {}
+        }
         abandonVoiceAudioFocus()
-        try { noiseSuppressor?.release() } catch (_: Exception) {}
-        try { echoCanceler?.release() } catch (_: Exception) {}
-        try { gainControl?.release() } catch (_: Exception) {}
-        try { loudnessEnhancer?.release() } catch (_: Exception) {}
-        noiseSuppressor = null
-        echoCanceler = null
-        gainControl = null
-        loudnessEnhancer = null
-        try { audioRecord?.stop() } catch (_: Exception) {}
-        try { audioRecord?.release() } catch (_: Exception) {}
-        try { audioTrack?.stop() } catch (_: Exception) {}
-        try { audioTrack?.release() } catch (_: Exception) {}
-        try { liveSessionManager.stopSession() } catch (_: Exception) {}
+        try {
+            audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
+        } catch (_: Exception) {}
+        synchronized(audioTrackLock) {
+            try { audioTrack?.pause() } catch (_: Exception) {}
+            try { audioTrack?.flush() } catch (_: Exception) {}
+            try { audioTrack?.stop() } catch (_: Exception) {}
+            try { audioTrack?.release() } catch (_: Exception) {}
+            audioTrack = null
+        }
+        try {
+            if (::liveSessionManager.isInitialized) {
+                liveSessionManager.destroy()
+            }
+        } catch (_: Exception) {}
         job.cancel()
     }
 

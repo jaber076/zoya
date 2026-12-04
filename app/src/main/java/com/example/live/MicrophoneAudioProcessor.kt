@@ -19,8 +19,8 @@ import kotlin.math.sqrt
 class MicrophoneAudioProcessor(
     private val sampleRate: Int = 16000,
     private val frameSize: Int = 320,
-    private val preRollFramesCount: Int = 10,
-    private val speechHangoverMs: Long = 220L,
+    private val preRollFramesCount: Int = 14,
+    private val speechHangoverMs: Long = 420L,
     private val minOnsetFrames: Int = 3
 ) {
     data class FrameOutput(
@@ -154,10 +154,10 @@ class MicrophoneAudioProcessor(
             }
 
             if (speechGateOpen && (nowMs - lastSpeechActiveMs) <= speechHangoverMs) {
-                // Keep natural inter-word pauses smooth, then taper quickly into clean silence
+                // Keep natural inter-word pauses smooth, then taper gently into clean silence
                 val elapsed = nowMs - lastSpeechActiveMs
-                val tailScale = if (elapsed > speechHangoverMs - 60L) {
-                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / 60f).coerceIn(0.10f, 1f)
+                val tailScale = if (elapsed > speechHangoverMs - 100L) {
+                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / 100f).coerceIn(0.10f, 1f)
                 } else {
                     1f
                 }
@@ -176,10 +176,10 @@ class MicrophoneAudioProcessor(
                 // Gently relax AGC gain back toward 1.15 during silence
                 currentGain = currentGain * 0.92f + 1.15f * 0.08f
 
-                // Send continuous digital silence for 750ms after speech closes so server VAD triggers fast,
+                // Send continuous digital silence for 950ms after speech closes so server VAD completes cleanly,
                 // then drop to a 1Hz lightweight keepalive packet so dead air never causes hallucinations.
                 val msSinceSpeech = if (lastSpeechActiveMs > 0L) nowMs - lastSpeechActiveMs else Long.MAX_VALUE
-                val shouldSendSilenceNow = msSinceSpeech <= 750L || (nowMs - lastKeepaliveSilenceSentMs) >= 850L
+                val shouldSendSilenceNow = msSinceSpeech <= 950L || (nowMs - lastKeepaliveSilenceSentMs) >= 850L
                 if (shouldSendSilenceNow) {
                     lastKeepaliveSilenceSentMs = nowMs
                     if (length == silentFrame.size) {
@@ -236,26 +236,5 @@ class MicrophoneAudioProcessor(
             out[i] = limited.toInt().coerceIn(-32768, 32767).toShort()
         }
         return out
-    }
-
-    companion object {
-        /**
-         * Computes a normalized 0..1 visual amplitude from 24kHz PCM16 little-endian playback bytes.
-         */
-        fun computePcm16BytesLevel(pcmBytes: ByteArray): Float {
-            if (pcmBytes.size < 2) return 0f
-            var sumSq = 0.0
-            val sampleCount = pcmBytes.size / 2
-            var i = 0
-            while (i + 1 < pcmBytes.size) {
-                val lo = pcmBytes[i].toInt() and 0xFF
-                val hi = pcmBytes[i + 1].toInt() shl 8
-                val sample = (hi or lo).toShort().toDouble()
-                sumSq += sample * sample
-                i += 2
-            }
-            val rms = sqrt(sumSq / sampleCount.coerceAtLeast(1))
-            return ((ln(1.0 + rms / 100.0) / ln(1.0 + 5500.0 / 100.0)).toFloat()).coerceIn(0f, 1f)
-        }
     }
 }

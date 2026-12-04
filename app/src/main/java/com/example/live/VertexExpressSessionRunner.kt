@@ -10,8 +10,10 @@ import android.util.Log
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -27,16 +29,14 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.util.ArrayDeque
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 
 internal class VertexExpressSessionRunner(
@@ -46,21 +46,39 @@ internal class VertexExpressSessionRunner(
     private val onLogMessage: (String) -> Unit,
     private val onEmotionDetected: (EmotionalTone) -> Unit
 ) {
+    private data class StreamAttempt(
+        val endpointMode: String, // "gemini" or "vertex"
+        val modelId: String,
+        val includeThinking: Boolean,
+        val includeTools: Boolean
+    )
+
+    private data class StreamTurnResult(
+        val fullText: String,
+        val rawParts: List<JsonObject>,
+        val functionCalls: List<JsonObject>,
+        val streamedToTts: Boolean
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     private var runnerScope: CoroutineScope? = null
-    private var ttsWatchdogJob: kotlinx.coroutines.Job? = null
+    private var ttsWatchdogJob: Job? = null
     private val turnMutex = Mutex()
     private val historyLock = Any()
     private val conversationHistory = mutableListOf<JsonObject>()
+    private val streamGeneration = AtomicLong(0L)
 
     @Volatile
-    private var cachedWorkingAttempt: Triple<String, Boolean, Boolean>? = null
+    private var activeHttpCall: Call? = null
+
+    @Volatile
+    private var cachedWorkingAttempt: StreamAttempt? = null
 
     @Volatile
     private var active = false
@@ -81,7 +99,10 @@ internal class VertexExpressSessionRunner(
     private var currentLanguage: ZoyaLanguage = ZoyaLanguage.BANGLISH
 
     @Volatile
-    private var silenceWindowMs: Long = 480L
+    private var currentDetectedTone: EmotionalTone = EmotionalTone.NEUTRAL
+
+    @Volatile
+    private var silenceWindowMs: Long = 920L
 
     @Volatile
     private var latestVisionJpeg: ByteArray? = null
@@ -90,20 +111,28 @@ internal class VertexExpressSessionRunner(
     private var latestVisionMs: Long = 0L
 
     @Volatile
-    private var lastTtsDoneMs: Long = 0L
+    private var lastNaturalTtsEndMs: Long = 0L
+
+    @Volatile
+    private var lastSelectedTtsBengali: Boolean? = null
 
     // Audio turn accumulator (synchronized via audioLock)
     private val audioLock = Any()
-    private val preRollBuffer = ByteArrayOutputStream()
-    private val speechBuffer = ByteArrayOutputStream()
+    private val preRollFrames = ArrayDeque<ByteArray>(18)
+    private val speechBuffer = ByteArrayOutputStream(32_768)
     private var speechActive = false
     private var consecutiveVoicedFrames = 0
     private var lastVoiceMs = 0L
 
-    // Android Text-to-Speech engine for Express mode spoken replies
+    // Android Text-to-Speech engine for low-latency clause-pipelined emotional replies
+    private val ttsLock = Any()
     private var tts: TextToSpeech? = null
     @Volatile
     private var ttsReady = false
+    @Volatile
+    private var activeFinalUtteranceId: String = ""
+    @Volatile
+    private var streamCompletedForTurn = true
 
     fun start(
         apiKey: String,
@@ -124,14 +153,17 @@ internal class VertexExpressSessionRunner(
         this.systemPrompt = """
             $systemPrompt
 
-            8. VOICE RESPONSE STYLE (EXPRESS MODE):
+            STREAMING VOICE STYLE & ACTIVE LISTENING:
             $emotionDirective
+            - Process the user's complete thought and recent conversation context before responding so you answer every nuance naturally.
+            - Start naturally with smooth, complete spoken sentences so the listener hears expressive, uninterrupted human flow right away.
             - Use plain spoken words only without markdown formatting, asterisks, or bullet symbols.
         """.trimIndent()
         this.toolsJson = toolsJson
         this.currentPersonality = personality
         this.currentLanguage = language
-        this.silenceWindowMs = silenceMs.coerceIn(390L, 620L)
+        this.currentDetectedTone = EmotionalTone.NEUTRAL
+        this.silenceWindowMs = silenceMs.coerceIn(450L, 1200L)
         this.active = true
         this.runnerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         synchronized(historyLock) {
@@ -141,7 +173,8 @@ internal class VertexExpressSessionRunner(
         initTts(personality, language)
 
         zoyaState.value = ZoyaState.LISTENING
-        onLogMessage("Vertex Express Mode Connected (AQ.)")
+        val modeTag = if (VoicePreviewPlayer.isAqApiKey(apiKey)) "Gemini Streaming (AQ.)" else "Gemini Streaming Live"
+        onLogMessage("$modeTag Connected")
 
         runnerScope?.launch {
             executePromptTurn(
@@ -154,6 +187,9 @@ internal class VertexExpressSessionRunner(
 
     fun stop() {
         active = false
+        streamGeneration.incrementAndGet()
+        runCatching { activeHttpCall?.cancel() }
+        activeHttpCall = null
         ttsWatchdogJob?.cancel()
         ttsWatchdogJob = null
         try {
@@ -170,13 +206,19 @@ internal class VertexExpressSessionRunner(
     }
 
     fun interruptSpeech() {
+        streamGeneration.incrementAndGet()
+        runCatching { activeHttpCall?.cancel() }
+        activeHttpCall = null
         ttsWatchdogJob?.cancel()
         ttsWatchdogJob = null
-        try {
-            tts?.stop()
-        } catch (_: Exception) {}
+        activeFinalUtteranceId = ""
+        streamCompletedForTurn = true
+        // Clear natural echo settle guard on intentional barge-in so user's immediate speech is captured cleanly
+        lastNaturalTtsEndMs = 0L
+        synchronized(ttsLock) {
+            try { tts?.stop() } catch (_: Exception) {}
+        }
         if (active && zoyaState.value == ZoyaState.SPEAKING) {
-            lastTtsDoneMs = System.currentTimeMillis()
             zoyaState.value = ZoyaState.LISTENING
         }
     }
@@ -192,7 +234,10 @@ internal class VertexExpressSessionRunner(
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+        currentPersonality = personality
+        currentLanguage = language
         val detectedTone = EmotionalContextHandler.detectTone(text)
+        currentDetectedTone = detectedTone
         onEmotionDetected(detectedTone)
         val enriched = EmotionalContextHandler.enrichTextTurnWithEmotionalContext(
             text, detectedTone, personality, language
@@ -211,22 +256,22 @@ internal class VertexExpressSessionRunner(
     }
 
     fun onAudioData(pcmData: ShortArray, length: Int) {
-        if (!active) return
+        if (!active || length <= 0) return
         val state = zoyaState.value
         val now = System.currentTimeMillis()
-        if (state != ZoyaState.LISTENING || (now - lastTtsDoneMs) < 280L) {
+        if (state != ZoyaState.LISTENING || (lastNaturalTtsEndMs > 0L && (now - lastNaturalTtsEndMs) < 220L)) {
             resetAudioBuffers()
             return
         }
 
-        // Convert ShortArray to Little-Endian PCM bytes and check energy
         val byteArray = ByteArray(length * 2)
         var sumSq = 0.0
         for (i in 0 until length) {
             val s = pcmData[i]
+            val si = s.toInt()
             sumSq += s.toDouble() * s.toDouble()
-            byteArray[i * 2] = (s.toInt() and 0x00FF).toByte()
-            byteArray[i * 2 + 1] = (s.toInt() shr 8).toByte()
+            byteArray[i * 2] = (si and 0x00FF).toByte()
+            byteArray[i * 2 + 1] = (si shr 8).toByte()
         }
         val rms = sqrt(sumSq / length.coerceAtLeast(1))
 
@@ -235,26 +280,23 @@ internal class VertexExpressSessionRunner(
             if (rms > 165.0) {
                 consecutiveVoicedFrames++
                 if (!speechActive) {
-                    if (preRollBuffer.size() > 16_384) {
-                        val existing = preRollBuffer.toByteArray()
-                        val keepFrom = (existing.size - 12_288).coerceAtLeast(0)
-                        preRollBuffer.reset()
-                        preRollBuffer.write(existing, keepFrom, existing.size - keepFrom)
+                    while (preRollFrames.size >= 16) {
+                        preRollFrames.removeFirst()
                     }
-                    preRollBuffer.write(byteArray)
+                    preRollFrames.addLast(byteArray)
                     val neededFrames = if (rms >= 260.0) 3 else 4
                     if (consecutiveVoicedFrames >= neededFrames) {
                         speechActive = true
                         lastVoiceMs = now
-                        if (preRollBuffer.size() > 0) {
-                            speechBuffer.write(preRollBuffer.toByteArray())
-                            preRollBuffer.reset()
+                        while (preRollFrames.isNotEmpty()) {
+                            val pre = preRollFrames.removeFirst()
+                            speechBuffer.write(pre, 0, pre.size)
                         }
                     }
                 } else {
                     lastVoiceMs = now
-                    if (speechBuffer.size() < 360_000) {
-                        speechBuffer.write(byteArray)
+                    if (speechBuffer.size() < 640_000) {
+                        speechBuffer.write(byteArray, 0, byteArray.size)
                     } else {
                         readyAudioToSend = speechBuffer.toByteArray()
                         speechBuffer.reset()
@@ -265,8 +307,8 @@ internal class VertexExpressSessionRunner(
             } else {
                 consecutiveVoicedFrames = 0
                 if (speechActive) {
-                    if (speechBuffer.size() < 360_000) {
-                        speechBuffer.write(byteArray)
+                    if (speechBuffer.size() < 640_000) {
+                        speechBuffer.write(byteArray, 0, byteArray.size)
                     }
                     if ((now - lastVoiceMs) >= silenceWindowMs) {
                         val captured = speechBuffer.toByteArray()
@@ -278,31 +320,24 @@ internal class VertexExpressSessionRunner(
                         }
                     }
                 } else {
-                    if (preRollBuffer.size() > 10_240) {
-                        val existing = preRollBuffer.toByteArray()
-                        val keepFrom = (existing.size - 5120).coerceAtLeast(0)
-                        preRollBuffer.reset()
-                        preRollBuffer.write(existing, keepFrom, existing.size - keepFrom)
+                    while (preRollFrames.size >= 16) {
+                        preRollFrames.removeFirst()
                     }
-                    preRollBuffer.write(byteArray)
+                    preRollFrames.addLast(byteArray)
                 }
             }
         }
 
         val audioChunk = readyAudioToSend ?: return
-        val wavBytes = wrapPcmAsWav(audioChunk)
+        val wavBytes = AudioPcmUtils.wrapPcmAsWav(audioChunk)
         val wavBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val parts = mutableListOf<JsonObject>()
         val expressPrompt = if (currentPersonality == ZoyaPersonality.PROFESSIONAL) {
-            "User spoke via microphone. Understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and ask briefly to repeat. Only execute a tool when clearly and explicitly requested, and reply crisply."
+            "User spoke via microphone. Sense their tone and understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and ask briefly to repeat. Only execute a tool when clearly and explicitly requested, and reply crisply."
         } else {
-            "User spoke via microphone. Understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and gently ask them to repeat. Only execute a tool when clearly and explicitly requested, and reply with warm, genuine human emotion."
+            "User spoke via microphone. Sense the real emotion in their voice and understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and gently ask them to repeat. Only execute a tool when clearly and explicitly requested, and mirror their emotion with warm, heartfelt human feeling."
         }
-        parts.add(
-            buildJsonObject {
-                put("text", expressPrompt)
-            }
-        )
+        parts.add(buildJsonObject { put("text", expressPrompt) })
         parts.add(
             buildJsonObject {
                 putJsonObject("inlineData") {
@@ -342,8 +377,9 @@ internal class VertexExpressSessionRunner(
         userParts: List<JsonObject>,
         historySummaryText: String
     ) {
+        val generation = streamGeneration.incrementAndGet()
         turnMutex.withLock {
-            if (!active) return
+            if (!active || streamGeneration.get() != generation) return
             if (!displayUserLog.isNullOrBlank()) {
                 onLogMessage(displayUserLog)
             }
@@ -363,52 +399,43 @@ internal class VertexExpressSessionRunner(
             )
 
             var finalReplyText = ""
+            var alreadyStreamedVoice = false
             var toolSteps = 0
 
-            while (active && toolSteps < 5) {
-                val responseResult = callExpressGenerateContent(workingContents)
-                val responseJson = responseResult.getOrElse { err ->
-                    Log.e("VertexExpress", "Express API call failed: ${err.message}")
-                    onLogMessage("Vertex Express Error: ${err.message}")
-                    if (active) {
-                        zoyaState.value = ZoyaState.LISTENING
+            while (active && streamGeneration.get() == generation && toolSteps < 5) {
+                val streamResult = callStreamingGenerateContent(workingContents, generation)
+                val turnResult = streamResult.getOrElse { err ->
+                    if (streamGeneration.get() == generation) {
+                        Log.e("GeminiStreamRunner", "Gemini streaming failed: ${err.message}")
+                        onLogMessage("Gemini Stream Error: ${err.message}")
+                        if (active) {
+                            zoyaState.value = ZoyaState.LISTENING
+                        }
                     }
                     return
                 }
 
-                val candidateContent = responseJson["candidates"]
-                    ?.jsonArray?.firstOrNull()
-                    ?.jsonObject?.get("content")
-                    ?.jsonObject
-
-                val modelParts = candidateContent?.get("parts")?.jsonArray
-                if (modelParts == null || modelParts.isEmpty()) {
+                if (turnResult.rawParts.isEmpty()) {
                     break
                 }
 
-                // Preserve raw model turn (including functionCall parts) for tool chaining
-                workingContents.add(candidateContent)
-
-                val functionCalls = mutableListOf<JsonObject>()
-                val textSegments = mutableListOf<String>()
-
-                modelParts.forEach { el ->
-                    val partObj = el.jsonObject
-                    partObj["functionCall"]?.jsonObject?.let { fc ->
-                        functionCalls.add(fc)
+                workingContents.add(
+                    buildJsonObject {
+                        put("role", "model")
+                        putJsonArray("parts") {
+                            turnResult.rawParts.forEach { add(it) }
+                        }
                     }
-                    partObj["text"]?.jsonPrimitive?.content?.let { t ->
-                        if (t.isNotBlank()) textSegments.add(t.trim())
-                    }
-                }
+                )
 
-                if (functionCalls.isEmpty()) {
-                    finalReplyText = textSegments.joinToString(" ").trim()
+                if (turnResult.functionCalls.isEmpty()) {
+                    finalReplyText = turnResult.fullText
+                    alreadyStreamedVoice = turnResult.streamedToTts
                     break
                 }
 
                 val responseParts = mutableListOf<JsonObject>()
-                for (fc in functionCalls) {
+                for (fc in turnResult.functionCalls) {
                     val fnName = fc["name"]?.jsonPrimitive?.content ?: continue
                     val fnArgs = fc["args"]?.jsonObject ?: buildJsonObject { }
                     val toolResult = try {
@@ -439,7 +466,7 @@ internal class VertexExpressSessionRunner(
                 toolSteps += 1
             }
 
-            if (!active) return
+            if (!active || streamGeneration.get() != generation) return
 
             val cleanReply = cleanTextForTts(finalReplyText)
             if (cleanReply.isNotEmpty()) {
@@ -465,82 +492,341 @@ internal class VertexExpressSessionRunner(
                     }
                 }
                 onLogMessage("Zoya: $cleanReply")
-                speakResponse(cleanReply)
-            } else {
+                if (!alreadyStreamedVoice) {
+                    speakSingleResponse(cleanReply)
+                }
+            } else if (!alreadyStreamedVoice) {
                 zoyaState.value = ZoyaState.LISTENING
             }
         }
     }
 
-    private suspend fun callExpressGenerateContent(contents: List<JsonObject>): Result<JsonObject> =
-        withContext(Dispatchers.IO) {
-            val defaultAttempts = listOf(
-                Triple("gemini-2.5-flash", true, true),
-                Triple("gemini-2.5-flash", false, true),
-                Triple("gemini-2.0-flash", false, true),
-                Triple("gemini-2.0-flash", false, false)
-            )
-            val cached = cachedWorkingAttempt
-            val attempts = if (cached != null) {
-                listOf(cached) + defaultAttempts.filterNot { it == cached }
+    private suspend fun callStreamingGenerateContent(
+        contents: List<JsonObject>,
+        generation: Long
+    ): Result<StreamTurnResult> = withContext(Dispatchers.IO) {
+        val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
+        val defaultAttempts = buildList {
+            if (isAq) {
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = true, includeTools = true))
+                add(StreamAttempt("vertex", "gemini-2.5-flash", includeThinking = true, includeTools = true))
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = false, includeTools = true))
+                add(StreamAttempt("vertex", "gemini-2.5-flash", includeThinking = false, includeTools = true))
+                add(StreamAttempt("vertex", "gemini-2.0-flash", includeThinking = false, includeTools = true))
+                add(StreamAttempt("vertex", "gemini-2.0-flash", includeThinking = false, includeTools = false))
             } else {
-                defaultAttempts
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = true, includeTools = true))
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = false, includeTools = true))
+                add(StreamAttempt("gemini", "gemini-2.0-flash", includeThinking = false, includeTools = true))
+                add(StreamAttempt("gemini", "gemini-2.0-flash", includeThinking = false, includeTools = false))
             }
-            var lastError: Throwable? = null
-            for (attempt in attempts) {
-                val (modelId, includeThinking, includeTools) = attempt
-                val payload = buildJsonObject {
-                    putJsonObject("systemInstruction") {
-                        putJsonArray("parts") {
-                            add(buildJsonObject { put("text", systemPrompt) })
+        }
+        val cached = cachedWorkingAttempt
+        val attempts = if (cached != null) {
+            listOf(cached) + defaultAttempts.filterNot { it == cached }
+        } else {
+            defaultAttempts
+        }
+
+        var lastError: Throwable? = null
+        for (attempt in attempts) {
+            if (!active || streamGeneration.get() != generation) {
+                return@withContext Result.failure(IllegalStateException("Stream interrupted"))
+            }
+            val payload = buildJsonObject {
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") {
+                        add(buildJsonObject { put("text", systemPrompt) })
+                    }
+                }
+                putJsonArray("contents") {
+                    contents.forEach { add(it) }
+                }
+                if (attempt.includeTools) {
+                    putJsonArray("tools") {
+                        add(toolsJson)
+                    }
+                }
+                putJsonObject("generationConfig") {
+                    put("temperature", 0.65)
+                    put("maxOutputTokens", 220)
+                    if (attempt.includeThinking) {
+                        putJsonObject("thinkingConfig") {
+                            put("thinkingBudget", 0)
                         }
                     }
-                    putJsonArray("contents") {
-                        contents.forEach { add(it) }
-                    }
-                    if (includeTools) {
-                        putJsonArray("tools") {
-                            add(toolsJson)
+                }
+            }
+
+            val req = AudioPcmUtils.buildGeminiRestStreamRequest(
+                endpointMode = attempt.endpointMode,
+                modelId = attempt.modelId,
+                apiKey = apiKey,
+                jsonBody = payload.toString()
+            )
+
+            try {
+                val call = httpClient.newCall(req)
+                activeHttpCall = call
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val errBody = resp.body?.string().orEmpty()
+                        val errMsg = extractApiError(errBody) ?: "HTTP ${resp.code}"
+                        lastError = IllegalStateException("(${attempt.endpointMode}/${attempt.modelId}) $errMsg")
+                        if (!isAq && (resp.code == 401 || resp.code == 403)) {
+                            return@withContext Result.failure(lastError!!)
                         }
+                        return@use
                     }
-                    putJsonObject("generationConfig") {
-                        put("temperature", 0.55)
-                        put("maxOutputTokens", 120)
-                        if (includeThinking) {
-                            putJsonObject("thinkingConfig") {
-                                put("thinkingBudget", 0)
+
+                    cachedWorkingAttempt = attempt
+                    val reader = resp.body?.charStream()?.buffered()
+                        ?: return@withContext Result.failure(IllegalStateException("Empty stream body"))
+
+                    val fullText = StringBuilder()
+                    val clauseBuffer = StringBuilder()
+                    val rawParts = mutableListOf<JsonObject>()
+                    val functionCalls = mutableListOf<JsonObject>()
+                    var firstClauseQueued = false
+                    var lastFinalUtteranceId = ""
+                    streamCompletedForTurn = false
+
+                    reader.useLines { lines ->
+                        for (rawLine in lines) {
+                            if (!active || streamGeneration.get() != generation) break
+                            if (!rawLine.startsWith("data:")) continue
+                            val dataPayload = rawLine.removePrefix("data:").trim()
+                            if (dataPayload.isEmpty() || dataPayload == "[DONE]") continue
+
+                            val eventObj = runCatching {
+                                json.parseToJsonElement(dataPayload).jsonObject
+                            }.getOrNull() ?: continue
+
+                            val modelParts = eventObj["candidates"]
+                                ?.jsonArray?.firstOrNull()
+                                ?.jsonObject?.get("content")
+                                ?.jsonObject?.get("parts")
+                                ?.jsonArray ?: continue
+
+                            for (el in modelParts) {
+                                val partObj = el.jsonObject
+                                rawParts.add(partObj)
+                                partObj["functionCall"]?.jsonObject?.let { fc ->
+                                    functionCalls.add(fc)
+                                }
+                                val deltaText = partObj["text"]?.jsonPrimitive?.content
+                                if (!deltaText.isNullOrEmpty()) {
+                                    fullText.append(deltaText)
+                                    // Stream clause-by-clause into TTS immediately when no tool call is present
+                                    if (functionCalls.isEmpty()) {
+                                        clauseBuffer.append(deltaText)
+                                        var nextClause = popReadySpeechClause(clauseBuffer, flushRemaining = false)
+                                        while (nextClause != null) {
+                                            val queuedId = enqueueStreamingSpeechClause(
+                                                clause = nextClause,
+                                                isFirstClause = !firstClauseQueued,
+                                                isFinalClause = false
+                                            )
+                                            if (queuedId != null) {
+                                                firstClauseQueued = true
+                                                lastFinalUtteranceId = queuedId
+                                            }
+                                            nextClause = popReadySpeechClause(clauseBuffer, flushRemaining = false)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                val url = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent"
-                val req = Request.Builder()
-                    .url(url)
-                    .header("x-goog-api-key", apiKey)
-                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
+                    if (!active || streamGeneration.get() != generation) {
+                        return@withContext Result.failure(IllegalStateException("Stream cancelled"))
+                    }
 
-                try {
-                    httpClient.newCall(req).execute().use { resp ->
-                        val body = resp.body?.string().orEmpty()
-                        if (resp.isSuccessful) {
-                            cachedWorkingAttempt = attempt
-                            return@withContext Result.success(json.parseToJsonElement(body).jsonObject)
-                        }
-                        val errMsg = extractApiError(body) ?: "HTTP ${resp.code}"
-                        lastError = IllegalStateException("($modelId) $errMsg")
-                        // If auth rejected, don't waste retries across models
-                        if (resp.code == 401 || resp.code == 403) {
-                            return@withContext Result.failure(lastError!!)
+                    // Flush remaining tail text if this turn produced spoken text (no tool calls)
+                    if (functionCalls.isEmpty()) {
+                        val tailClause = popReadySpeechClause(clauseBuffer, flushRemaining = true)
+                        if (tailClause != null) {
+                            val queuedId = enqueueStreamingSpeechClause(
+                                clause = tailClause,
+                                isFirstClause = !firstClauseQueued,
+                                isFinalClause = true
+                            )
+                            if (queuedId != null) {
+                                firstClauseQueued = true
+                                lastFinalUtteranceId = queuedId
+                            }
+                        } else if (lastFinalUtteranceId.isNotEmpty()) {
+                            activeFinalUtteranceId = lastFinalUtteranceId
                         }
                     }
-                } catch (e: Exception) {
-                    lastError = e
+                    streamCompletedForTurn = true
+                    if (firstClauseQueued) {
+                        armStreamingTtsWatchdog(generation, fullText.length)
+                    }
+
+                    return@withContext Result.success(
+                        StreamTurnResult(
+                            fullText = fullText.toString().trim(),
+                            rawParts = rawParts,
+                            functionCalls = functionCalls,
+                            streamedToTts = firstClauseQueued
+                        )
+                    )
                 }
+            } catch (e: Exception) {
+                lastError = e
+            } finally {
+                activeHttpCall = null
             }
-            Result.failure(lastError ?: IllegalStateException("Vertex Express request failed"))
         }
+        Result.failure(lastError ?: IllegalStateException("Gemini streaming request failed"))
+    }
+
+    private fun popReadySpeechClause(buffer: StringBuilder, flushRemaining: Boolean): String? {
+        val raw = buffer.toString()
+        if (raw.isBlank()) {
+            if (flushRemaining) buffer.clear()
+            return null
+        }
+
+        if (flushRemaining) {
+            buffer.clear()
+            return cleanTextForTts(raw).takeIf { it.isNotEmpty() }
+        }
+
+        // Wait for complete natural sentences or long breath pauses so TTS flows smoothly without staccato breaks
+        for (i in raw.indices) {
+            val ch = raw[i]
+            val atEnd = i == raw.lastIndex
+            val followedBySpace = !atEnd && raw[i + 1].isWhitespace()
+            if ((ch == '.' || ch == '!' || ch == '?' || ch == '।' || ch == '\n') && (followedBySpace || atEnd) && i >= 18) {
+                val slice = raw.substring(0, i + 1)
+                buffer.delete(0, i + 1)
+                return cleanTextForTts(slice).takeIf { it.isNotEmpty() }
+            }
+            if ((ch == ',' || ch == ';' || ch == ':' || ch == '—') && (followedBySpace || atEnd) && i >= 52) {
+                val slice = raw.substring(0, i + 1)
+                buffer.delete(0, i + 1)
+                return cleanTextForTts(slice).takeIf { it.isNotEmpty() }
+            }
+        }
+
+        // Fallback split at word boundary if a single sentence runs very long
+        if (raw.length >= 115) {
+            val splitIdx = raw.lastIndexOf(' ', startIndex = 110)
+            if (splitIdx >= 48) {
+                val slice = raw.substring(0, splitIdx)
+                buffer.delete(0, splitIdx + 1)
+                return cleanTextForTts(slice).takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+
+    private suspend fun ensureTtsReady(): TextToSpeech? {
+        var waitedMs = 0L
+        while (active && !ttsReady && waitedMs < 1400L) {
+            val hasEngine = synchronized(ttsLock) { tts != null }
+            if (!hasEngine) break
+            delay(45L)
+            waitedMs += 45L
+        }
+        return synchronized(ttsLock) { if (ttsReady) tts else null }
+    }
+
+    private suspend fun enqueueStreamingSpeechClause(
+        clause: String,
+        isFirstClause: Boolean,
+        isFinalClause: Boolean
+    ): String? {
+        val currentTts = ensureTtsReady() ?: return null
+        if (!active || clause.isBlank()) return null
+
+        val spokenClause = VoiceConfigManager.applyPhoneticNameToTtsText(context, clause)
+        val clauseTone = EmotionalContextHandler.detectTone(clause)
+        val effectiveTone = if (clauseTone != EmotionalTone.NEUTRAL) clauseTone else currentDetectedTone
+        if (clauseTone != EmotionalTone.NEUTRAL) {
+            currentDetectedTone = clauseTone
+            onEmotionDetected(clauseTone)
+        }
+        val prosody = EmotionalContextHandler.resolveProsodyProfile(currentPersonality, effectiveTone)
+        val userRateScale = VoiceConfigManager.getTtsRateMultiplier(context)
+        val finalRate = (prosody.speechRate * userRateScale).coerceIn(0.80f, 1.30f)
+
+        val hasBengaliScript = spokenClause.any { it in '\u0980'..'\u09FF' }
+        val utteranceId = UUID.randomUUID().toString()
+        if (isFinalClause) {
+            activeFinalUtteranceId = utteranceId
+        }
+        zoyaState.value = ZoyaState.SPEAKING
+
+        synchronized(ttsLock) {
+            if (tts !== currentTts || !active) return null
+            if (lastSelectedTtsBengali != hasBengaliScript) {
+                runCatching {
+                    VoicePreviewPlayer.selectNaturalFemaleVoice(
+                        engine = currentTts,
+                        preferNetwork = true,
+                        hasBengaliScript = hasBengaliScript
+                    )
+                }
+                lastSelectedTtsBengali = hasBengaliScript
+            }
+            currentTts.setSpeechRate(finalRate)
+            currentTts.setPitch(prosody.pitch)
+            val queueMode = if (isFirstClause) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val result = currentTts.speak(spokenClause, queueMode, Bundle(), utteranceId)
+            if (result == TextToSpeech.ERROR) {
+                return null
+            }
+        }
+        return utteranceId
+    }
+
+    private fun armStreamingTtsWatchdog(generation: Long, totalChars: Int) {
+        ttsWatchdogJob?.cancel()
+        val maxWaitMs = (totalChars * 80L + 1800L).coerceIn(2200L, 18000L)
+        ttsWatchdogJob = runnerScope?.launch {
+            delay(750L)
+            var elapsed = 750L
+            while (active && streamGeneration.get() == generation && zoyaState.value == ZoyaState.SPEAKING && elapsed < maxWaitMs) {
+                val speakingNow = synchronized(ttsLock) {
+                    try { tts?.isSpeaking == true } catch (_: Exception) { false }
+                }
+                if (!speakingNow && streamCompletedForTurn) {
+                    break
+                }
+                delay(200L)
+                elapsed += 200L
+            }
+            if (active && streamGeneration.get() == generation && zoyaState.value == ZoyaState.SPEAKING) {
+                lastNaturalTtsEndMs = System.currentTimeMillis()
+                zoyaState.value = ZoyaState.LISTENING
+            }
+        }
+    }
+
+    private suspend fun speakSingleResponse(text: String) {
+        val currentTts = ensureTtsReady()
+        if (!active || currentTts == null) {
+            lastNaturalTtsEndMs = System.currentTimeMillis()
+            if (active) zoyaState.value = ZoyaState.LISTENING
+            return
+        }
+        streamCompletedForTurn = true
+        val queuedId = enqueueStreamingSpeechClause(
+            clause = text,
+            isFirstClause = true,
+            isFinalClause = true
+        )
+        if (queuedId == null) {
+            lastNaturalTtsEndMs = System.currentTimeMillis()
+            if (active) zoyaState.value = ZoyaState.LISTENING
+            return
+        }
+        armStreamingTtsWatchdog(streamGeneration.get(), text.length)
+    }
 
     private fun extractApiError(body: String): String? {
         return try {
@@ -556,38 +842,28 @@ internal class VertexExpressSessionRunner(
         shutdownTts()
         val appContext = context.applicationContext
         var createdEngine: TextToSpeech? = null
-        createdEngine = TextToSpeech(appContext) { status ->
-            val engineRef = createdEngine ?: tts ?: return@TextToSpeech
+        val listener = TextToSpeech.OnInitListener { status ->
+            val engineRef = createdEngine ?: synchronized(ttsLock) { tts } ?: return@OnInitListener
+            if (!active || synchronized(ttsLock) { tts !== engineRef }) {
+                runCatching { engineRef.shutdown() }
+                return@OnInitListener
+            }
             if (status == TextToSpeech.SUCCESS) {
-                val targetLocale = when (language) {
-                    ZoyaLanguage.HINDI -> Locale("hi", "IN")
-                    ZoyaLanguage.BANGLA -> Locale("bn", "BD")
-                    ZoyaLanguage.BANGLISH, ZoyaLanguage.ENGLISH -> Locale("en", "IN")
-                }
-                val res = engineRef.setLanguage(targetLocale)
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    if (language == ZoyaLanguage.BANGLA) {
-                        val inRes = engineRef.setLanguage(Locale("bn", "IN"))
-                        if (inRes == TextToSpeech.LANG_MISSING_DATA || inRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                            engineRef.setLanguage(Locale("hi", "IN"))
-                        }
-                    } else {
-                        engineRef.setLanguage(Locale.US)
-                    }
-                }
-                try {
-                    val bestVoice = engineRef.voices
-                        ?.filter { !it.isNetworkConnectionRequired && it.locale.language == targetLocale.language }
-                        ?.maxByOrNull { it.quality }
-                    if (bestVoice != null) {
-                        engineRef.voice = bestVoice
-                    }
-                } catch (_: Exception) {}
-                engineRef.setSpeechRate(if (personality == ZoyaPersonality.PROFESSIONAL) 1.14f else 1.03f)
-                engineRef.setPitch(if (personality == ZoyaPersonality.PROFESSIONAL) 1.00f else 1.10f)
+                val hasBengaliPreference = language == ZoyaLanguage.BANGLA
+                VoicePreviewPlayer.selectNaturalFemaleVoice(
+                    engine = engineRef,
+                    preferNetwork = true,
+                    hasBengaliScript = hasBengaliPreference
+                )
+                lastSelectedTtsBengali = hasBengaliPreference
+                val initialProsody = EmotionalContextHandler.resolveProsodyProfile(personality, currentDetectedTone)
+                val initialRate = (initialProsody.speechRate * VoiceConfigManager.getTtsRateMultiplier(context))
+                    .coerceIn(0.80f, 1.30f)
+                engineRef.setSpeechRate(initialRate)
+                engineRef.setPitch(initialProsody.pitch)
                 engineRef.setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -599,65 +875,49 @@ internal class VertexExpressSessionRunner(
                     }
 
                     override fun onDone(utteranceId: String?) {
-                        ttsWatchdogJob?.cancel()
-                        lastTtsDoneMs = System.currentTimeMillis()
-                        if (active && zoyaState.value == ZoyaState.SPEAKING) {
-                            zoyaState.value = ZoyaState.LISTENING
+                        if (streamCompletedForTurn && (utteranceId == null || utteranceId == activeFinalUtteranceId || activeFinalUtteranceId.isEmpty())) {
+                            ttsWatchdogJob?.cancel()
+                            lastNaturalTtsEndMs = System.currentTimeMillis()
+                            if (active && zoyaState.value == ZoyaState.SPEAKING) {
+                                zoyaState.value = ZoyaState.LISTENING
+                            }
                         }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        ttsWatchdogJob?.cancel()
-                        lastTtsDoneMs = System.currentTimeMillis()
-                        if (active) {
-                            zoyaState.value = ZoyaState.LISTENING
+                        if (streamCompletedForTurn && (utteranceId == null || utteranceId == activeFinalUtteranceId || activeFinalUtteranceId.isEmpty())) {
+                            ttsWatchdogJob?.cancel()
+                            lastNaturalTtsEndMs = System.currentTimeMillis()
+                            if (active && zoyaState.value == ZoyaState.SPEAKING) {
+                                zoyaState.value = ZoyaState.LISTENING
+                            }
+                        }
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        if (streamCompletedForTurn && (utteranceId == null || utteranceId == activeFinalUtteranceId || activeFinalUtteranceId.isEmpty())) {
+                            ttsWatchdogJob?.cancel()
+                            lastNaturalTtsEndMs = System.currentTimeMillis()
+                            if (active && zoyaState.value == ZoyaState.SPEAKING) {
+                                zoyaState.value = ZoyaState.LISTENING
+                            }
                         }
                     }
                 })
                 ttsReady = true
             } else {
-                Log.w("VertexExpress", "TextToSpeech init failed with status=$status")
+                Log.w("GeminiStreamRunner", "TextToSpeech init failed with status=$status")
                 ttsReady = false
             }
         }
-        tts = createdEngine
-    }
-
-    private fun speakResponse(text: String) {
-        val currentTts = tts
-        if (!active || currentTts == null || !ttsReady) {
-            lastTtsDoneMs = System.currentTimeMillis()
-            if (active) zoyaState.value = ZoyaState.LISTENING
-            return
+        createdEngine = runCatching {
+            TextToSpeech(appContext, listener, "com.google.android.tts")
+        }.getOrElse {
+            runCatching { TextToSpeech(appContext, listener) }.getOrNull()
         }
-        zoyaState.value = ZoyaState.SPEAKING
-        val utteranceId = UUID.randomUUID().toString()
-        val params = Bundle()
-        val result = currentTts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-        if (result == TextToSpeech.ERROR) {
-            lastTtsDoneMs = System.currentTimeMillis()
-            if (active) zoyaState.value = ZoyaState.LISTENING
-            return
-        }
-        // Anti-hang TTS watchdog: ensures Zoya returns to LISTENING even if OEM TTS misses onDone
-        ttsWatchdogJob?.cancel()
-        val maxWaitMs = (text.length * 75L + 1200L).coerceIn(1800L, 12000L)
-        ttsWatchdogJob = runnerScope?.launch {
-            kotlinx.coroutines.delay(900L)
-            var elapsed = 900L
-            while (active && zoyaState.value == ZoyaState.SPEAKING && elapsed < maxWaitMs) {
-                val speakingNow = try { currentTts.isSpeaking } catch (_: Exception) { false }
-                if (!speakingNow) {
-                    break
-                }
-                kotlinx.coroutines.delay(220L)
-                elapsed += 220L
-            }
-            if (active && zoyaState.value == ZoyaState.SPEAKING) {
-                lastTtsDoneMs = System.currentTimeMillis()
-                zoyaState.value = ZoyaState.LISTENING
-            }
+        synchronized(ttsLock) {
+            tts = createdEngine
         }
     }
 
@@ -665,16 +925,20 @@ internal class VertexExpressSessionRunner(
         ttsWatchdogJob?.cancel()
         ttsWatchdogJob = null
         ttsReady = false
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Exception) {}
-        tts = null
+        lastSelectedTtsBengali = null
+        activeFinalUtteranceId = ""
+        synchronized(ttsLock) {
+            try {
+                tts?.stop()
+                tts?.shutdown()
+            } catch (_: Exception) {}
+            tts = null
+        }
     }
 
     private fun resetAudioBuffers() {
         synchronized(audioLock) {
-            preRollBuffer.reset()
+            preRollFrames.clear()
             speechBuffer.reset()
             speechActive = false
             consecutiveVoicedFrames = 0
@@ -687,27 +951,5 @@ internal class VertexExpressSessionRunner(
             .replace(Regex("[*_`#]+"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-    }
-
-    private fun wrapPcmAsWav(pcmBytes: ByteArray, sampleRate: Int = 16000, channels: Int = 1, bitsPerSample: Int = 16): ByteArray {
-        val byteRate = sampleRate * channels * bitsPerSample / 8
-        val dataSize = pcmBytes.size
-        val totalDataLen = dataSize + 36
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray(Charsets.US_ASCII))
-            putInt(totalDataLen)
-            put("WAVE".toByteArray(Charsets.US_ASCII))
-            put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16) // PCM chunk size
-            putShort(1.toShort()) // Audio format = PCM
-            putShort(channels.toShort())
-            putInt(sampleRate)
-            putInt(byteRate)
-            putShort((channels * bitsPerSample / 8).toShort())
-            putShort(bitsPerSample.toShort())
-            put("data".toByteArray(Charsets.US_ASCII))
-            putInt(dataSize)
-        }.array()
-        return header + pcmBytes
     }
 }

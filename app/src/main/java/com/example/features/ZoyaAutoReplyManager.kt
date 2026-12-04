@@ -50,6 +50,12 @@ data class AutoReplyLogEntry(
     val timestampLabel: String
 )
 
+data class ChatContextMessage(
+    val isFromOwner: Boolean,
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 object ZoyaAutoReplyManager {
     private const val TAG = "ZoyaAutoReply"
     private const val PREFS_NAME = "ZoyaPrefs"
@@ -61,6 +67,10 @@ object ZoyaAutoReplyManager {
     const val KEY_AUTO_REPLY_GROUPS = "zoya_auto_reply_groups"
     const val KEY_AUTO_REPLY_VOICE_ANNOUNCE = "zoya_auto_reply_voice_announce"
     private const val KEY_AUTO_REPLY_LOGS_JSON = "zoya_auto_reply_logs_json"
+    private const val KEY_AUTO_REPLY_CONTEXT_JSON = "zoya_auto_reply_context_json"
+
+    private const val MAX_CONTEXT_MESSAGES_PER_SENDER = 10
+    private const val MAX_PERSISTED_SENDERS = 30
 
     const val MODE_AI_SMART = "ai_smart"
     const val MODE_FIXED = "fixed"
@@ -101,12 +111,16 @@ object ZoyaAutoReplyManager {
     private val _replyLogFlow = MutableStateFlow<List<AutoReplyLogEntry>>(emptyList())
     val replyLogFlow: StateFlow<List<AutoReplyLogEntry>> = _replyLogFlow.asStateFlow()
 
-    // Anti-loop & conversation caches
+    // Anti-loop & persistent conversation caches (up to last 10 messages per sender)
     private val lastProcessedSignature = ConcurrentHashMap<String, Pair<String, Long>>()
     private val lastReplyAtBySender = ConcurrentHashMap<String, Long>()
     private val lastSentReplyTextBySender = ConcurrentHashMap<String, Pair<String, Long>>()
     private val recentReplyTimestampsBySender = ConcurrentHashMap<String, MutableList<Long>>()
-    private val perSenderConversationHistory = ConcurrentHashMap<String, MutableList<Pair<String, String>>>()
+    private val perSenderConversationHistory = ConcurrentHashMap<String, MutableList<ChatContextMessage>>()
+    private val contextLock = Any()
+
+    @Volatile
+    private var isContextLoaded = false
 
     @Volatile
     private var cachedEndpointKey: String = ""
@@ -125,6 +139,7 @@ object ZoyaAutoReplyManager {
         _replyInGroupsFlow.value = prefs.getBoolean(KEY_AUTO_REPLY_GROUPS, false)
         _voiceAnnounceFlow.value = prefs.getBoolean(KEY_AUTO_REPLY_VOICE_ANNOUNCE, false)
         _replyLogFlow.value = loadLogs(prefs.getString(KEY_AUTO_REPLY_LOGS_JSON, null))
+        loadConversationHistoryIfNeeded(context)
     }
 
     fun isEnabled(context: Context): Boolean {
@@ -235,6 +250,142 @@ object ZoyaAutoReplyManager {
             .remove(KEY_AUTO_REPLY_LOGS_JSON)
             .apply()
         _replyLogFlow.value = emptyList()
+        synchronized(contextLock) {
+            perSenderConversationHistory.keys.filter { it.startsWith("preview|") }.forEach {
+                perSenderConversationHistory.remove(it)
+            }
+        }
+    }
+
+    fun clearConversationContext(context: Context) {
+        synchronized(contextLock) {
+            perSenderConversationHistory.clear()
+            isContextLoaded = true
+        }
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_AUTO_REPLY_CONTEXT_JSON)
+            .apply()
+    }
+
+    /**
+     * Records observed messages from WhatsApp/chat notifications (even when auto-reply is OFF or
+     * when the notification includes prior MessagingStyle messages or owner's manual replies).
+     */
+    fun recordObservedConversationContext(
+        context: Context,
+        appLabel: String,
+        senderOrTitle: String,
+        conversationMessages: List<ObservedChatMessage>,
+        fallbackLatestText: String,
+        isLatestFromOwner: Boolean = false,
+        isGroupConversation: Boolean = false
+    ) {
+        val appCtx = context.applicationContext
+        syncIfCold(appCtx)
+
+        val cleanSender = senderOrTitle.trim()
+        if (cleanSender.isEmpty()) return
+        val lowerSender = cleanSender.lowercase()
+        if (lowerSender == "you" || lowerSender == "ami" || lowerSender == appLabel.lowercase()) return
+
+        val senderKey = "${appLabel.lowercase()}|$lowerSender"
+        val now = System.currentTimeMillis()
+
+        val batch: List<ChatContextMessage> = if (conversationMessages.isNotEmpty()) {
+            conversationMessages.takeLast(MAX_CONTEXT_MESSAGES_PER_SENDER).mapNotNull { msg ->
+                val trimmed = msg.text.trim()
+                if (trimmed.isEmpty() || isNonChatSystemText(trimmed)) return@mapNotNull null
+                val formattedText = if (
+                    isGroupConversation &&
+                    !msg.isFromOwner &&
+                    msg.senderLabel.isNotBlank() &&
+                    !trimmed.startsWith("${msg.senderLabel}:", ignoreCase = true)
+                ) {
+                    "${msg.senderLabel}: $trimmed"
+                } else {
+                    trimmed
+                }
+                ChatContextMessage(
+                    isFromOwner = msg.isFromOwner,
+                    text = formattedText,
+                    timestampMs = if (msg.timestampMs > 0L) msg.timestampMs else now
+                )
+            }
+        } else {
+            val trimmed = fallbackLatestText.trim()
+            if (trimmed.isEmpty() || isNonChatSystemText(trimmed)) {
+                emptyList()
+            } else {
+                listOf(
+                    ChatContextMessage(
+                        isFromOwner = isLatestFromOwner,
+                        text = trimmed,
+                        timestampMs = now
+                    )
+                )
+            }
+        }
+
+        if (batch.isEmpty()) return
+
+        var changed = false
+        synchronized(contextLock) {
+            val list = perSenderConversationHistory.getOrPut(senderKey) { mutableListOf() }
+            // Align longest suffix of stored history with prefix of notification's MessagingStyle batch
+            var overlap = 0
+            val maxCheck = minOf(list.size, batch.size)
+            for (k in maxCheck downTo 1) {
+                val tail = list.subList(list.size - k, list.size)
+                val head = batch.subList(0, k)
+                val allMatch = tail.indices.all { idx ->
+                    tail[idx].isFromOwner == head[idx].isFromOwner &&
+                        tail[idx].text == head[idx].text
+                }
+                if (allMatch) {
+                    overlap = k
+                    break
+                }
+            }
+            val toAppend = batch.drop(overlap)
+            if (toAppend.isNotEmpty()) {
+                list.addAll(toAppend)
+                while (list.size > MAX_CONTEXT_MESSAGES_PER_SENDER) {
+                    list.removeAt(0)
+                }
+                changed = true
+            }
+        }
+        if (changed) {
+            saveConversationHistory(appCtx)
+        }
+    }
+
+    fun recordOutgoingDirectReply(
+        context: Context,
+        appLabel: String,
+        senderName: String,
+        replyText: String
+    ) {
+        val cleanSender = senderName.trim()
+        val cleanReply = replyText.trim()
+        if (cleanSender.isEmpty() || cleanReply.isEmpty()) return
+        val appCtx = context.applicationContext
+        syncIfCold(appCtx)
+        val senderKey = "${appLabel.lowercase()}|${cleanSender.lowercase()}"
+        appendOutgoingTurn(appCtx, senderKey, cleanReply, incomingMsgForSafety = null)
+    }
+
+    private fun isNonChatSystemText(text: String): Boolean {
+        val lowerMsg = text.lowercase()
+        return lowerMsg.startsWith("you:") ||
+            lowerMsg.contains("missed voice call") ||
+            lowerMsg.contains("missed video call") ||
+            lowerMsg.contains("incoming voice call") ||
+            lowerMsg.contains("incoming video call") ||
+            lowerMsg.contains("calling...") ||
+            lowerMsg.contains("ringing...") ||
+            (lowerMsg.contains("new messages") && lowerMsg.contains("chats"))
     }
 
     fun handleIncomingNotification(
@@ -336,7 +487,7 @@ object ZoyaAutoReplyManager {
             val sentOk = dispatchRemoteInputReply(appCtx, replyAction, replyText)
             if (sentOk) {
                 lastSentReplyTextBySender[senderKey] = replyText to System.currentTimeMillis()
-                appendHistoryTurn(senderKey, cleanMsg, replyText)
+                appendOutgoingTurn(appCtx, senderKey, replyText, incomingMsgForSafety = cleanMsg)
                 recordLog(
                     context = appCtx,
                     appLabel = appLabel,
@@ -366,6 +517,9 @@ object ZoyaAutoReplyManager {
     ): Pair<String, Boolean> {
         val appCtx = context.applicationContext
         syncIfCold(appCtx)
+        val cleanSender = senderName.ifBlank { "Friend" }
+        val cleanIncoming = sampleIncoming.ifBlank { "Kothai acho? Ki koro?" }.trim()
+        val previewKey = "preview|${cleanSender.lowercase()}"
         val busyNote = _busyMessageFlow.value
         if (_replyModeFlow.value == MODE_FIXED) {
             return busyNote to false
@@ -373,12 +527,18 @@ object ZoyaAutoReplyManager {
         val ai = generateAiSmartReply(
             context = appCtx,
             appLabel = "WhatsApp",
-            senderKey = "preview|${senderName.lowercase()}",
-            senderName = senderName.ifBlank { "Friend" },
-            incomingMsg = sampleIncoming.ifBlank { "Kothai acho? Ki koro?" },
+            senderKey = previewKey,
+            senderName = cleanSender,
+            incomingMsg = cleanIncoming,
             busyReason = busyNote
         )
-        return if (!ai.isNullOrBlank()) ai to true else pickNaturalFallbackReply(sampleIncoming) to false
+        val (reply, usedAi) = if (!ai.isNullOrBlank()) {
+            ai to true
+        } else {
+            pickNaturalFallbackReply(cleanIncoming) to false
+        }
+        appendOutgoingTurn(appCtx, previewKey, reply, incomingMsgForSafety = cleanIncoming)
+        return reply to usedAi
     }
 
     private fun syncIfCold(context: Context) {
@@ -393,6 +553,7 @@ object ZoyaAutoReplyManager {
         }
         _replyInGroupsFlow.value = prefs.getBoolean(KEY_AUTO_REPLY_GROUPS, false)
         _voiceAnnounceFlow.value = prefs.getBoolean(KEY_AUTO_REPLY_VOICE_ANNOUNCE, false)
+        loadConversationHistoryIfNeeded(context)
     }
 
     private fun dispatchRemoteInputReply(
@@ -417,14 +578,84 @@ object ZoyaAutoReplyManager {
         }
     }
 
-    private fun appendHistoryTurn(senderKey: String, incoming: String, reply: String) {
-        val list = perSenderConversationHistory.getOrPut(senderKey) { mutableListOf() }
-        synchronized(list) {
-            list.add(incoming to reply)
-            while (list.size > 10) {
+    private fun appendOutgoingTurn(
+        context: Context,
+        senderKey: String,
+        replyText: String,
+        incomingMsgForSafety: String?
+    ) {
+        val cleanReply = replyText.trim()
+        if (cleanReply.isEmpty()) return
+        val now = System.currentTimeMillis()
+        var changed = false
+        synchronized(contextLock) {
+            val list = perSenderConversationHistory.getOrPut(senderKey) { mutableListOf() }
+            if (!incomingMsgForSafety.isNullOrBlank()) {
+                val cleanIncoming = incomingMsgForSafety.trim()
+                val alreadyHasIncomingAtEnd = list.lastOrNull()?.let {
+                    !it.isFromOwner && it.text == cleanIncoming
+                } == true
+                if (!alreadyHasIncomingAtEnd) {
+                    list.add(ChatContextMessage(isFromOwner = false, text = cleanIncoming, timestampMs = now - 1L))
+                    changed = true
+                }
+            }
+            val alreadyHasReplyAtEnd = list.lastOrNull()?.let {
+                it.isFromOwner && it.text == cleanReply
+            } == true
+            if (!alreadyHasReplyAtEnd) {
+                list.add(ChatContextMessage(isFromOwner = true, text = cleanReply, timestampMs = now))
+                changed = true
+            }
+            while (list.size > MAX_CONTEXT_MESSAGES_PER_SENDER) {
                 list.removeAt(0)
             }
         }
+        if (changed && !senderKey.startsWith("preview|")) {
+            saveConversationHistory(context)
+        }
+    }
+
+    private fun buildContextMessagesForPrompt(
+        senderKey: String,
+        latestIncoming: String
+    ): List<ChatContextMessage> {
+        val cleanIncoming = latestIncoming.trim()
+        val snapshot = synchronized(contextLock) {
+            perSenderConversationHistory[senderKey]?.toList().orEmpty()
+        }
+        if (cleanIncoming.isEmpty()) {
+            return snapshot.takeLast(MAX_CONTEXT_MESSAGES_PER_SENDER)
+        }
+        val alreadyLatest = snapshot.lastOrNull()?.let {
+            !it.isFromOwner && it.text == cleanIncoming
+        } == true
+        return if (alreadyLatest) {
+            snapshot.takeLast(MAX_CONTEXT_MESSAGES_PER_SENDER)
+        } else {
+            (snapshot + ChatContextMessage(isFromOwner = false, text = cleanIncoming))
+                .takeLast(MAX_CONTEXT_MESSAGES_PER_SENDER)
+        }
+    }
+
+    private fun groupMessagesIntoTurns(messages: List<ChatContextMessage>): List<Pair<String, String>> {
+        if (messages.isEmpty()) return emptyList()
+        val turns = mutableListOf<Pair<String, String>>()
+        for (msg in messages) {
+            val cleanText = msg.text.trim()
+            if (cleanText.isEmpty()) continue
+            val role = if (msg.isFromOwner) "model" else "user"
+            val last = turns.lastOrNull()
+            if (last != null && last.first == role) {
+                turns[turns.lastIndex] = role to "${last.second}\n$cleanText"
+            } else {
+                turns.add(role to cleanText)
+            }
+        }
+        if (turns.isNotEmpty() && turns.first().first == "model") {
+            turns.add(0, "user" to "(Earlier conversation context)")
+        }
+        return turns
     }
 
     private fun pickNaturalFallbackReply(incomingMsg: String): String {
@@ -482,15 +713,14 @@ object ZoyaAutoReplyManager {
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
         val nowFormatted = SimpleDateFormat("EEEE, hh:mm a", Locale.getDefault()).format(Date())
 
-        val recentTurns = perSenderConversationHistory[senderKey]?.let { list ->
-            synchronized(list) { list.toList() }
-        }.orEmpty()
+        val contextMessages = buildContextMessagesForPrompt(senderKey, incomingMsg)
+        val recentOwnerReplies = contextMessages.filter { it.isFromOwner }.takeLast(5)
 
-        val previousRepliesNote = if (recentTurns.isNotEmpty()) {
-            "Earlier replies in this chat (NEVER repeat these phrases or sentence structures): " +
-                recentTurns.takeLast(5).joinToString(" | ") { "\"${it.second}\"" }
+        val previousRepliesNote = if (recentOwnerReplies.isNotEmpty()) {
+            "Earlier replies you sent in this chat (NEVER repeat these phrases or sentence structures): " +
+                recentOwnerReplies.joinToString(" | ") { "\"${it.text}\"" }
         } else {
-            "First incoming message in this conversation."
+            "This is the start of the active thread (last ${contextMessages.size} message(s) provided)."
         }
 
         // Only pass custom style/note if the user deliberately wrote something other than the stock busy presets
@@ -518,10 +748,10 @@ object ZoyaAutoReplyManager {
             Current local day & time: $nowFormatted
             Default regional language: ${language.label}.$customHintLine
 
-            CRITICAL: CHAT 100% LIKE A REAL HUMAN — EXACTLY MATCHING THE SENDER'S STYLE:
+            CRITICAL: CHAT 100% LIKE A REAL HUMAN — EXACTLY MATCHING THE SENDER'S STYLE & CONTEXT:
             1. NEVER SAY "AMI BUSY ACHI", "I AM BUSY", "AMI ZOYA", OR "I AM AN ASSISTANT": Do NOT pretend to be an assistant handling messages, and do NOT give busy excuses! Reply in first person ("ami") exactly as if the owner themselves just picked up the phone and typed back naturally.
             2. MIRROR THE SENDER'S EXACT STYLE, TONE, LANGUAGE & ENERGY:
-               - Look closely at how "$senderName" wrote their message:
+               - Look closely at how "$senderName" wrote across their recent messages:
                  * Casual Banglish with "tui/tor/re/bhai/mama/dost" -> reply in the exact same chill casual Banglish style ("tui/tor/re/bhai" etc.)!
                  * Warm Banglish with "tumi/tomar" -> reply naturally in warm everyday Banglish ("tumi/tomar").
                  * Respectful Banglish/Bangla with "apni/apnar" -> reply politely with "apni".
@@ -529,21 +759,21 @@ object ZoyaAutoReplyManager {
                  * English (slang, bro/chill, or polite) -> reply in the exact same English style.
                  * Hindi / Hinglish -> reply in matching natural Hinglish.
                  * Romantic, affectionate, playful, funny, or emotional -> match their exact warmth, humor, and emoji vibe!
-            3. ACTUALLY ANSWER WHAT THEY ASKED OR SAID: Directly react to their question, joke, topic, plan, or greeting like a real human friend/person—never send generic filler lines!
-            4. REAL WHATSAPP TEXT LENGTH & RHYTHM: Keep it crisp and natural like a real human text (usually 1-2 short punchy sentences, ~4 to 30 words). Don't write essays or robotic bullet points.
-            5. SAFETY BOUNDARY: Never leak passwords, OTPs, PINs, or bank/card info, and never promise money transfers.
-            6. Output ONLY the raw WhatsApp reply text itself—no quotes, no markdown, no prefixes.
+            3. CONVERSATION MEMORY & CONTINUITY (LAST ${contextMessages.size} MESSAGES PROVIDED): Read the full multi-turn history carefully before replying—remember what was just asked, decided, joked about, or promised in the last 5-10 messages so your reply naturally continues the exact thread like a real person who remembers everything just talked about.
+            4. ACTUALLY ANSWER WHAT THEY ASKED OR SAID: Directly react to their latest message (including if they sent multiple back-to-back texts) like a real human friend/person—never send generic filler lines!
+            5. REAL WHATSAPP TEXT LENGTH & RHYTHM: Keep it crisp and natural like a real human text (usually 1-2 short punchy sentences, ~4 to 30 words). Don't write essays or robotic bullet points.
+            6. SAFETY BOUNDARY: Never leak passwords, OTPs, PINs, or bank/card info, and never promise money transfers.
+            7. Output ONLY the raw WhatsApp reply text itself—no quotes, no markdown, no prefixes.
             $previousRepliesNote
         """.trimIndent()
 
-        // 1. Try Gemini REST generateContent with real multi-turn conversation history
+        // 1. Try Gemini REST generateContent with up to 10-message persistent conversation history
         val geminiKey = VoicePreviewPlayer.resolveAnyGeminiKey(context)
         if (geminiKey.isNotBlank()) {
             val geminiReply = callGeminiMultiTurn(
                 apiKey = geminiKey,
                 systemPrompt = systemInstruction,
-                recentTurns = recentTurns,
-                latestIncoming = incomingMsg
+                contextMessages = contextMessages
             )
             if (!geminiReply.isNullOrBlank()) return geminiReply
         }
@@ -554,8 +784,7 @@ object ZoyaAutoReplyManager {
             val gptReply = callOpenAiMultiTurn(
                 apiKey = openAiKey,
                 systemPrompt = systemInstruction,
-                recentTurns = recentTurns,
-                latestIncoming = incomingMsg
+                contextMessages = contextMessages
             )
             if (!gptReply.isNullOrBlank()) return gptReply
         }
@@ -566,10 +795,12 @@ object ZoyaAutoReplyManager {
     private fun callGeminiMultiTurn(
         apiKey: String,
         systemPrompt: String,
-        recentTurns: List<Pair<String, String>>,
-        latestIncoming: String
+        contextMessages: List<ChatContextMessage>
     ): String? {
         val isAq = apiKey.startsWith("AQ.", ignoreCase = true)
+        val turns = groupMessagesIntoTurns(contextMessages)
+        if (turns.isEmpty()) return null
+
         val attempts = listOf(
             "gemini-2.5-flash" to true,
             "gemini-2.5-flash" to false,
@@ -594,31 +825,19 @@ object ZoyaAutoReplyManager {
                         }
                     }
                     putJsonArray("contents") {
-                        for ((pastIn, pastOut) in recentTurns.takeLast(8)) {
+                        for ((role, text) in turns) {
                             addJsonObject {
-                                put("role", "user")
+                                put("role", role)
                                 putJsonArray("parts") {
-                                    addJsonObject { put("text", pastIn) }
+                                    addJsonObject { put("text", text) }
                                 }
-                            }
-                            addJsonObject {
-                                put("role", "model")
-                                putJsonArray("parts") {
-                                    addJsonObject { put("text", pastOut) }
-                                }
-                            }
-                        }
-                        addJsonObject {
-                            put("role", "user")
-                            putJsonArray("parts") {
-                                addJsonObject { put("text", latestIncoming) }
                             }
                         }
                     }
                     putJsonObject("generationConfig") {
                         put("temperature", 0.95)
                         put("topP", 0.95)
-                        put("maxOutputTokens", 180)
+                        put("maxOutputTokens", 220)
                         if (includeThinking) {
                             putJsonObject("thinkingConfig") {
                                 put("thinkingBudget", 0)
@@ -676,14 +895,15 @@ object ZoyaAutoReplyManager {
     private fun callOpenAiMultiTurn(
         apiKey: String,
         systemPrompt: String,
-        recentTurns: List<Pair<String, String>>,
-        latestIncoming: String
+        contextMessages: List<ChatContextMessage>
     ): String? {
+        val turns = groupMessagesIntoTurns(contextMessages)
+        if (turns.isEmpty()) return null
         return try {
             val payload = JSONObject().apply {
                 put("model", ZoyaChatGptManager.DEFAULT_MODEL)
                 put("temperature", 0.9)
-                put("max_tokens", 180)
+                put("max_tokens", 220)
                 put(
                     "messages",
                     JSONArray().apply {
@@ -691,20 +911,12 @@ object ZoyaAutoReplyManager {
                             put("role", "system")
                             put("content", systemPrompt)
                         })
-                        for ((pastIn, pastOut) in recentTurns.takeLast(8)) {
+                        for ((role, text) in turns) {
                             put(JSONObject().apply {
-                                put("role", "user")
-                                put("content", pastIn)
-                            })
-                            put(JSONObject().apply {
-                                put("role", "assistant")
-                                put("content", pastOut)
+                                put("role", if (role == "model") "assistant" else "user")
+                                put("content", text)
                             })
                         }
-                        put(JSONObject().apply {
-                            put("role", "user")
-                            put("content", latestIncoming)
-                        })
                     }
                 )
             }
@@ -798,5 +1010,76 @@ object ZoyaAutoReplyManager {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun loadConversationHistoryIfNeeded(context: Context) {
+        if (isContextLoaded) return
+        val raw = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_AUTO_REPLY_CONTEXT_JSON, null)
+        synchronized(contextLock) {
+            if (isContextLoaded) return
+            if (!raw.isNullOrBlank()) {
+                try {
+                    val root = JSONObject(raw)
+                    val keys = root.keys()
+                    while (keys.hasNext()) {
+                        val senderKey = keys.next()
+                        if (senderKey.startsWith("preview|")) continue
+                        val arr = root.optJSONArray(senderKey) ?: continue
+                        val loaded = mutableListOf<ChatContextMessage>()
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val text = obj.optString("t", "").trim()
+                            if (text.isEmpty()) continue
+                            loaded.add(
+                                ChatContextMessage(
+                                    isFromOwner = obj.optBoolean("o", false),
+                                    text = text,
+                                    timestampMs = obj.optLong("ts", System.currentTimeMillis())
+                                )
+                            )
+                        }
+                        if (loaded.isNotEmpty()) {
+                            val trimmed = loaded.takeLast(MAX_CONTEXT_MESSAGES_PER_SENDER).toMutableList()
+                            val existing = perSenderConversationHistory[senderKey]
+                            if (existing.isNullOrEmpty()) {
+                                perSenderConversationHistory[senderKey] = trimmed
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to load saved WhatsApp context: ${e.message}")
+                }
+            }
+            isContextLoaded = true
+        }
+    }
+
+    private fun saveConversationHistory(context: Context) {
+        val snapshotJson = synchronized(contextLock) {
+            val sortedEntries = perSenderConversationHistory.entries
+                .filter { !it.key.startsWith("preview|") && it.value.isNotEmpty() }
+                .sortedByDescending { entry -> entry.value.maxOfOrNull { it.timestampMs } ?: 0L }
+                .take(MAX_PERSISTED_SENDERS)
+            JSONObject().apply {
+                for ((senderKey, list) in sortedEntries) {
+                    val arr = JSONArray()
+                    list.takeLast(MAX_CONTEXT_MESSAGES_PER_SENDER).forEach { msg ->
+                        arr.put(
+                            JSONObject().apply {
+                                put("o", msg.isFromOwner)
+                                put("t", msg.text)
+                                put("ts", msg.timestampMs)
+                            }
+                        )
+                    }
+                    put(senderKey, arr)
+                }
+            }.toString()
+        }
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_AUTO_REPLY_CONTEXT_JSON, snapshotJson)
+            .apply()
     }
 }

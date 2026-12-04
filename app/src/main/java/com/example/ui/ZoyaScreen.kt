@@ -235,7 +235,7 @@ fun ZoyaScreen(
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
     val buildConfigKey = remember {
         VoicePreviewPlayer.sanitizeApiKey(BuildConfig.GEMINI_API_KEY).takeIf {
-            it.startsWith("AQ.")
+            VoicePreviewPlayer.isValidGeminiKey(it)
         } ?: ""
     }
     var apiKey by remember {
@@ -1244,7 +1244,7 @@ fun ZoyaScreen(
             onDismissRequest = { showApiKeyDialog = false },
             title = {
                 Text(
-                    text = "Gemini API Key (AQ.)",
+                    text = "Gemini API Key",
                     style = MaterialTheme.typography.headlineMedium,
                     color = PearlWhite
                 )
@@ -1252,7 +1252,7 @@ fun ZoyaScreen(
             text = {
                 Column {
                     Text(
-                        text = "Enter your 'AQ.' Gemini API key to activate Zoya.",
+                        text = "Enter your Gemini API key ('AIza...' or 'AQ.') to activate streaming voice.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SilverMuted
                     )
@@ -1260,7 +1260,7 @@ fun ZoyaScreen(
                     TextField(
                         value = tempKey,
                         onValueChange = { tempKey = it },
-                        placeholder = { Text("AQ....") },
+                        placeholder = { Text("AIza... / AQ....") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         trailingIcon = {
@@ -1276,7 +1276,7 @@ fun ZoyaScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Get your 'AQ.' API key",
+                        text = "Get your Gemini API key",
                         style = MaterialTheme.typography.labelMedium,
                         color = SkyGlowLight,
                         modifier = Modifier
@@ -1293,8 +1293,8 @@ fun ZoyaScreen(
                 TextButton(
                     onClick = {
                         val cleaned = VoicePreviewPlayer.sanitizeApiKey(tempKey)
-                        if (cleaned.isNotEmpty() && !VoicePreviewPlayer.isVertexExpressKey(cleaned)) {
-                            Toast.makeText(context, "Sirf 'AQ.' key paste karo", Toast.LENGTH_SHORT).show()
+                        if (cleaned.isNotEmpty() && !VoicePreviewPlayer.isValidGeminiKey(cleaned)) {
+                            Toast.makeText(context, "Valid Gemini key ('AIza...' ya 'AQ.') paste karo", Toast.LENGTH_SHORT).show()
                             return@TextButton
                         }
                         prefs.edit().putString("api_key", cleaned).apply()
