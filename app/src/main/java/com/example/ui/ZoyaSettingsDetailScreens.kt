@@ -75,7 +75,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.ZoyaForegroundService
-import com.example.chat.ZoyaChatGptManager
 import com.example.features.ZoyaCyberPowerManager
 import com.example.features.ZoyaRemoteBluetoothLightManager
 import com.example.features.ZoyaRomanticFeaturesManager
@@ -161,11 +160,6 @@ internal fun ZoyaSettingsDetailPageHost(
     var notificationReaderEnabled by remember {
         mutableStateOf(com.example.features.ZoyaSmartFeaturesManager.isVoiceNotificationReaderEnabled(context))
     }
-    var chatGptKeyInput by remember {
-        mutableStateOf(ZoyaChatGptManager.resolveApiKey(context))
-    }
-    var hideChatGptKey by remember { mutableStateOf(true) }
-    var chatGptStatusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     BackHandler(onBack = onBackToHub)
 
@@ -1190,136 +1184,14 @@ internal fun ZoyaSettingsDetailPageHost(
                     SettingsDetailPage.API_KEYS -> {
                         PersonalSectionCard(
                             icon = Icons.Rounded.Key,
-                            title = "Gemini Voice API Key",
-                            subtitle = "Zoya-r live voice ebong dimaag chalanor AQ. key"
+                            title = "Gemini API Key (Voice & Chat)",
+                            subtitle = "Zoya-r Live Voice, Chat system ebong dimaag chalanor Gemini API key (AIza... ba AQ.)"
                         ) {
                             SelectableSoftChip(
-                                label = "Gemini Voice API Key Setup",
+                                label = "Gemini API Key Setup",
                                 selected = true,
                                 onClick = onOpenApiKey
                             )
-                        }
-
-                        PersonalSectionCard(
-                            icon = Icons.Rounded.Key,
-                            title = "ChatGPT API Key (Chat System)",
-                            subtitle = if (chatGptKeyInput.isNotBlank()) {
-                                "Active for Chat tab only • Voice uses existing setup"
-                            } else {
-                                "Shudhu Chat system-er jonno OpenAI ChatGPT API key (sk-...)"
-                            }
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "ChatGPT Key New (OpenAI theke key nao)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = SkyGlowLight,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            runCatching {
-                                                val intent = Intent(
-                                                    Intent.ACTION_VIEW,
-                                                    Uri.parse("https://platform.openai.com/api-keys")
-                                                )
-                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                context.startActivity(intent)
-                                            }.onFailure {
-                                                Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                        .padding(vertical = 4.dp)
-                                        .testTag("get_chatgpt_api_key_link")
-                                )
-
-                                RecessedInputBox(
-                                    value = chatGptKeyInput,
-                                    onValueChange = {
-                                        chatGptKeyInput = it
-                                        chatGptStatusMessage = null
-                                    },
-                                    placeholder = "sk-proj-...",
-                                    visualTransformation = if (hideChatGptKey) {
-                                        PasswordVisualTransformation()
-                                    } else {
-                                        VisualTransformation.None
-                                    },
-                                    trailingIcon = {
-                                        IconButton(
-                                            onClick = { hideChatGptKey = !hideChatGptKey },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (hideChatGptKey) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                                contentDescription = if (hideChatGptKey) "Show ChatGPT API key" else "Hide ChatGPT API key",
-                                                tint = SilverMuted,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                )
-
-                                chatGptStatusMessage?.let { (ok, msg) ->
-                                    Text(
-                                        text = msg,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (ok) EmeraldGlow else CrimsonSoft
-                                    )
-                                }
-
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color.Transparent,
-                                        modifier = Modifier
-                                            .shadow(8.dp, RoundedCornerShape(16.dp), ambientColor = SkyGlowPrimary, spotColor = SkyGlowPrimary)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(
-                                                Brush.verticalGradient(listOf(SkyGlowLight, SkyGlowPrimary)),
-                                                RoundedCornerShape(16.dp)
-                                            )
-                                            .clickable {
-                                                val saved = ZoyaChatGptManager.saveApiKey(context, chatGptKeyInput)
-                                                chatGptKeyInput = saved
-                                                chatGptStatusMessage = if (saved.isNotEmpty()) {
-                                                    true to "ChatGPT API key saved for Chat system!"
-                                                } else {
-                                                    false to "ChatGPT API key cleared."
-                                                }
-                                                Toast.makeText(
-                                                    context,
-                                                    if (saved.isNotEmpty()) "ChatGPT API key saved!" else "ChatGPT API key cleared",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                            .testTag("save_chatgpt_api_key_button")
-                                    ) {
-                                        Text(
-                                            text = "Save ChatGPT Key",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = ObsidianDeep,
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
-                                        )
-                                    }
-
-                                    if (chatGptKeyInput.isNotEmpty()) {
-                                        SelectableSoftChip(
-                                            label = "Clear",
-                                            selected = false,
-                                            onClick = {
-                                                ZoyaChatGptManager.clearApiKey(context)
-                                                chatGptKeyInput = ""
-                                                chatGptStatusMessage = false to "ChatGPT API key cleared."
-                                                Toast.makeText(context, "ChatGPT key cleared", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
 

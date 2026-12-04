@@ -147,11 +147,13 @@ object EmotionalContextHandler {
         language: ZoyaLanguage = ZoyaLanguage.BANGLISH
     ): String {
         if (personality == ZoyaPersonality.PROFESSIONAL) {
-            return "[Personality=PROFESSIONAL; CallUser=Boss; Language=${language.label}: Speak fast, clearly, directly, and concisely with calm composed neutrality (no excess emotion).]\n$userText"
+            return "[Mode=PROFESSIONAL; Language=${language.label}; Reply naturally, crisply, and directly.]\n$userText"
         }
-        val timeContext = getTimeOfDayGreetingContext()
+        if (detectedTone == EmotionalTone.NEUTRAL) {
+            return "[Mode=${personality.label}; Language=${language.label}; Talk naturally like a real human—do NOT repeat the user's name in every reply.]\n$userText"
+        }
         val strategy = getEmpatheticResponseStrategy(detectedTone)
-        return "[Personality=${personality.label}; CallUser=${personality.callName}; Language=${language.label}; EXPRESSIVE EMOTION REQUIRED: Speak with heartfelt, natural human emotion, lively pitch warmth, and genuine feeling (never flat or robotic); User tone=${detectedTone.name}; Time=$timeContext; $strategy]\n$userText"
+        return "[Mode=${personality.label}; Language=${language.label}; User mood=${detectedTone.name}; $strategy Do NOT repeat the user's name in every sentence.]\n$userText"
     }
 
     data class VoiceProsodyProfile(
@@ -164,22 +166,22 @@ object EmotionalContextHandler {
         tone: EmotionalTone
     ): VoiceProsodyProfile {
         return when (personality) {
-            ZoyaPersonality.PROFESSIONAL -> VoiceProsodyProfile(speechRate = 1.13f, pitch = 1.00f)
+            ZoyaPersonality.PROFESSIONAL -> VoiceProsodyProfile(speechRate = 1.08f, pitch = 1.00f)
             ZoyaPersonality.GIRLFRIEND -> when (tone) {
-                EmotionalTone.SAD -> VoiceProsodyProfile(speechRate = 0.94f, pitch = 1.03f)
-                EmotionalTone.TIRED -> VoiceProsodyProfile(speechRate = 0.92f, pitch = 1.02f)
-                EmotionalTone.STRESSED -> VoiceProsodyProfile(speechRate = 0.96f, pitch = 1.04f)
-                EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.06f, pitch = 1.11f)
-                EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.01f, pitch = 1.09f)
-                EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.02f, pitch = 1.07f)
+                EmotionalTone.SAD -> VoiceProsodyProfile(speechRate = 0.94f, pitch = 1.00f)
+                EmotionalTone.TIRED -> VoiceProsodyProfile(speechRate = 0.92f, pitch = 0.99f)
+                EmotionalTone.STRESSED -> VoiceProsodyProfile(speechRate = 0.96f, pitch = 1.00f)
+                EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.04f, pitch = 1.04f)
+                EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.00f, pitch = 1.03f)
+                EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.00f, pitch = 1.02f)
             }
             ZoyaPersonality.FRIENDLY -> when (tone) {
-                EmotionalTone.SAD -> VoiceProsodyProfile(speechRate = 0.95f, pitch = 1.02f)
-                EmotionalTone.TIRED -> VoiceProsodyProfile(speechRate = 0.93f, pitch = 1.01f)
-                EmotionalTone.STRESSED -> VoiceProsodyProfile(speechRate = 0.97f, pitch = 1.03f)
-                EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.07f, pitch = 1.09f)
-                EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.03f, pitch = 1.07f)
-                EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.03f, pitch = 1.05f)
+                EmotionalTone.SAD -> VoiceProsodyProfile(speechRate = 0.95f, pitch = 1.00f)
+                EmotionalTone.TIRED -> VoiceProsodyProfile(speechRate = 0.93f, pitch = 0.99f)
+                EmotionalTone.STRESSED -> VoiceProsodyProfile(speechRate = 0.97f, pitch = 1.00f)
+                EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.05f, pitch = 1.03f)
+                EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.01f, pitch = 1.02f)
+                EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.01f, pitch = 1.01f)
             }
         }
     }

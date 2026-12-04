@@ -146,17 +146,17 @@ internal class VertexExpressSessionRunner(
         stop()
         this.apiKey = apiKey
         val emotionDirective = if (personality == ZoyaPersonality.PROFESSIONAL) {
-            "- Keep spoken replies concise, crisp, calm, and clear without extra emotional filler (1 to 2 short sentences)."
+            "- Keep spoken replies clear, calm, and direct without extra filler."
         } else {
-            "- Speak with rich, genuine human emotion, warmth, gentle expression, and heartfelt feeling matching your ${personality.label} persona (1 to 3 short natural sentences)."
+            "- Speak naturally like a real human talking on a call—give full, complete, warm answers without cutting yourself short or repeating the user's name every turn."
         }
         this.systemPrompt = """
             $systemPrompt
 
-            STREAMING VOICE STYLE & ACTIVE LISTENING:
+            STREAMING VOICE STYLE & NATURAL HUMAN FLOW:
             $emotionDirective
-            - Process the user's complete thought and recent conversation context before responding so you answer every nuance naturally.
-            - Start naturally with smooth, complete spoken sentences so the listener hears expressive, uninterrupted human flow right away.
+            - Understand the user's full thought and conversation history before answering.
+            - Speak smoothly in complete, natural sentences without repeating their name or robotic openers.
             - Use plain spoken words only without markdown formatting, asterisks, or bullet symbols.
         """.trimIndent()
         this.toolsJson = toolsJson
@@ -338,9 +338,9 @@ internal class VertexExpressSessionRunner(
         val wavBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val parts = mutableListOf<JsonObject>()
         val expressPrompt = if (currentPersonality == ZoyaPersonality.PROFESSIONAL) {
-            "User spoke via microphone. Sense their tone and understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and ask briefly to repeat. Only execute a tool when clearly and explicitly requested, and reply crisply."
+            "User spoke via microphone. Respond naturally and clearly. If the audio is faint noise or unclear murmurs, do NOT call any tool and ask briefly to repeat. Only execute a tool when clearly requested."
         } else {
-            "User spoke via microphone. Sense the real emotion in their voice and understand accurately. If the audio is faint noise, background chatter, or unclear murmurs, do NOT call any tool and gently ask them to repeat. Only execute a tool when clearly and explicitly requested, and mirror their emotion with warm, heartfelt human feeling."
+            "User spoke via microphone. Respond naturally like a real person having a genuine conversation—give a complete, thoughtful answer without repeating the user's name every reply or forcing scripted filler. If the audio is faint noise or unclear murmurs, do NOT call any tool and politely ask them to repeat. Only execute a tool when clearly requested."
         }
         parts.add(buildJsonObject { put("text", expressPrompt) })
         parts.add(
@@ -589,8 +589,8 @@ internal class VertexExpressSessionRunner(
                     }
                 }
                 putJsonObject("generationConfig") {
-                    put("temperature", 0.65)
-                    put("maxOutputTokens", 240)
+                    put("temperature", 0.72)
+                    put("maxOutputTokens", 480)
                     if (attempt.includeThinking) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)

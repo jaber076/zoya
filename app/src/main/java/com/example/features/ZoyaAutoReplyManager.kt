@@ -7,7 +7,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import com.example.ZoyaForegroundService
-import com.example.chat.ZoyaChatGptManager
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
@@ -767,7 +766,7 @@ object ZoyaAutoReplyManager {
             $previousRepliesNote
         """.trimIndent()
 
-        // 1. Try Gemini REST generateContent with up to 10-message persistent conversation history
+        // Use Gemini REST generateContent with up to 10-message persistent conversation history
         val geminiKey = VoicePreviewPlayer.resolveAnyGeminiKey(context)
         if (geminiKey.isNotBlank()) {
             val geminiReply = callGeminiMultiTurn(
@@ -776,17 +775,6 @@ object ZoyaAutoReplyManager {
                 contextMessages = contextMessages
             )
             if (!geminiReply.isNullOrBlank()) return geminiReply
-        }
-
-        // 2. Fallback to ChatGPT key if configured
-        val openAiKey = ZoyaChatGptManager.resolveApiKey(context)
-        if (openAiKey.isNotBlank()) {
-            val gptReply = callOpenAiMultiTurn(
-                apiKey = openAiKey,
-                systemPrompt = systemInstruction,
-                contextMessages = contextMessages
-            )
-            if (!gptReply.isNullOrBlank()) return gptReply
         }
 
         return null
@@ -890,56 +878,6 @@ object ZoyaAutoReplyManager {
             }
         }
         return null
-    }
-
-    private fun callOpenAiMultiTurn(
-        apiKey: String,
-        systemPrompt: String,
-        contextMessages: List<ChatContextMessage>
-    ): String? {
-        val turns = groupMessagesIntoTurns(contextMessages)
-        if (turns.isEmpty()) return null
-        return try {
-            val payload = JSONObject().apply {
-                put("model", ZoyaChatGptManager.DEFAULT_MODEL)
-                put("temperature", 0.9)
-                put("max_tokens", 220)
-                put(
-                    "messages",
-                    JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("role", "system")
-                            put("content", systemPrompt)
-                        })
-                        for ((role, text) in turns) {
-                            put(JSONObject().apply {
-                                put("role", if (role == "model") "assistant" else "user")
-                                put("content", text)
-                            })
-                        }
-                    }
-                )
-            }
-            val req = Request.Builder()
-                .url("https://api.openai.com/v1/chat/completions")
-                .header("Authorization", "Bearer $apiKey")
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val root = JSONObject(resp.body?.string().orEmpty())
-                root.optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content")
-                    ?.trim()
-                    ?.trim('"')
-                    ?.takeIf { it.isNotBlank() }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "OpenAI auto-reply fallback error: ${e.message}")
-            null
-        }
     }
 
     private fun recordLog(

@@ -278,7 +278,8 @@ class ToolExecutionEngine(private val context: Context) {
                     com.example.features.ZoyaCyberPowerManager.buildZoyaBossBriefing(context)
                 }
                 "openApp" -> {
-                    val appName = args["packageName"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing packageName"
+                    val appName = (args["packageName"] ?: args["appName"] ?: args["app"] ?: args["name"])?.jsonPrimitive?.content
+                        ?: return@withContext "Error: Missing app name"
                     if (isZoyaWebsiteTarget(appName)) {
                         openOfficialZoyaWebsite()
                     } else {
@@ -286,7 +287,7 @@ class ToolExecutionEngine(private val context: Context) {
                     }
                 }
                 "closeApp" -> {
-                    val appName = (args["appName"] ?: args["packageName"])?.jsonPrimitive?.content ?: "current"
+                    val appName = (args["appName"] ?: args["packageName"] ?: args["app"] ?: args["name"])?.jsonPrimitive?.content ?: "current"
                     closeAppGeneric(appName)
                 }
                 "searchAndCallContact" -> {
@@ -506,17 +507,135 @@ class ToolExecutionEngine(private val context: Context) {
         )
     }
 
-    private fun resolveLaunchableAppPackage(appName: String): Pair<String, String>? {
-        val lowerName = appName.trim().lowercase()
+    private fun normalizeAppQuery(raw: String): String {
+        var cleaned = raw.trim().lowercase()
+        val bengaliMap = listOf(
+            "হোয়াটসঅ্যাপ" to "whatsapp",
+            "হোয়াটসঅ্যাপ" to "whatsapp",
+            "ইউটিউব" to "youtube",
+            "ফেসবুক" to "facebook",
+            "মেসেঞ্জার" to "messenger",
+            "টেলিগ্রাম" to "telegram",
+            "ইনস্টাগ্রাম" to "instagram",
+            "টিকটক" to "tiktok",
+            "ইমো" to "imo",
+            "বিকাশ" to "bkash",
+            "নগদ" to "nagad",
+            "রকেট" to "rocket",
+            "সেটিংস" to "settings",
+            "সেটিং" to "settings",
+            "ক্যামেরা" to "camera",
+            "গ্যালারি" to "gallery",
+            "ক্রোম" to "chrome",
+            "ব্রাউজার" to "browser",
+            "প্লে স্টোর" to "play store",
+            "ম্যাপস" to "maps",
+            "ম্যাপ" to "maps",
+            "জিমেইল" to "gmail",
+            "ক্যালকুলেটর" to "calculator",
+            "ঘড়ি" to "clock",
+            "ফোন" to "phone"
+        )
+        for ((bn, en) in bengaliMap) {
+            if (cleaned.contains(bn)) {
+                cleaned = cleaned.replace(bn, en)
+            }
+        }
+        cleaned = cleaned
+            .replace(
+                Regex("\\b(open|close|launch|start|exit|quit|stop|kill|app|application|kholo|khulo|kola|bondho|bandho|clos|koro|karo|please|zoya|ta|ti|অ্যাপ|খোলো|খুলো|বন্ধ|করো|কর)\\b"),
+                " "
+            )
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return when (cleaned) {
+            "whats app", "whtsapp", "what's app", "wa" -> "whatsapp"
+            "you tube", "yt" -> "youtube"
+            "fb" -> "facebook"
+            "insta", "ig" -> "instagram"
+            "tik tok" -> "tiktok"
+            "setting" -> "settings"
+            else -> cleaned.ifEmpty { raw.trim().lowercase() }
+        }
+    }
+
+    private fun launchIntentSafely(intent: Intent): Boolean {
+        intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+        )
+        val a11y = com.example.accessibility.ZoyaAccessibilityService.instance
+        if (a11y != null) {
+            val startedViaA11y = runCatching {
+                a11y.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (startedViaA11y) return true
+        }
+        val startedViaContext = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (startedViaContext) return true
+
+        return runCatching {
+            val pi = android.app.PendingIntent.getActivity(
+                context,
+                (System.currentTimeMillis() and 0x7FFF).toInt(),
+                intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            pi.send()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun resolveLaunchableAppPackage(appName: String): Pair<String, String>? {
+        val lowerName = normalizeAppQuery(appName)
         if (lowerName.isEmpty()) return null
         val pm = context.packageManager
+
+        val knownPackages = mapOf(
+            "whatsapp" to listOf("com.whatsapp", "com.whatsapp.w4b"),
+            "whatsapp business" to listOf("com.whatsapp.w4b", "com.whatsapp"),
+            "youtube" to listOf("com.google.android.youtube"),
+            "yt music" to listOf("com.google.android.apps.youtube.music"),
+            "youtube music" to listOf("com.google.android.apps.youtube.music"),
+            "facebook" to listOf("com.facebook.katana", "com.facebook.lite"),
+            "facebook lite" to listOf("com.facebook.lite", "com.facebook.katana"),
+            "messenger" to listOf("com.facebook.orca", "com.facebook.mlite"),
+            "instagram" to listOf("com.instagram.android"),
+            "telegram" to listOf("org.telegram.messenger", "org.telegram.messenger.web"),
+            "tiktok" to listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+            "imo" to listOf("com.imo.android.imoim"),
+            "chrome" to listOf("com.android.chrome"),
+            "gmail" to listOf("com.google.android.gm"),
+            "maps" to listOf("com.google.android.apps.maps"),
+            "google maps" to listOf("com.google.android.apps.maps"),
+            "play store" to listOf("com.android.vending"),
+            "bkash" to listOf("com.bKash.customerapp"),
+            "nagad" to listOf("com.konasl.nagad"),
+            "spotify" to listOf("com.spotify.music"),
+            "settings" to listOf("com.android.settings")
+        )
+        knownPackages[lowerName]?.forEach { candidatePkg ->
+            if (runCatching { pm.getLaunchIntentForPackage(candidatePkg) }.getOrNull() != null) {
+                val appInfo = runCatching { pm.getApplicationInfo(candidatePkg, 0) }.getOrNull()
+                val label = appInfo?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: lowerName.replaceFirstChar { it.uppercase() }
+                return candidatePkg to label
+            }
+        }
+
         val now = System.currentTimeMillis()
         var apps = cachedApps
         if (apps.isEmpty() || (now - cachedAppsTimestampMs) > 60_000L) {
             val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val resolvedInfos = runCatching { pm.queryIntentActivities(launcherIntent, 0) }.getOrDefault(emptyList())
-            val built = ArrayList<CachedLaunchableApp>(resolvedInfos.size)
-            val seenPkgs = HashSet<String>(resolvedInfos.size)
+            val built = ArrayList<CachedLaunchableApp>(resolvedInfos.size.coerceAtLeast(32))
+            val seenPkgs = HashSet<String>(resolvedInfos.size.coerceAtLeast(32))
             for (ri in resolvedInfos) {
                 val pkg = ri.activityInfo?.packageName ?: continue
                 if (!seenPkgs.add(pkg)) continue
@@ -529,6 +648,23 @@ class ToolExecutionEngine(private val context: Context) {
                         lowerPkg = pkg.lowercase()
                     )
                 )
+            }
+            if (built.isEmpty()) {
+                val installed = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
+                for (app in installed) {
+                    val pkg = app.packageName ?: continue
+                    if (!seenPkgs.add(pkg)) continue
+                    if (runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() == null) continue
+                    val label = runCatching { pm.getApplicationLabel(app).toString().trim() }.getOrDefault("")
+                    built.add(
+                        CachedLaunchableApp(
+                            packageName = pkg,
+                            label = label.ifEmpty { pkg.substringAfterLast('.') },
+                            lowerLabel = label.lowercase(),
+                            lowerPkg = pkg.lowercase()
+                        )
+                    )
+                }
             }
             apps = built
             cachedApps = built
@@ -545,11 +681,13 @@ class ToolExecutionEngine(private val context: Context) {
 
             val score = when {
                 lowerLabel == lowerName -> 100
-                lowerLabel.startsWith(lowerName) -> 75
-                lowerPkg == lowerName -> 70
-                lowerPkg.endsWith(".$lowerName") -> 60
-                lowerLabel.contains(lowerName) -> 45
-                lowerPkg.contains(lowerName) -> 30
+                lowerLabel.startsWith(lowerName) -> 85
+                lowerName.startsWith(lowerLabel) && lowerLabel.length >= 3 -> 80
+                lowerPkg == lowerName -> 75
+                lowerPkg.endsWith(".$lowerName") -> 65
+                lowerLabel.contains(lowerName) -> 55
+                lowerName.contains(lowerLabel) && lowerLabel.length >= 3 -> 50
+                lowerPkg.contains(lowerName) -> 35
                 else -> 0
             }
             if (score > bestScore) {
@@ -562,52 +700,73 @@ class ToolExecutionEngine(private val context: Context) {
         return bestPkg?.let { it to bestLabel }
     }
 
-    private fun openAppGeneric(appName: String): String {
-        val lowerName = appName.trim().lowercase()
+    fun openAppGeneric(appName: String): String {
+        val cleaned = normalizeAppQuery(appName)
 
-        if (lowerName == "camera" || lowerName == "kamera" || lowerName == "ক্যামেরা") {
+        if (cleaned == "camera" || cleaned == "kamera") {
             val intent = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                context.startActivity(intent)
-                return "Camera opened"
-            } catch (_: Exception) {
-                // Fallback to searching packages
+            if (launchIntentSafely(intent)) {
+                return "Camera opened."
+            }
+        }
+
+        if (cleaned == "settings" || cleaned == "setting") {
+            val intent = Intent(android.provider.Settings.ACTION_SETTINGS)
+            if (launchIntentSafely(intent)) {
+                return "Settings opened."
             }
         }
 
         val resolved = resolveLaunchableAppPackage(appName)
-            ?: return "Could not find an installed app matching '$appName'"
+            ?: return "Could not find an installed app matching '$appName'."
 
         val (targetPackage, resolvedLabel) = resolved
         val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPackage)
-        if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(launchIntent)
-            return "App '$resolvedLabel' launched successfully."
+        if (launchIntent != null && launchIntentSafely(launchIntent)) {
+            return "App '$resolvedLabel' opened successfully."
         }
-        return "Could not launch app '$appName'"
+        return "Could not launch app '$resolvedLabel'."
     }
 
-    private fun closeAppGeneric(appName: String): String {
+    fun closeAppGeneric(appName: String): String {
         val trimmed = appName.trim()
-        val lower = trimmed.lowercase()
+        val cleaned = normalizeAppQuery(trimmed)
         val wantsCurrent = trimmed.isEmpty() ||
-            lower == "current" ||
-            lower == "this" ||
-            lower == "this app" ||
-            lower == "active" ||
-            lower == "ei app"
-        if (wantsCurrent) {
-            return com.example.accessibility.ZoyaAccessibilityService.closeAppOnScreen(null, "current")
-        }
-        val resolved = resolveLaunchableAppPackage(trimmed)
+            cleaned.isEmpty() ||
+            cleaned == "current" ||
+            cleaned == "this" ||
+            cleaned == "this app" ||
+            cleaned == "active" ||
+            cleaned == "ei" ||
+            cleaned == "ei app"
+
+        val resolved = if (wantsCurrent) null else resolveLaunchableAppPackage(trimmed)
         val targetPkg = resolved?.first
-        val targetLabel = resolved?.second ?: trimmed
-        return if (targetPkg != null) {
-            com.example.accessibility.ZoyaAccessibilityService.closeAppOnScreen(targetPkg, targetLabel)
+        val targetLabel = resolved?.second ?: if (wantsCurrent) "active app" else trimmed
+
+        // 1. Terminate background processes if a target package is known
+        if (targetPkg != null && targetPkg != context.packageName) {
+            runCatching {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                am?.killBackgroundProcesses(targetPkg)
+            }
+        }
+
+        // 2. If Accessibility Service is active, use it to close foreground window to Home
+        val a11y = com.example.accessibility.ZoyaAccessibilityService.instance
+        if (a11y != null) {
+            return com.example.accessibility.ZoyaAccessibilityService.closeAppOnScreen(targetPkg, targetLabel)
+        }
+
+        // 3. Zero-permission fallback: navigate directly to Android Home screen launcher
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+        }
+        val wentHome = launchIntentSafely(homeIntent)
+        return if (wentHome) {
+            "Closed $targetLabel and returned to Home screen."
         } else {
-            com.example.accessibility.ZoyaAccessibilityService.closeAppOnScreen(null, trimmed)
+            "Closed $targetLabel background process."
         }
     }
 

@@ -1019,10 +1019,10 @@ fun ZoyaScreen(
                                         if (!hasKey) {
                                             Toast.makeText(
                                                 context,
-                                                "Settings-er bhitor ChatGPT API Key add koro",
+                                                "Gemini API Key add koro",
                                                 Toast.LENGTH_SHORT
                                             ).show()
-                                            activeSubScreen = ZoyaSubScreen.SETTINGS
+                                            showApiKeyDialog = true
                                         } else {
                                             ZoyaChatGptManager.sendUserMessage(context, text)
                                             promptDraft = ""
@@ -1031,7 +1031,7 @@ fun ZoyaScreen(
                                 }
                             },
                             onOpenChatGptSettings = {
-                                activeSubScreen = ZoyaSubScreen.SETTINGS
+                                showApiKeyDialog = true
                             }
                         )
                     }
@@ -1252,7 +1252,7 @@ fun ZoyaScreen(
             text = {
                 Column {
                     Text(
-                        text = "Enter your Gemini API key ('AIza...' or 'AQ.') to activate streaming voice.",
+                        text = "Enter your Gemini API key ('AIza...' or 'AQ.') to activate streaming voice and chat.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SilverMuted
                     )
@@ -1299,6 +1299,7 @@ fun ZoyaScreen(
                         }
                         prefs.edit().putString("api_key", cleaned).apply()
                         apiKey = cleaned.ifEmpty { buildConfigKey }
+                        ZoyaChatGptManager.syncKeyState(context)
                         showApiKeyDialog = false
                     }
                 ) {
@@ -3185,8 +3186,8 @@ private fun ChatTabContent(
                 Text(
                     text = when {
                         isSending -> "Zoya typing..."
-                        hasChatGptKey -> "ChatGPT Ready"
-                        else -> "ChatGPT API Key required in Settings"
+                        hasChatGptKey -> "Gemini Chat Ready"
+                        else -> "Gemini API Key required"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = when {
@@ -3197,7 +3198,7 @@ private fun ChatTabContent(
                 )
             }
             SoftClayPillButton(
-                label = if (hasChatGptKey) "ChatGPT Key" else "Add Key",
+                label = if (hasChatGptKey) "Gemini Key" else "Add Key",
                 icon = Icons.Rounded.Key,
                 modifier = Modifier.width(142.dp),
                 onClick = onOpenChatGptSettings
@@ -3224,15 +3225,15 @@ private fun ChatTabContent(
                         modifier = Modifier.size(34.dp)
                     )
                     Text(
-                        text = if (hasChatGptKey) "Start chatting with Zoya" else "ChatGPT API Key Set Koro",
+                        text = if (hasChatGptKey) "Start chatting with Zoya" else "Gemini API Key Set Koro",
                         style = MaterialTheme.typography.titleMedium,
                         color = PearlWhite
                     )
                     Text(
                         text = if (hasChatGptKey) {
-                            "Niche message likhe Zoya-er sathe chat koro."
+                            "Niche message likhe Zoya-er sathe Gemini diye chat koro."
                         } else {
-                            "Settings-er bhitor ChatGPT API Key option-e apnar 'sk-...' key save koro."
+                            "Voice ar Chat duitar jonnoi apnar Gemini API Key save koro."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = SilverMuted

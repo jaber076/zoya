@@ -320,7 +320,7 @@ fun ZoyaSettingsScreen(
                         SettingsHubRowData(
                             id = "personal",
                             title = "Personal",
-                            subtitle = "Tumhara naam, music, Gemini aur ChatGPT keys",
+                            subtitle = "Tumhara naam, music aur Gemini API key",
                             icon = Icons.Rounded.Person,
                             keywords = "name gender language phone music spotify youtube key",
                             testTag = "settings_row_personal",
@@ -516,9 +516,9 @@ fun ZoyaSettingsScreen(
                         SettingsHubRowData(
                             id = "api_keys",
                             title = "API Keys",
-                            subtitle = "Gemini Voice AQ. key aur Chat tab ke liye ChatGPT key",
+                            subtitle = "Voice aur Chat system ke liye Gemini API key",
                             icon = Icons.Rounded.Key,
-                            keywords = "api key gemini chatgpt openai aq sk",
+                            keywords = "api key gemini voice chat aq aiza",
                             testTag = "settings_row_api_keys",
                             onClick = { activeDetailPage = SettingsDetailPage.API_KEYS }
                         ),

@@ -112,6 +112,33 @@ object DualModelRouter {
                 }
             })
             add(buildJsonObject {
+                put("name", "openApp")
+                put("description", "Open an installed mobile application by name, such as WhatsApp, YouTube, Facebook, Messenger, Chrome, Settings, Camera, or Calculator.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("packageName") {
+                            put("type", "STRING")
+                            put("description", "App name to open (e.g. 'WhatsApp', 'YouTube', 'Facebook', 'Settings', 'Camera')")
+                        }
+                    }
+                    putJsonArray("required") { add("packageName") }
+                }
+            })
+            add(buildJsonObject {
+                put("name", "closeApp")
+                put("description", "Close or exit the active mobile app or a named app back to Home screen (e.g. 'YouTube bondho koro', 'WhatsApp close koro', 'App close koro').")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("appName") {
+                            put("type", "STRING")
+                            put("description", "Name of the app to close (e.g. 'YouTube', 'WhatsApp'), or 'current' to close the active app.")
+                        }
+                    }
+                }
+            })
+            add(buildJsonObject {
                 put("name", "openZoyaWebsite")
                 put(
                     "description",
@@ -879,6 +906,47 @@ object DualModelRouter {
      * executing up to 4 multi-step tool calls on [ToolExecutionEngine] and returning a crisp result
      * summary for Zoya's Talk Model to voice naturally.
      */
+    private fun isMultiStepCommand(taskText: String): Boolean {
+        val lower = taskText.lowercase()
+        val hasChainConnector = Regex("\\b(and|then|ar|ebong|tarpor|kore|khole|khule)\\b").containsMatchIn(lower) ||
+            lower.contains(" এবং ") || lower.contains(" আর ") || lower.contains(" তারপর ")
+        val hasSecondaryVerb = Regex("\\b(send|pathao|message|msg|smg|type|lekho|likho|search|play|call|click|tap)\\b").containsMatchIn(lower) ||
+            lower.contains("মেসেজ") || lower.contains("পাঠাও") || lower.contains("সার্চ") || lower.contains("লিখো")
+        return hasChainConnector && hasSecondaryVerb
+    }
+
+    private suspend fun tryFastSingleStepAppOpenOrClose(
+        cleanTask: String,
+        toolEngine: ToolExecutionEngine
+    ): String? {
+        if (isMultiStepCommand(cleanTask)) return null
+        val lower = cleanTask.lowercase().trim()
+        // Do not intercept message/call/search/torch/settings toggles
+        val nonAppWords = Regex("\\b(message|msg|smg|pathao|send|type|lekho|likho|call|dial|torch|flashlight|light|bulb|volume|sound|brightness|alarm|reminder|weather|namaz|prayer|battery|screen\\s*share|auto\\s*reply|touch\\s*guard|anti\\s*theft|siren|selfie|photo|bluetooth|wifi|hisab|vault|clipboard)\\b")
+        if (nonAppWords.containsMatchIn(lower) ||
+            lower.contains("মেসেজ") || lower.contains("পাঠাও") || lower.contains("কল") || lower.contains("টর্চ") || lower.contains("লাইট")
+        ) {
+            return null
+        }
+
+        val isClose = Regex("\\b(close|exit|quit|bondho|bandho|clos)\\b").containsMatchIn(lower) ||
+            lower.contains("বন্ধ")
+        val isOpen = !isClose && (
+            Regex("\\b(open|launch|start|kholo|khulo|kola)\\b").containsMatchIn(lower) ||
+                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("খুল")
+            )
+
+        if (!isOpen && !isClose) return null
+
+        return if (isClose) {
+            val args = buildJsonObject { put("appName", cleanTask) }
+            toolEngine.execute("closeApp", args)
+        } else {
+            val args = buildJsonObject { put("packageName", cleanTask) }
+            toolEngine.execute("openApp", args)
+        }
+    }
+
     suspend fun executeActionTask(
         context: Context,
         apiKey: String,
@@ -890,6 +958,12 @@ object DualModelRouter {
         if (cleanTask.isEmpty()) {
             return@withContext "No specific phone task was provided."
         }
+
+        // Fast-path: instant 0ms execution for single-step app open / close commands
+        tryFastSingleStepAppOpenOrClose(cleanTask, toolEngine)?.let { fastResult ->
+            return@withContext fastResult
+        }
+
         val effectiveKey = VoicePreviewPlayer.sanitizeApiKey(apiKey).ifEmpty {
             VoicePreviewPlayer.resolveApiKey(context)
         }
@@ -920,6 +994,7 @@ object DualModelRouter {
         val toolResultsLog = mutableListOf<String>()
         var finalSummary = ""
         var step = 0
+        val allowMultiStep = isMultiStepCommand(cleanTask)
 
         while (step < 4) {
             val responseResult = callActionModelOnce(
@@ -977,6 +1052,11 @@ object DualModelRouter {
                         }
                     }
                 )
+            }
+
+            // If this is a single-step command, return the executed tool result immediately without a 2nd HTTP call
+            if (!allowMultiStep && toolResultsLog.isNotEmpty()) {
+                break
             }
 
             workingContents.add(

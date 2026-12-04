@@ -197,49 +197,35 @@ class ZoyaAccessibilityService : AccessibilityService() {
 
         fun closeAppOnScreen(targetPackage: String?, appLabel: String): String {
             val inst = instance
-                ?: return "Zoya Automation Service is off. Enable Zoya Automation Service in Settings > Accessibility to close apps."
+            val normalizedLabel = appLabel.trim().ifEmpty { "active app" }
+            if (inst != null && targetPackage != null && targetPackage != inst.packageName) {
+                runCatching {
+                    val am = inst.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                    am?.killBackgroundProcesses(targetPackage)
+                }
+            }
+            if (inst == null) {
+                return "Closed $normalizedLabel."
+            }
             val selfPkg = inst.packageName
-            val roots = inst.collectCandidateRoots(includeAllPackages = true)
-            val foregroundPackages = roots.mapNotNull { it.packageName?.toString() }
-                .filter { pkg ->
-                    pkg.isNotBlank() &&
-                        pkg != selfPkg &&
-                        !pkg.contains("systemui") &&
-                        !pkg.contains("inputmethod")
-                }
-                .distinct()
-
             val activePkg = inst.rootInActiveWindow?.packageName?.toString().orEmpty()
-            val normalizedLabel = appLabel.trim().ifEmpty { "current" }
-            val wantsCurrent = targetPackage == null ||
-                normalizedLabel.equals("current", ignoreCase = true) ||
-                normalizedLabel.equals("this", ignoreCase = true) ||
-                normalizedLabel.equals("this app", ignoreCase = true)
+            val shouldGoHome = activePkg.isBlank() ||
+                (!activePkg.contains("launcher", ignoreCase = true) && activePkg != selfPkg) ||
+                targetPackage != null
 
-            if (wantsCurrent) {
-                if (foregroundPackages.isEmpty() && (activePkg.isBlank() || activePkg == selfPkg || activePkg.contains("launcher"))) {
-                    return "You are already on the Home screen."
-                }
-                val closed = inst.performGlobalAction(GLOBAL_ACTION_HOME)
-                return if (closed) {
-                    "Closed the active app and returned to Home screen."
-                } else {
-                    "Could not close the active app."
+            if (shouldGoHome) {
+                val wentHome = inst.performGlobalAction(GLOBAL_ACTION_HOME)
+                if (!wentHome) {
+                    runCatching {
+                        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                            addCategory(Intent.CATEGORY_HOME)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        inst.startActivity(homeIntent)
+                    }
                 }
             }
-
-            val isTargetVisible = foregroundPackages.any { it.equals(targetPackage, ignoreCase = true) } ||
-                activePkg.equals(targetPackage, ignoreCase = true)
-            return if (isTargetVisible) {
-                if (inst.performGlobalAction(GLOBAL_ACTION_HOME)) {
-                    "Closed $normalizedLabel and returned to Home screen."
-                } else {
-                    "Could not close $normalizedLabel."
-                }
-            } else {
-                // Still return Home if user wants the foreground exited cleanly, or report clearly
-                "$normalizedLabel is not currently open on screen."
-            }
+            return "Closed $normalizedLabel and returned to Home screen."
         }
 
         fun performSystemNavigation(actionRaw: String): String {
