@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CameraFront
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
@@ -203,6 +204,7 @@ fun ZoyaSettingsScreen(
     hasOverlayPermission: Boolean,
     permissionsSummary: Pair<Int, Int>,
     isFreeTrial: Boolean = false,
+    initialDetailPage: SettingsDetailPage = SettingsDetailPage.HUB,
     onUnlockPro: (String) -> Unit = {},
     onToggleFloatingOrb: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -219,8 +221,14 @@ fun ZoyaSettingsScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
 
-    var activeDetailPage by remember { mutableStateOf(SettingsDetailPage.HUB) }
+    var activeDetailPage by remember { mutableStateOf(initialDetailPage) }
     var searchQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(initialDetailPage) {
+        if (initialDetailPage != SettingsDetailPage.HUB) {
+            activeDetailPage = initialDetailPage
+        }
+    }
 
     var assistantName by remember {
         mutableStateOf(prefs.getString("assistant_name", "Zoya")?.ifBlank { "Zoya" } ?: "Zoya")
@@ -234,6 +242,8 @@ fun ZoyaSettingsScreen(
         mutableStateOf(com.example.brain.ZoyaBrainRepository.isAutoMemoryEnabled(context))
     }
     val touchGuardEnabled by com.example.features.ZoyaTouchGuardManager.isMasterEnabledFlow.collectAsState()
+    val intruderEnabled by com.example.features.ZoyaIntruderSelfieManager.isEnabledFlow.collectAsState()
+    val intruderUnseenCount by com.example.features.ZoyaIntruderSelfieManager.unseenAlertCountFlow.collectAsState()
     val reelsRunning by com.example.features.ZoyaReelsAutoScrollManager.isRunningFlow.collectAsState()
     val reelsIntervalSec by com.example.features.ZoyaReelsAutoScrollManager.intervalSecFlow.collectAsState()
     val autoReplyEnabled by com.example.features.ZoyaAutoReplyManager.isEnabledFlow.collectAsState()
@@ -241,6 +251,7 @@ fun ZoyaSettingsScreen(
 
     LaunchedEffect(Unit) {
         com.example.features.ZoyaTouchGuardManager.syncPreferences(context)
+        com.example.features.ZoyaIntruderSelfieManager.syncPreferences(context)
         com.example.features.ZoyaReelsAutoScrollManager.syncPreferences(context)
         com.example.features.ZoyaAutoReplyManager.syncPreferences(context)
         com.example.features.ZoyaRemoteBluetoothLightManager.syncPreferences(context)
@@ -296,7 +307,11 @@ fun ZoyaSettingsScreen(
             permissionsSummary,
             isFreeTrial,
             floatingOrbEnabled,
-            hasOverlayPermission
+            hasOverlayPermission,
+            touchGuardEnabled,
+            intruderEnabled,
+            intruderUnseenCount,
+            autoReplyEnabled
         ) {
             listOf(
                 SettingsHubSectionData(
@@ -445,6 +460,19 @@ fun ZoyaSettingsScreen(
                             keywords = "touch guard intruder photo front camera charger unplug screen wake siren",
                             testTag = "settings_row_touch_guard",
                             onClick = { activeDetailPage = SettingsDetailPage.TOUCH_GUARD }
+                        ),
+                        SettingsHubRowData(
+                            id = "intruder_selfie",
+                            title = if (intruderUnseenCount > 0) "Intruder Selfie Vault ($intruderUnseenCount)" else "Intruder Selfie Vault",
+                            subtitle = if (intruderEnabled) {
+                                "ACTIVE • Wrong PIN/password dile chupchap selfie vault-e save korbe"
+                            } else {
+                                "Keu bhul password ba pattern dile front camera diye gopon chobi tolbe"
+                            },
+                            icon = Icons.Rounded.CameraFront,
+                            keywords = "intruder selfie wrong password pin pattern vault photo lockscreen security",
+                            testTag = "settings_row_intruder_selfie",
+                            onClick = { activeDetailPage = SettingsDetailPage.INTRUDER_SELFIE }
                         ),
                         SettingsHubRowData(
                             id = "cyber_guard",
@@ -643,12 +671,15 @@ fun ZoyaSettingsScreen(
                             reelsIntervalSec = reelsIntervalSec,
                             autoReplyEnabled = autoReplyEnabled,
                             autoReplyMode = autoReplyMode,
+                            intruderEnabled = intruderEnabled,
+                            intruderUnseenCount = intruderUnseenCount,
                             onOpenSecretSettings = { activeDetailPage = SettingsDetailPage.ROMANTIC },
                             onOpenBrain = onOpenBrain,
                             onOpenVoiceEngine = onOpenVoiceEngine,
                             onOpenMessagesAndWhatsApp = { activeDetailPage = SettingsDetailPage.MESSAGES_AND_ALERTS },
                             onOpenReelsAutoScroll = { activeDetailPage = SettingsDetailPage.REELS_AUTO_SCROLL },
-                            onOpenTouchGuard = { activeDetailPage = SettingsDetailPage.TOUCH_GUARD }
+                            onOpenTouchGuard = { activeDetailPage = SettingsDetailPage.TOUCH_GUARD },
+                            onOpenIntruderSelfie = { activeDetailPage = SettingsDetailPage.INTRUDER_SELFIE }
                         )
                     }
 
@@ -660,6 +691,7 @@ fun ZoyaSettingsScreen(
                             "messages_whatsapp",
                             "reels_auto_scroll",
                             "touch_guard",
+                            "intruder_selfie",
                             "yaadein"
                         )
                         filteredSections.mapNotNull { sec ->

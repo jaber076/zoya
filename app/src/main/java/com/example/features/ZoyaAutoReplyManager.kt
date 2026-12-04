@@ -168,9 +168,9 @@ object ZoyaAutoReplyManager {
         val appsText = _allowedAppsFlow.value.joinToString(", ").ifEmpty { "WhatsApp" }
         return if (enabled) {
             if (resolvedMode == MODE_AI_SMART) {
-                "Background AI Auto-Reply ON for $appsText! Message asle ami nije theke context bujhe reply debo (Busy note: \"$resolvedMessage\")."
+                "Human Style AI Auto-Reply ON for $appsText! Message asle tomar moto kore manush-er style-e nijei chat korbe."
             } else {
-                "Background Busy Auto-Reply ON for $appsText! Fixed message pathabo: \"$resolvedMessage\"."
+                "Fixed Busy Auto-Reply ON for $appsText! Fixed message pathabo: \"$resolvedMessage\"."
             }
         } else {
             "Background Auto-Reply OFF kore diyechi."
@@ -327,7 +327,7 @@ object ZoyaAutoReplyManager {
                 if (!aiReply.isNullOrBlank()) {
                     aiReply to true
                 } else {
-                    pickNaturalFallbackReply(cleanMsg, busyNote) to false
+                    pickNaturalFallbackReply(cleanMsg) to false
                 }
             } else {
                 busyNote to false
@@ -375,10 +375,10 @@ object ZoyaAutoReplyManager {
             appLabel = "WhatsApp",
             senderKey = "preview|${senderName.lowercase()}",
             senderName = senderName.ifBlank { "Friend" },
-            incomingMsg = sampleIncoming.ifBlank { "Kothai acho? Free acho ekhon?" },
+            incomingMsg = sampleIncoming.ifBlank { "Kothai acho? Ki koro?" },
             busyReason = busyNote
         )
-        return if (!ai.isNullOrBlank()) ai to true else busyNote to false
+        return if (!ai.isNullOrBlank()) ai to true else pickNaturalFallbackReply(sampleIncoming) to false
     }
 
     private fun syncIfCold(context: Context) {
@@ -427,33 +427,45 @@ object ZoyaAutoReplyManager {
         }
     }
 
-    private fun pickNaturalFallbackReply(incomingMsg: String, busyNote: String): String {
-        val customBusy = busyNote.trim()
-        if (customBusy.isNotEmpty() && customBusy != DEFAULT_BUSY_MESSAGE) {
-            return customBusy
-        }
-        val lower = incomingMsg.lowercase(Locale.ROOT)
+    private fun pickNaturalFallbackReply(incomingMsg: String): String {
+        val lower = incomingMsg.lowercase(Locale.ROOT).trim()
+        val isBanglaScript = incomingMsg.any { it in '\u0980'..'\u09FF' }
+        val usesTui = Regex("\\b(tui|tor|toke|tore|ki re|re)\\b").containsMatchIn(lower)
+        val isEnglish = !isBanglaScript && Regex("\\b(how are|what's up|where|hey|hello|bro|doing)\\b").containsMatchIn(lower)
+
         return when {
-            lower.contains("kemon") || lower.contains("how are") || lower.contains("ki obostha") || lower.contains("কেমন") ->
+            isBanglaScript -> when {
+                lower.contains("কেমন") -> "আলহামদুলিল্লাহ ভালো আছি! তুমি কেমন আছো?"
+                lower.contains("কোথায়") || lower.contains("কোথায়") -> "বাসার দিকেই আছি, তুমি কই?"
+                lower.contains("কি কর") || lower.contains("কী কর") -> "তেমন কিছু না, একটু ফ্রি হয়ে বসে আছি। তোমার কী খবর?"
+                else -> "হ্যাঁ বলো, সব ঠিক আছে তো?"
+            }
+            usesTui -> when {
+                lower.contains("kmn") || lower.contains("kemon") -> "Alhamdulillah bhaloi re, tui kemon achis?"
+                lower.contains("kotha") || lower.contains("koi") -> "Ei to basar dikei achi, tui koi?"
+                lower.contains("ki kor") -> "Temon kichu na re, bosei achi. Tui ki koris?"
+                else -> "Haan bol, ki khobor tor?"
+            }
+            isEnglish -> when {
+                lower.contains("how are") -> "Doing good! How about you?"
+                lower.contains("where") -> "Just chilling around right now, what's up?"
+                else -> "Hey! What's up, all good?"
+            }
+            lower.contains("kemon") || lower.contains("kmn") || lower.contains("ki obostha") ->
                 listOf(
-                    "Alhamdulillah bhaloi achi! Tumi kemon acho? Ekhon ektu kaje achi, pore free hoye kotha bolchi.",
-                    "Ei to bhaloi cholche! Tomar ki khobor? Ektu pore call ba text dicchi."
+                    "Alhamdulillah bhaloi achi! Tumi kemon acho?",
+                    "Ei to bhaloi cholche, tomar ki khobor?"
                 ).random()
-            lower.contains("kothay") || lower.contains("kothai") || lower.contains("where") || lower.contains("কোথায়") ->
-                "Ekhon ektu kaj niye byasto achi, kaj sesh korei janacchi!"
-            lower.contains("call") || lower.contains("phone") || lower.contains("urgent") || lower.contains("কল") ->
-                "Ekhon ektu kaje achi tai dhorhte parlam na, ektu porei call back korchi!"
-            lower == "hi" || lower == "hello" || lower == "hey" || lower == "assalamu alaikum" || lower == "salam" ->
-                listOf(
-                    "Hey bolo, ki obostha? Ekhon ektu busy achi, kichu dorkar chilo?",
-                    "Haan bolo! Ektu kaj korchilam, sob thik ache to?"
-                ).random()
+            lower.contains("kothay") || lower.contains("kothai") || lower.contains("koi") ->
+                "Ei to ei dikei achi, bolo ki obostha?"
+            lower.contains("ki kor") ->
+                "Temon kichu na, emni free chilam. Tumi ki koro?"
+            lower.contains("assalam") || lower.contains("salam") ->
+                "Walaikum Assalam! Kemon acho?"
+            lower == "hi" || lower == "hello" || lower == "hey" || lower == "hlw" ->
+                listOf("Haan bolo, ki obostha?", "Hey, kemon acho?").random()
             else ->
-                listOf(
-                    "Ekhon ektu kajer moddhe achi, sesh korei tomake detail-e reply dicchi!",
-                    "Message ta dekhechi, ektu free hoyei kotha bolchi tomar sathe.",
-                    "Ekhon ektu byasto achi re, kaj sesh holei text korchi!"
-                ).random()
+                listOf("Accha, bolo ki hoyeche?", "Hmm bujhlam, tarpor bolo?", "Accha, sob thik ache to?").random()
         }
     }
 
@@ -466,9 +478,7 @@ object ZoyaAutoReplyManager {
         busyReason: String
     ): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val assistantName = prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
         val ownerName = prefs.getString("user_name", "")?.trim().orEmpty()
-        val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
         val nowFormatted = SimpleDateFormat("EEEE, hh:mm a", Locale.getDefault()).format(Date())
 
@@ -477,41 +487,52 @@ object ZoyaAutoReplyManager {
         }.orEmpty()
 
         val previousRepliesNote = if (recentTurns.isNotEmpty()) {
-            "Earlier replies already sent in this chat (NEVER repeat these phrases or openings): " +
-                recentTurns.takeLast(4).joinToString(" | ") { "\"${it.second}\"" }
+            "Earlier replies in this chat (NEVER repeat these phrases or sentence structures): " +
+                recentTurns.takeLast(5).joinToString(" | ") { "\"${it.second}\"" }
         } else {
-            "First message in this chat session."
+            "First incoming message in this conversation."
         }
 
-        val personaHint = when (personality) {
-            ZoyaPersonality.PROFESSIONAL ->
-                "Polite, natural, warm yet respectful human tone (never stiff or robotic)."
-            ZoyaPersonality.GIRLFRIEND ->
-                "Warm, expressive, natural, lively human WhatsApp chatting style."
-            else ->
-                "Friendly, casual, natural real-human WhatsApp chatting style."
+        // Only pass custom style/note if the user deliberately wrote something other than the stock busy presets
+        val isStockBusyPreset = busyReason.isBlank() ||
+            busyReason == DEFAULT_BUSY_MESSAGE ||
+            busyReason.contains("busy achi", ignoreCase = true) ||
+            busyReason.contains("ghumacchi", ignoreCase = true) ||
+            busyReason.contains("bike/gari", ignoreCase = true) ||
+            busyReason.contains("meeting/class", ignoreCase = true)
+
+        val customHintLine = if (!isStockBusyPreset) {
+            "\n            Optional user context note (weave in only if relevant): \"$busyReason\""
+        } else {
+            ""
         }
 
-        val ownerRef = if (ownerName.isNotEmpty()) "$ownerName (the phone owner)" else "the phone owner"
+        val identityLine = if (ownerName.isNotEmpty()) {
+            "You ARE $ownerName chatting directly on $appLabel with \"$senderName\"."
+        } else {
+            "You ARE the phone owner chatting directly in first person on $appLabel with \"$senderName\"."
+        }
+
         val systemInstruction = """
-            You are replying live on $appLabel to "$senderName" just like a real, smart human chatting on WhatsApp.
-            Current local date & time: $nowFormatted
-            Owner background note/status: "$busyReason"
-            Tone: $personaHint
-            Preferred default language: ${language.label} — ALWAYS mirror $senderName's exact language, script, and formality:
-            - If $senderName writes Banglish, reply in natural everyday Bangladeshi/Kolkata Banglish.
-            - If they write Bengali script (বাংলা), reply in natural conversational Bengali script.
-            - If they write English, reply in natural casual/polite English.
-            - If they write Hindi/Hinglish, reply in natural Hinglish.
-            - Mirror "tumi/tui" if they are casual, or "apni" if they are respectful/formal.
+            $identityLine
+            Current local day & time: $nowFormatted
+            Default regional language: ${language.label}.$customHintLine
 
-            CRITICAL HUMAN CHAT RULES:
-            1. ACTUALLY ANSWER THEIR MESSAGE: Read what $senderName wrote and give a real, meaningful, direct answer or reaction to their question/topic (e.g., if they ask "Kemon acho?", "Ki koro?", "Koyta baje?", ask for advice, crack a joke, ask a follow-up question, or share info—answer it directly and naturally!).
-            2. NEVER SOUND LIKE A BOT OR REPEAT ONE CANNED LINE: Do NOT start every reply with "Ami $assistantName" or keep repeating "$busyReason" over and over! Vary your openings, words, and mood naturally every turn.
-            3. ONLY mention being busy (briefly, in natural human words, without sounding automated) if it's genuinely relevant—such as if they ask to call/meet right now—and NEVER repeat the busy excuse if you already mentioned it in an earlier turn.
-            4. Keep replies concise and punchy like a real WhatsApp text (1-2 natural sentences, ~6 to 35 words). Occasional natural emojis are fine when they fit.
-            5. NEVER reveal OTPs, passwords, PINs, card/bank numbers, or confirm sending money. If a message sounds like a real emergency, say you'll alert $ownerRef immediately.
-            6. Output ONLY the exact message text to send—no quotes, no "Reply:", no markdown.
+            CRITICAL: CHAT 100% LIKE A REAL HUMAN — EXACTLY MATCHING THE SENDER'S STYLE:
+            1. NEVER SAY "AMI BUSY ACHI", "I AM BUSY", "AMI ZOYA", OR "I AM AN ASSISTANT": Do NOT pretend to be an assistant handling messages, and do NOT give busy excuses! Reply in first person ("ami") exactly as if the owner themselves just picked up the phone and typed back naturally.
+            2. MIRROR THE SENDER'S EXACT STYLE, TONE, LANGUAGE & ENERGY:
+               - Look closely at how "$senderName" wrote their message:
+                 * Casual Banglish with "tui/tor/re/bhai/mama/dost" -> reply in the exact same chill casual Banglish style ("tui/tor/re/bhai" etc.)!
+                 * Warm Banglish with "tumi/tomar" -> reply naturally in warm everyday Banglish ("tumi/tomar").
+                 * Respectful Banglish/Bangla with "apni/apnar" -> reply politely with "apni".
+                 * Bengali Unicode script (বাংলা) -> reply in natural everyday Bengali script matching their formality.
+                 * English (slang, bro/chill, or polite) -> reply in the exact same English style.
+                 * Hindi / Hinglish -> reply in matching natural Hinglish.
+                 * Romantic, affectionate, playful, funny, or emotional -> match their exact warmth, humor, and emoji vibe!
+            3. ACTUALLY ANSWER WHAT THEY ASKED OR SAID: Directly react to their question, joke, topic, plan, or greeting like a real human friend/person—never send generic filler lines!
+            4. REAL WHATSAPP TEXT LENGTH & RHYTHM: Keep it crisp and natural like a real human text (usually 1-2 short punchy sentences, ~4 to 30 words). Don't write essays or robotic bullet points.
+            5. SAFETY BOUNDARY: Never leak passwords, OTPs, PINs, or bank/card info, and never promise money transfers.
+            6. Output ONLY the raw WhatsApp reply text itself—no quotes, no markdown, no prefixes.
             $previousRepliesNote
         """.trimIndent()
 
@@ -549,7 +570,12 @@ object ZoyaAutoReplyManager {
         latestIncoming: String
     ): String? {
         val isAq = apiKey.startsWith("AQ.", ignoreCase = true)
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val attempts = listOf(
+            "gemini-2.5-flash" to true,
+            "gemini-2.5-flash" to false,
+            "gemini-2.0-flash" to false,
+            "gemini-2.5-flash-lite" to false
+        )
         val endpoints = if (!isAq) {
             listOf("gemini")
         } else if (cachedEndpointKey == apiKey && cachedEndpointMode == "vertex") {
@@ -559,7 +585,8 @@ object ZoyaAutoReplyManager {
         }
 
         for (endpoint in endpoints) {
-            for (modelId in models) {
+            var authRejectedEndpoint = false
+            for ((modelId, includeThinking) in attempts) {
                 val payload = buildJsonObject {
                     putJsonObject("systemInstruction") {
                         putJsonArray("parts") {
@@ -589,24 +616,25 @@ object ZoyaAutoReplyManager {
                         }
                     }
                     putJsonObject("generationConfig") {
-                        put("temperature", 0.9)
+                        put("temperature", 0.95)
                         put("topP", 0.95)
                         put("maxOutputTokens", 180)
-                        if (modelId.contains("2.5")) {
+                        if (includeThinking) {
                             putJsonObject("thinkingConfig") {
                                 put("thinkingBudget", 0)
                             }
                         }
                     }
                 }
-                val reqBuilder = if (endpoint == "vertex") {
-                    Request.Builder()
+                val reqBuilder = when {
+                    endpoint == "vertex" -> Request.Builder()
                         .url("https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent")
                         .header("x-goog-api-key", apiKey)
-                } else {
-                    Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
+                    isAq -> Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
                         .header("x-goog-api-key", apiKey)
+                    else -> Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
                 }
                 val req = reqBuilder
                     .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -615,7 +643,10 @@ object ZoyaAutoReplyManager {
                     httpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) {
                             Log.w(TAG, "Gemini auto-reply HTTP ${resp.code} ($endpoint/$modelId)")
-                            if (resp.code == 401 || resp.code == 403) break
+                            if (resp.code == 401 || resp.code == 403) {
+                                authRejectedEndpoint = true
+                                break
+                            }
                             return@use
                         }
                         cachedEndpointKey = apiKey
@@ -636,6 +667,7 @@ object ZoyaAutoReplyManager {
                 } catch (e: Exception) {
                     Log.w(TAG, "Gemini auto-reply error ($endpoint/$modelId): ${e.message}")
                 }
+                if (authRejectedEndpoint) break
             }
         }
         return null

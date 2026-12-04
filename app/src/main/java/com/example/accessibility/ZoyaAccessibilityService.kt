@@ -2,7 +2,9 @@ package com.example.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.app.Notification
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -16,6 +18,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
+import com.example.features.ZoyaIntruderSelfieManager
 import com.example.features.ZoyaSmartFeaturesManager
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
@@ -37,6 +40,7 @@ class ZoyaAccessibilityService : AccessibilityService() {
         private var lastClickAttemptAtMs = 0L
         private var clickAttemptsCount = 0
         private var pendingMessageText: String = ""
+        private var lastLockscreenScanAtMs = 0L
 
         private val pollRunnable = object : Runnable {
             override fun run() {
@@ -426,6 +430,42 @@ class ZoyaAccessibilityService : AccessibilityService() {
                     }
                 }
             } catch (_: Exception) {}
+        }
+
+        // Backup failed-unlock hint detection on Lockscreen (catches biometric/OEM failures even without Device Admin)
+        if (ZoyaIntruderSelfieManager.isEnabledFlow.value) {
+            val eventPkg = event.packageName?.toString()?.lowercase().orEmpty()
+            if (eventPkg.contains("systemui") &&
+                (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT)
+            ) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed - lastLockscreenScanAtMs >= 700L) {
+                    lastLockscreenScanAtMs = nowElapsed
+                    val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                    if (km?.isKeyguardLocked == true) {
+                        val eventText = event.text.joinToString(" ").trim()
+                        val combined = buildString {
+                            if (eventText.isNotEmpty()) append(eventText)
+                            val desc = event.contentDescription?.toString()?.trim().orEmpty()
+                            if (desc.isNotEmpty()) {
+                                if (isNotEmpty()) append(" ")
+                                append(desc)
+                            }
+                        }.lowercase()
+                        val matchedFailHint = LOCKSCREEN_FAIL_KEYWORDS.firstOrNull { kw ->
+                            combined.contains(kw)
+                        }
+                        if (matchedFailHint != null) {
+                            ZoyaIntruderSelfieManager.onLockscreenFailedHintDetected(
+                                context = applicationContext,
+                                matchedText = matchedFailHint
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         if (!shouldAutoClick) return
@@ -861,6 +901,22 @@ class ZoyaAccessibilityService : AccessibilityService() {
         }
         return false
     }
+
+    private val LOCKSCREEN_FAIL_KEYWORDS = listOf(
+        "wrong pin",
+        "incorrect pin",
+        "wrong password",
+        "incorrect password",
+        "wrong pattern",
+        "incorrect pattern",
+        "not recognized",
+        "didn't recognize",
+        "couldn't verify",
+        "too many attempts",
+        "try again in",
+        "ভুল পিন",
+        "ভুল পাসওয়ার্ড"
+    )
 
     override fun onInterrupt() {
         Log.d(TAG, "Accessibility Service Interrupted")

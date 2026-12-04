@@ -11,7 +11,9 @@ import androidx.core.content.ContextCompat
 object ZoyaNotificationHelper {
 
     const val UPDATES_CHANNEL_ID = "ZOYA_UPDATES_CHANNEL"
+    const val SECURITY_CHANNEL_ID = "ZOYA_SECURITY_CHANNEL"
     const val EXTRA_OPEN_NOTIFICATIONS = "open_notifications"
+    const val EXTRA_OPEN_INTRUDER_VAULT = "open_intruder_vault"
 
     private const val PREFS_NAME = "ZoyaPrefs"
     private const val KEY_UPDATES_ENABLED = "updates_notifications_enabled"
@@ -46,6 +48,20 @@ object ZoyaNotificationHelper {
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Zoya app notifications and background controls"
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun ensureSecurityChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                SECURITY_CHANNEL_ID,
+                "Zoya Intruder & Security Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts when an intruder tries a wrong lock-screen PIN or password"
             }
             manager.createNotificationChannel(channel)
         }

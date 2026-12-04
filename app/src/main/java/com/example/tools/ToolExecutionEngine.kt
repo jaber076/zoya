@@ -178,6 +178,23 @@ class ToolExecutionEngine(private val context: Context) {
                     val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
                     com.example.features.ZoyaTouchGuardManager.setTouchGuardArmed(context, enabled, fromVoice = true)
                 }
+                "manageIntruderSelfie" -> {
+                    val action = args["action"]?.jsonPrimitive?.content?.trim()?.lowercase() ?: "status"
+                    when {
+                        action.contains("enable") || action.contains("on") || action.contains("start") ->
+                            com.example.features.ZoyaIntruderSelfieManager.setEnabled(context, true)
+                        action.contains("disable") || action.contains("off") || action.contains("stop") ->
+                            com.example.features.ZoyaIntruderSelfieManager.setEnabled(context, false)
+                        action.contains("test") ->
+                            com.example.features.ZoyaIntruderSelfieManager.triggerManualTestCapture(context)
+                        action.contains("clear") || action.contains("delete") -> {
+                            com.example.features.ZoyaIntruderSelfieManager.clearAllCaptures(context)
+                            "All Intruder Vault records have been cleared."
+                        }
+                        else ->
+                            com.example.features.ZoyaIntruderSelfieManager.getVoiceSummaryReport(context)
+                    }
+                }
                 "runAutoPilotChain" -> {
                     val appName = args["appName"]?.jsonPrimitive?.content ?: "YouTube"
                     val searchQuery = args["searchQuery"]?.jsonPrimitive?.content ?: ""

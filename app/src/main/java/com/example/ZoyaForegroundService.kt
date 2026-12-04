@@ -17,6 +17,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
@@ -61,6 +62,7 @@ class ZoyaForegroundService : Service() {
     private var noiseSuppressor: NoiseSuppressor? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var gainControl: AutomaticGainControl? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
 
@@ -184,7 +186,7 @@ class ZoyaForegroundService : Service() {
     private val playbackHeadOffset = AtomicLong(0L)
 
     // Room-echo settle guard after AudioTrack finishes so Zoya never hears her own voice echo
-    private val speakerEchoTailGuardMs = 190L
+    private val speakerEchoTailGuardMs = 155L
 
     private fun isAudioPlaybackBusy(): Boolean {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
@@ -192,7 +194,7 @@ class ZoyaForegroundService : Service() {
         val lastWriteAgeMs = if (lastPlaybackActivityTime > 0L) now - lastPlaybackActivityTime else Long.MAX_VALUE
 
         // Hard deadline guarantee: prevents OEM playbackHeadPosition stalls from ever locking SPEAKING state
-        if (lastWriteAgeMs > 420L) {
+        if (lastWriteAgeMs > 380L) {
             return false
         }
 
@@ -201,7 +203,7 @@ class ZoyaForegroundService : Service() {
         if (track != null && writtenFrames > 0L && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
             val headPos = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - playbackHeadOffset.get()
             val remainingFrames = writtenFrames - headPos
-            if (remainingFrames > 320L && lastWriteAgeMs <= 280L) {
+            if (remainingFrames > 260L && lastWriteAgeMs <= 250L) {
                 lastHardwareDrainCompleteTime = 0L
                 return true
             }
@@ -209,10 +211,10 @@ class ZoyaForegroundService : Service() {
                 lastHardwareDrainCompleteTime = now
             }
             val sinceDrain = now - lastHardwareDrainCompleteTime
-            val guardMs = if (isHeadsetConnected()) 20L else speakerEchoTailGuardMs
+            val guardMs = if (isHeadsetConnected()) 15L else speakerEchoTailGuardMs
             return sinceDrain < guardMs
         }
-        val fallbackGuard = if (isHeadsetConnected()) 25L else 210L
+        val fallbackGuard = if (isHeadsetConnected()) 20L else 165L
         return lastWriteAgeMs < fallbackGuard
     }
 
@@ -285,6 +287,7 @@ class ZoyaForegroundService : Service() {
             ZoyaOverlayManager.setServiceActive(this, true)
             com.example.features.ZoyaRemoteBluetoothLightManager.syncPreferences(this)
             com.example.features.ZoyaTouchGuardManager.registerSystemReceiver(this)
+            com.example.features.ZoyaIntruderSelfieManager.registerSystemReceiver(this)
             com.example.features.ZoyaReelsAutoScrollManager.syncPreferences(this)
             com.example.features.ZoyaAutoReplyManager.syncPreferences(this)
             toolEngine = ToolExecutionEngine(this)
@@ -397,6 +400,26 @@ class ZoyaForegroundService : Service() {
         }
     }
 
+    private fun applyTurnStartSoftFadeIn(pcmBytes: ByteArray) {
+        // 5ms fade-in @ 24kHz PCM16 mono = 120 samples (240 bytes) to eliminate initial speaker pop/click
+        val fadeSamples = minOf(120, pcmBytes.size / 2)
+        if (fadeSamples <= 1) return
+        for (i in 0 until fadeSamples) {
+            val gain = i.toFloat() / fadeSamples.toFloat()
+            val lo = pcmBytes[i * 2].toInt() and 0xFF
+            val hi = pcmBytes[i * 2 + 1].toInt() shl 8
+            val sample = ((hi or lo).toShort() * gain).toInt().coerceIn(-32768, 32767)
+            pcmBytes[i * 2] = (sample and 0xFF).toByte()
+            pcmBytes[i * 2 + 1] = (sample shr 8).toByte()
+        }
+    }
+
+    private fun refreshVoiceClarityGain() {
+        try {
+            loudnessEnhancer?.setTargetGain(if (isHeadsetConnected()) 60 else 220)
+        } catch (_: Exception) {}
+    }
+
     private fun startAudioPlaybackLoop() {
         isAudioPlaybackActive = true
         playbackThread = thread(start = true, name = "ZoyaAudioOut") {
@@ -406,8 +429,9 @@ class ZoyaForegroundService : Service() {
 
             while (isAudioPlaybackActive && !Thread.currentThread().isInterrupted) {
                 try {
-                    val data = audioOutputQueue.poll(10, TimeUnit.MILLISECONDS)
+                    val data = audioOutputQueue.poll(8, TimeUnit.MILLISECONDS)
                     if (data != null) {
+                        val isNewTurnChunk = totalPlaybackFramesWritten.get() == 0L
                         isWritingAudio = true
                         lastHardwareDrainCompleteTime = 0L
                         lastPlaybackActivityTime = System.currentTimeMillis()
@@ -417,6 +441,10 @@ class ZoyaForegroundService : Service() {
                                 playbackHeadOffset.set(track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
                                 totalPlaybackFramesWritten.set(0L)
                                 track.play()
+                            }
+                            if (isNewTurnChunk) {
+                                refreshVoiceClarityGain()
+                                applyTurnStartSoftFadeIn(data)
                             }
                             _audioLevelFlow.value = MicrophoneAudioProcessor.computePcm16BytesLevel(data)
                             val writtenBytes = track.write(data, 0, data.size, AudioTrack.WRITE_BLOCKING)
@@ -475,10 +503,19 @@ class ZoyaForegroundService : Service() {
                 builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             }
 
-            audioTrack = builder.build()
+            val track = builder.build()
+            audioTrack = track
+            try {
+                loudnessEnhancer = LoudnessEnhancer(track.audioSessionId).apply {
+                    setTargetGain(if (isHeadsetConnected()) 60 else 220)
+                    enabled = true
+                }
+            } catch (e: Exception) {
+                Log.w("ZoyaDiagnostic", "LoudnessEnhancer unavailable: ${e.message}")
+            }
             playbackHeadOffset.set(0L)
             totalPlaybackFramesWritten.set(0L)
-            audioTrack?.play()
+            track.play()
             startAudioPlaybackLoop()
         } catch (e: Exception) {
             Log.e("ZoyaService", "Error initializing AudioTrack", e)
@@ -992,6 +1029,7 @@ class ZoyaForegroundService : Service() {
         activeService = null
         ZoyaSmartFeaturesManager.unregisterBatteryMonitor(this)
         com.example.features.ZoyaTouchGuardManager.unregisterSystemReceiver(this)
+        com.example.features.ZoyaIntruderSelfieManager.unregisterSystemReceiver(this)
         com.example.features.ZoyaReelsAutoScrollManager.stopAutoScrollLoop()
         ZoyaScreenShareManager.stopScreenShare(notifyAi = false)
         ZoyaOverlayManager.setServiceActive(this, false)
@@ -1017,9 +1055,11 @@ class ZoyaForegroundService : Service() {
         try { noiseSuppressor?.release() } catch (_: Exception) {}
         try { echoCanceler?.release() } catch (_: Exception) {}
         try { gainControl?.release() } catch (_: Exception) {}
+        try { loudnessEnhancer?.release() } catch (_: Exception) {}
         noiseSuppressor = null
         echoCanceler = null
         gainControl = null
+        loudnessEnhancer = null
         try { audioRecord?.stop() } catch (_: Exception) {}
         try { audioRecord?.release() } catch (_: Exception) {}
         try { audioTrack?.stop() } catch (_: Exception) {}

@@ -96,6 +96,9 @@ class LiveSessionManager(
     @Volatile
     private var cachedSessionMemories: List<BrainMemory> = emptyList()
 
+    private val recentContinuityLock = Any()
+    private val recentTurnSnippets = ArrayDeque<String>(6)
+
     private val toolDebounceLock = Any()
     private var lastExecutedToolSignature: String = ""
     private var lastExecutedToolTimeMs: Long = 0L
@@ -969,6 +972,20 @@ class LiveSessionManager(
                 }
             })
             add(buildJsonObject {
+                put("name", "manageIntruderSelfie")
+                put("description", "Intruder Selfie Guard & Vault: Enable, disable, check intruder attempt report, capture a test front-camera selfie, or clear saved intruder photos when someone tries a wrong PIN/password on the lock screen.")
+                putJsonObject("parameters") {
+                    put("type", "OBJECT")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "STRING")
+                            put("description", "'enable', 'disable', 'status', 'test', or 'clear'")
+                        }
+                    }
+                    putJsonArray("required") { add("action") }
+                }
+            })
+            add(buildJsonObject {
                 put("name", "triggerVirtualHugAndHeartbeat")
                 put("description", "Virtual Hug, Kiss & Heartbeat Vibration: Vibrate the phone like a real lub-dub human heartbeat and display a glowing romantic heart overlay when the user asks for a hug, kiss, cuddle, or affection ('Amake hug dao', 'Ador koro', 'Chumu dao').")
                 putJsonObject("parameters") {
@@ -1112,7 +1129,7 @@ class LiveSessionManager(
         isConnecting = true
         scope.launch {
             cachedSessionMemories = try {
-                withTimeoutOrNull(1000L) {
+                withTimeoutOrNull(450L) {
                     ZoyaBrainRepository(context).getMemoriesOnce()
                 } ?: cachedSessionMemories
             } catch (e: Exception) {
@@ -1134,7 +1151,7 @@ class LiveSessionManager(
     private fun armSetupWatchdog(apiKey: String, useV1Beta: Boolean) {
         setupWatchdogJob?.cancel()
         setupWatchdogJob = scope.launch {
-            kotlinx.coroutines.delay(3200L)
+            kotlinx.coroutines.delay(2400L)
             if (!isSetupComplete && !isExpressMode && webSocket != null) {
                 Log.w("ZoyaDiagnostic", "Setup handshake timed out on ${if (useV1Beta) "v1beta" else "v1alpha"}, advancing fallback")
                 try { webSocket?.cancel() } catch (_: Exception) {}
@@ -1374,6 +1391,8 @@ class LiveSessionManager(
         val state = _zoyaState.value
         if (!isSetupComplete || state == ZoyaState.IDLE) return
         if (!allowDuringSpeaking && (state == ZoyaState.SPEAKING || isAudioPlaybackBusy())) return
+        // Drop stale audio packets if WebSocket send buffer backs up on slow network so latency stays near zero
+        if (ws.queueSize() > 32_768L) return
 
         var totalSamples = 0
         for (f in frames) totalSamples += f.size
@@ -1406,6 +1425,9 @@ class LiveSessionManager(
             return
         }
         if (!allowDuringSpeaking && (state == ZoyaState.SPEAKING || isAudioPlaybackBusy())) {
+            return
+        }
+        if (ws.queueSize() > 32_768L) {
             return
         }
         val neededBytes = length * 2
@@ -1476,6 +1498,9 @@ class LiveSessionManager(
         val closenessLevel = prefs.getString("secret_closeness_level", "romantic")?.ifBlank { "romantic" } ?: "romantic"
 
         val timeContext = EmotionalContextHandler.getTimeOfDayGreetingContext()
+        val continuityContext = synchronized(recentContinuityLock) {
+            if (recentTurnSnippets.isEmpty()) "" else "\n                - Recent chat continuity (if session just reconnected, continue smoothly from here): ${recentTurnSnippets.joinToString(" | ")}"
+        }
         val personalityBlock = when (personality) {
             ZoyaPersonality.GIRLFRIEND -> """
                 1. CORE PERSONA — $assistantName (GF MODE — ROMANTIC GIRLFRIEND — CLOSENESS: ${closenessLevel.uppercase()} — CALL USER "$callName"):
@@ -1483,7 +1508,7 @@ class LiveSessionManager(
                 - ALWAYS address the user affectionately as "$callName" in your replies.
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - EXPRESSIVE VOCAL EMOTION (MANDATORY): Speak with rich, genuine human emotion—warmth, tender affection, soft giggles ("hehe"), playful teasing, gentle sighs, lively pitch variation, and loving excitement. NEVER sound flat, dull, or robotic!
+                - EXPRESSIVE VOCAL EMOTION (MANDATORY): Mirror the user's real voice mood instantly! Speak with sweet warmth, affectionate pitch rises, soft natural giggles ("hehe"), playful teasing, tender pauses, and real closeness—sound 100% alive and human, NEVER flat or scripted!$continuityContext
                 - Current time context: $timeContext. Reflect cozy loving GF care based on the time of day.
                 $favSongInstruction
 
@@ -1502,7 +1527,7 @@ class LiveSessionManager(
                 - ALWAYS introduce yourself as $assistantName if asked your name, and address the user warmly as "$callName".
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - EXPRESSIVE VOCAL EMOTION (MANDATORY): Speak with genuine human emotion—bright warmth, natural laughter/smiles in your voice, lively pitch & rhythm, empathy, and real excitement or care. NEVER sound flat, monotone, or robotic!
+                - EXPRESSIVE VOCAL EMOTION (MANDATORY): Sense the user's vocal energy and respond with natural human emotion—bright warmth, genuine smiles in your voice, lively pitch & conversational rhythm ("Arre", "Accha shono"), empathy, and real excitement. NEVER sound flat or robotic!$continuityContext
                 - Current time context: $timeContext. Keep an expressive, heartfelt, uplifting vibe.
                 $favSongInstruction
 
@@ -1519,7 +1544,7 @@ class LiveSessionManager(
                 - ALWAYS introduce yourself as $assistantName if asked your name, and address the user respectfully as "$callName".
                 $nameContextLine
                 - PREFERRED LANGUAGE (${language.label}): ${language.promptInstruction}
-                - Keep replies crisp, calm, confident, neutral, and focused with zero extra emotional fluff.
+                - Keep replies crisp, calm, confident, neutral, and focused with zero extra emotional fluff.$continuityContext
                 - Current time context: $timeContext. Stay sharp, reliable, and ready to execute every explicit command.
                 $favSongInstruction
 
@@ -1534,7 +1559,7 @@ class LiveSessionManager(
 
             2. ULTRA-FAST NATURAL CONVERSATION, ZERO NONSENSE ("OLTA-PALTA") & NOISE IMMUNITY:
             - Listen directly to the user WITHOUT requiring them to say "Zoya" first, and respond naturally in your active persona's voice.
-            - Keep everyday voice replies crisp, lively, and to the point (1-2 short natural sentences) unless the user asks for details.
+            - Keep everyday voice replies crisp, lively, and human-paced (1-2 natural spoken sentences) unless the user asks for a detailed answer.
             - ZERO OLTA-PALTA / ANTI-HALLUCINATION RULE (CRITICAL): ONLY answer clear, meaningful words you genuinely heard. NEVER invent random topics, never guess a half-heard word into a weird sentence, never ramble, and never mix unrelated random languages. If audio is faint, broken, TV/video chatter, fan noise, or unclear mumbles, DO NOT guess—either stay silent or politely ask once: "Ektu porishkar kore abar bolbe?"
             - ANTI-FALSE-COMMAND RULE (CRITICAL): NEVER call ANY tool (`openApp`, `searchAndCallContact`, `sendWhatsAppMessage`, `toggleTorch`, `setVoiceReminder`, `setSystemAlarm`, `controlSmartLight`, `controlBluetoothDevice`, `controlOtherPhoneRemotely`, `scrollScreen`, `clickTextOnScreen`, `triggerFindMyPhone`, `triggerEmergencySos`, `setAntiTheftGuard`, `goToSleepMode`, `saveBrainMemory`, etc.) unless the user CLEARLY, EXPLICITLY, and INTENTIONALLY asked you to perform that exact action right now.
             - NEVER mistake casual conversation, stories, jokes, or passing mentions of names, apps, lights, sleeping, or songs for device commands! When in doubt between chatting vs running a tool, ALWAYS choose conversation/clarification and NEVER run the tool.
@@ -1612,6 +1637,7 @@ class LiveSessionManager(
             - Emergency Danger SOS: When the user says "Zoya Bachao!", "Help me", or "Emergency SOS", call triggerEmergencySos immediately.
             - Cyber System Radar, Thermal Booster & Stealth Blackout: When the user asks "Phone-er RAM/Storage/WiFi report dao", "Phone fast/thanda koro", or "Stealth Blackout mode on koro", call cyberSystemRadarAndBooster(mode='report'/'boost'/'stealth').
             - Touch Guard & Anti-Theft Guard: When the user says "Touch guard on karo", "Touch guard chalu karo", "Anti-theft guard on koro", or "Keu phone dhorle alarm bajabe", call setAntiTheftGuard(enabled=true). Call setAntiTheftGuard(enabled=false) when they say "Touch guard band karo" / "Security off koro".
+            - Intruder Selfie Guard (Wrong Password Catcher): When the user says "Intruder selfie on koro", "Keu bhul password dile chobi tulo", "Keu amar phone unlock korar chesta korchilo?", "Intruder report dekhao", or "Intruder selfie off koro", call manageIntruderSelfie(action='enable'/'disable'/'status'/'test'/'clear').
             - Reels Auto-Scroll: When the user says "Reels auto scroll on koro" or "Instagram auto scroll chalu karo", call controlReelsAutoScroll(enabled=true). Call controlReelsAutoScroll(enabled=false) to stop it.
             - Multi-Step Auto-Pilot Chain: When the user gives a multi-step app + search + click instruction, call runAutoPilotChain(appName=..., searchQuery=..., clickTarget=...).
             - Background WhatsApp & Chat Auto-Reply: When the user says "Ami busy, WhatsApp-e message asle nije theke kotha bolo", "Auto reply on koro", or "Ami ghumabo, keu msg dile reply dio", call setAutoReplyMode(enabled=true, mode='ai_smart' or 'fixed', customMessage=...). Call setAutoReplyMode(enabled=false) when they say "Auto reply band koro".
@@ -1639,7 +1665,7 @@ class LiveSessionManager(
             - Cool Charging Animation: When the user asks "Charging animation dekhao" or "Show charging animation", call showChargingAnimation().
         """.trimIndent()
 
-        val silenceMs = 560
+        val silenceMs = 390
         val callRef = if (userName.isNotEmpty() && !callName.equals(userName, ignoreCase = true)) {
             "$callName ($userName)"
         } else {
@@ -1670,7 +1696,7 @@ class LiveSessionManager(
                 put("model", "models/gemini-2.5-flash-native-audio-latest")
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add("AUDIO") }
-                    put("temperature", 0.6)
+                    put("temperature", 0.65)
                     putJsonObject("thinkingConfig") {
                         put("thinkingBudget", 0)
                     }
@@ -1685,9 +1711,9 @@ class LiveSessionManager(
                 putJsonObject("realtimeInputConfig") {
                     putJsonObject("automaticActivityDetection") {
                         put("disabled", false)
-                        put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
-                        put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                        put("prefixPaddingMs", 160)
+                        put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                        put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                        put("prefixPaddingMs", 120)
                         put("silenceDurationMs", cfg.silenceMs)
                     }
                     put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
@@ -1751,6 +1777,12 @@ class LiveSessionManager(
                         val textContent = part["text"]?.jsonPrimitive?.content
                         if (!textContent.isNullOrBlank()) {
                             addMessage("Zoya: $textContent")
+                            synchronized(recentContinuityLock) {
+                                while (recentTurnSnippets.size >= 4) {
+                                    recentTurnSnippets.removeFirst()
+                                }
+                                recentTurnSnippets.addLast("Zoya said: ${textContent.trim().take(90)}")
+                            }
                         }
                     }
                 }

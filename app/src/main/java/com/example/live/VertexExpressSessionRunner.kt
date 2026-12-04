@@ -131,7 +131,7 @@ internal class VertexExpressSessionRunner(
         this.toolsJson = toolsJson
         this.currentPersonality = personality
         this.currentLanguage = language
-        this.silenceWindowMs = silenceMs.coerceIn(480L, 680L)
+        this.silenceWindowMs = silenceMs.coerceIn(390L, 620L)
         this.active = true
         this.runnerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         synchronized(historyLock) {
@@ -242,7 +242,8 @@ internal class VertexExpressSessionRunner(
                         preRollBuffer.write(existing, keepFrom, existing.size - keepFrom)
                     }
                     preRollBuffer.write(byteArray)
-                    if (consecutiveVoicedFrames >= 6) {
+                    val neededFrames = if (rms >= 260.0) 3 else 4
+                    if (consecutiveVoicedFrames >= neededFrames) {
                         speechActive = true
                         lastVoiceMs = now
                         if (preRollBuffer.size() > 0) {

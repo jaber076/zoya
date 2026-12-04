@@ -94,7 +94,7 @@ import com.example.ui.theme.SilverMuted
 import com.example.ui.theme.SkyGlowLight
 import com.example.ui.theme.SkyGlowPrimary
 
-internal enum class SettingsDetailPage(val title: String) {
+enum class SettingsDetailPage(val title: String) {
     HUB("Settings"),
     PERSONA_LANGUAGE("Zoya Persona & Bhasha"),
     WAKE_AND_ORB("Wake-Word & Floating Orb"),
@@ -103,6 +103,7 @@ internal enum class SettingsDetailPage(val title: String) {
     SCREEN_AND_CONTROL("Screen & Mobile Control"),
     SECURITY_GUARD("Security & Sensor Guard"),
     TOUCH_GUARD("Touch Guard"),
+    INTRUDER_SELFIE("Intruder Selfie Vault"),
     REELS_AUTO_SCROLL("Reels auto-scroll"),
     API_KEYS("API Keys"),
     BATTERY_CHARGING("Battery Saver & Charging")
@@ -186,7 +187,9 @@ internal fun ZoyaSettingsDetailPageHost(
                 .widthIn(max = 560.dp)
                 .align(Alignment.TopCenter)
         ) {
-            val useBellTrailing = page == SettingsDetailPage.TOUCH_GUARD || page == SettingsDetailPage.REELS_AUTO_SCROLL
+            val useBellTrailing = page == SettingsDetailPage.TOUCH_GUARD ||
+                page == SettingsDetailPage.INTRUDER_SELFIE ||
+                page == SettingsDetailPage.REELS_AUTO_SCROLL
             SubScreenTopBar(
                 title = page.title,
                 onBack = onBackToHub,
@@ -1430,6 +1433,10 @@ internal fun ZoyaSettingsDetailPageHost(
 
                     SettingsDetailPage.TOUCH_GUARD -> {
                         TouchGuardPageContent(onOpenPermissions = onOpenAllPermissions)
+                    }
+
+                    SettingsDetailPage.INTRUDER_SELFIE -> {
+                        IntruderSelfieVaultPageContent(onOpenPermissions = onOpenAllPermissions)
                     }
 
                     SettingsDetailPage.REELS_AUTO_SCROLL -> {

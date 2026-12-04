@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var openNotificationsTrigger by mutableIntStateOf(0)
+    private var openIntruderVaultTrigger by mutableIntStateOf(0)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -60,6 +61,9 @@ class MainActivity : ComponentActivity() {
 
         if (intent?.getBooleanExtra(ZoyaNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) == true) {
             openNotificationsTrigger++
+        }
+        if (intent?.getBooleanExtra(ZoyaNotificationHelper.EXTRA_OPEN_INTRUDER_VAULT, false) == true) {
+            openIntruderVaultTrigger++
         }
 
         ZoyaLicenseController.startLaunchVerification(applicationContext)
@@ -85,6 +89,7 @@ class MainActivity : ComponentActivity() {
                         ZoyaLicenseGateRoot { accessMode ->
                             ZoyaScreen(
                                 openNotificationsTrigger = openNotificationsTrigger,
+                                openIntruderVaultTrigger = openIntruderVaultTrigger,
                                 accessMode = accessMode
                             )
                         }
@@ -96,6 +101,7 @@ class MainActivity : ComponentActivity() {
         // Run notification channel setup off the UI thread so first frame commits immediately
         lifecycleScope.launch(Dispatchers.IO) {
             ZoyaNotificationHelper.ensureUpdatesChannel(applicationContext)
+            ZoyaNotificationHelper.ensureSecurityChannel(applicationContext)
         }
 
         // Launch runtime permission sheet only after MainActivity finishes its initial frame
@@ -113,6 +119,9 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra(ZoyaNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false)) {
             openNotificationsTrigger++
+        }
+        if (intent.getBooleanExtra(ZoyaNotificationHelper.EXTRA_OPEN_INTRUDER_VAULT, false)) {
+            openIntruderVaultTrigger++
         }
     }
 

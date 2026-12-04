@@ -222,6 +222,7 @@ private data class QuickToolAction(
 @Composable
 fun ZoyaScreen(
     openNotificationsTrigger: Int = 0,
+    openIntruderVaultTrigger: Int = 0,
     accessMode: ZoyaAccessMode
 ) {
     val context = LocalContext.current
@@ -249,6 +250,7 @@ fun ZoyaScreen(
     var floatingOrbEnabled by remember { mutableStateOf(ZoyaOverlayManager.isFloatingOrbEnabled(context)) }
     var permissionsSummary by remember { mutableStateOf(countGrantedPermissions(context)) }
     var activeSubScreen by remember { mutableStateOf(ZoyaSubScreen.NONE) }
+    var pendingSettingsDetailPage by remember { mutableStateOf(SettingsDetailPage.HUB) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
     var availableUpdateTag by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
@@ -263,6 +265,7 @@ fun ZoyaScreen(
     val isFindMyPhoneActive by ZoyaExtraPowerFeatures.isFindMyPhoneActiveFlow.collectAsState()
     val isAntiTheftArmed by ZoyaCyberPowerManager.isAntiTheftArmedFlow.collectAsState()
     val isTouchGuardArmed by com.example.features.ZoyaTouchGuardManager.isArmedFlow.collectAsState()
+    val unseenIntruderCount by com.example.features.ZoyaIntruderSelfieManager.unseenAlertCountFlow.collectAsState()
     val isReelsAutoScrollRunning by com.example.features.ZoyaReelsAutoScrollManager.isRunningFlow.collectAsState()
     val isAutoReplyEnabled by com.example.features.ZoyaAutoReplyManager.isEnabledFlow.collectAsState()
     val isHandWaveMagicActive by ZoyaCyberPowerManager.isHandWaveMagicFlow.collectAsState()
@@ -342,9 +345,20 @@ fun ZoyaScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        com.example.features.ZoyaIntruderSelfieManager.syncPreferences(context)
+    }
+
     LaunchedEffect(openNotificationsTrigger) {
         if (openNotificationsTrigger > 0) {
             activeSubScreen = ZoyaSubScreen.NOTIFICATIONS
+        }
+    }
+
+    LaunchedEffect(openIntruderVaultTrigger) {
+        if (openIntruderVaultTrigger > 0) {
+            pendingSettingsDetailPage = SettingsDetailPage.INTRUDER_SELFIE
+            activeSubScreen = ZoyaSubScreen.SETTINGS
         }
     }
 
@@ -759,6 +773,45 @@ fun ZoyaScreen(
                     }
                 }
 
+                if (unseenIntruderCount > 0) {
+                    Surface(
+                        color = CrimsonSoft.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CrimsonSoft),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                pendingSettingsDetailPage = SettingsDetailPage.INTRUDER_SELFIE
+                                activeSubScreen = ZoyaSubScreen.SETTINGS
+                            }
+                            .testTag("home_intruder_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "🚨 Intruder Alert: $unseenIntruderCount bhul password chobi • Tap kore Vault dekho",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "VIEW",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CrimsonSoft,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+
                 if (isAntiTheftArmed || isTouchGuardArmed || isHandWaveMagicActive || isClapWhistleActive || isReelsAutoScrollRunning || isAutoReplyEnabled) {
                     Surface(
                         color = AuroraViolet.copy(alpha = 0.20f),
@@ -1062,6 +1115,7 @@ fun ZoyaScreen(
                 hasOverlayPermission = hasOverlayPermission,
                 permissionsSummary = permissionsSummary,
                 isFreeTrial = isFreeTrial,
+                initialDetailPage = pendingSettingsDetailPage,
                 onUnlockPro = { featureName ->
                     lockedFeaturePrompt = featureName
                 },
@@ -1089,7 +1143,10 @@ fun ZoyaScreen(
                     activeSubScreen = ZoyaSubScreen.NONE
                     currentTab = ZoyaTab.PERSONA
                 },
-                onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+                onBack = {
+                    pendingSettingsDetailPage = SettingsDetailPage.HUB
+                    activeSubScreen = ZoyaSubScreen.NONE
+                }
             )
             ZoyaSubScreen.ALL_PERMISSIONS -> AllPermissionsScreen(
                 onBack = {

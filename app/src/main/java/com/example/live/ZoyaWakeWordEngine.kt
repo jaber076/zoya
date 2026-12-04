@@ -765,7 +765,11 @@ class ZoyaWakeWordEngine(
 
     private fun transcribeWakeClipSilently(apiKey: String, wavBytes: ByteArray): String? {
         val wavBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val attempts = listOf(
+            "gemini-2.5-flash" to true,
+            "gemini-2.5-flash" to false,
+            "gemini-2.0-flash" to false
+        )
         val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
 
         // Google AI Studio AQ. keys work natively on generativelanguage.googleapis.com;
@@ -779,7 +783,8 @@ class ZoyaWakeWordEngine(
         }
 
         for (endpointMode in endpointOrder) {
-            for (modelId in models) {
+            var authRejectedEndpoint = false
+            for ((modelId, includeThinking) in attempts) {
                 val payload = buildJsonObject {
                     putJsonArray("contents") {
                         add(buildJsonObject {
@@ -803,7 +808,7 @@ class ZoyaWakeWordEngine(
                     putJsonObject("generationConfig") {
                         put("temperature", 0.0)
                         put("maxOutputTokens", 28)
-                        if (modelId.contains("2.5")) {
+                        if (includeThinking) {
                             putJsonObject("thinkingConfig") {
                                 put("thinkingBudget", 0)
                             }
@@ -811,14 +816,15 @@ class ZoyaWakeWordEngine(
                     }
                 }
 
-                val reqBuilder = if (endpointMode == "vertex") {
-                    Request.Builder()
+                val reqBuilder = when {
+                    endpointMode == "vertex" -> Request.Builder()
                         .url("https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent")
                         .header("x-goog-api-key", apiKey)
-                } else {
-                    Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
+                    isAq -> Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
                         .header("x-goog-api-key", apiKey)
+                    else -> Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
                 }
 
                 val req = reqBuilder
@@ -831,6 +837,7 @@ class ZoyaWakeWordEngine(
                             Log.w(TAG, "Silent wake HTTP ${resp.code} ($endpointMode/$modelId)")
                             // If this endpoint rejected the key (401/403), switch to next endpoint immediately
                             if (resp.code == 401 || resp.code == 403) {
+                                authRejectedEndpoint = true
                                 break
                             }
                             return@use
@@ -854,6 +861,7 @@ class ZoyaWakeWordEngine(
                 } catch (e: Exception) {
                     Log.w(TAG, "Silent wake HTTP error ($endpointMode/$modelId): ${e.message}")
                 }
+                if (authRejectedEndpoint) break
             }
         }
         return null

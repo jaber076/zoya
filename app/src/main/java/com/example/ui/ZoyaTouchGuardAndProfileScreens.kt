@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CameraFront
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -87,6 +88,7 @@ import com.example.brain.ZoyaBrainRepository
 import com.example.features.AutoReplyLogEntry
 import com.example.features.TouchGuardCapture
 import com.example.features.ZoyaAutoReplyManager
+import com.example.features.ZoyaIntruderSelfieManager
 import com.example.features.ZoyaReelsAutoScrollManager
 import com.example.features.ZoyaTouchGuardManager
 import com.example.live.ZoyaPersonality
@@ -279,12 +281,15 @@ internal fun AssistantProfileStudioSection(
     reelsIntervalSec: Int,
     autoReplyEnabled: Boolean = false,
     autoReplyMode: String = ZoyaAutoReplyManager.MODE_AI_SMART,
+    intruderEnabled: Boolean = false,
+    intruderUnseenCount: Int = 0,
     onOpenSecretSettings: () -> Unit,
     onOpenBrain: () -> Unit,
     onOpenVoiceEngine: () -> Unit,
     onOpenMessagesAndWhatsApp: () -> Unit,
     onOpenReelsAutoScroll: () -> Unit,
-    onOpenTouchGuard: () -> Unit
+    onOpenTouchGuard: () -> Unit,
+    onOpenIntruderSelfie: () -> Unit = {}
 ) {
     var personaMenuExpanded by remember { mutableStateOf(false) }
 
@@ -566,6 +571,22 @@ internal fun AssistantProfileStudioSection(
             },
             testTag = "settings_row_touch_guard_card",
             onClick = onOpenTouchGuard
+        )
+
+        // 9. Intruder Selfie Vault
+        ClayActionSurfaceCard(
+            icon = Icons.Rounded.CameraFront,
+            title = if (intruderUnseenCount > 0) "Intruder Selfie Vault ($intruderUnseenCount new)" else "Intruder Selfie Vault",
+            subtitle = when {
+                intruderUnseenCount > 0 ->
+                    "Alert! $intruderUnseenCount bar bhul password chobi dhora poreche • Tap kore dekho"
+                intruderEnabled ->
+                    "ACTIVE • Bhul PIN/password dile chupchap selfie tule vault-e rakhbe"
+                else ->
+                    "Keu bhul password ba pattern dile front camera diye gopon chobi tolbe"
+            },
+            testTag = "settings_row_intruder_selfie_card",
+            onClick = onOpenIntruderSelfie
         )
     }
 }
@@ -1120,7 +1141,7 @@ internal fun MessagesAutoReplyPageContent(
                             Text(
                                 text = if (autoReplyEnabled) {
                                     if (replyMode == ZoyaAutoReplyManager.MODE_AI_SMART) {
-                                        "ON • $assistantName message samajh kar khud baat karegi"
+                                        "ON • Tomar moto manush-er style-e nijei chat korbe"
                                     } else {
                                         "ON • Fixed busy message background me bhejegi"
                                     }
@@ -1158,7 +1179,7 @@ internal fun MessagesAutoReplyPageContent(
                 ) {
                     // Reply Mode Choice
                     Text(
-                        text = "Reply Mode (Kaise jawab de)",
+                        text = "Reply Mode (Kivabe reply dibe)",
                         style = MaterialTheme.typography.labelLarge,
                         color = SilverMuted
                     )
@@ -1168,7 +1189,7 @@ internal fun MessagesAutoReplyPageContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         SelectableSoftChip(
-                            label = "AI Smart Talk (Nije kotha bolbe)",
+                            label = "Human Style Chat (Ami nijei msg korchi)",
                             selected = replyMode == ZoyaAutoReplyManager.MODE_AI_SMART,
                             onClick = {
                                 if (isFreeTrial) {
@@ -1191,61 +1212,67 @@ internal fun MessagesAutoReplyPageContent(
                         )
                     }
 
-                    // Busy Reason / Custom Reply
-                    Text(
-                        text = if (replyMode == ZoyaAutoReplyManager.MODE_AI_SMART) {
-                            "Busy Reason / Context (Iske hisab se $assistantName baat karegi)"
-                        } else {
-                            "Fixed Busy Reply Text"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = SilverMuted
-                    )
+                    if (replyMode == ZoyaAutoReplyManager.MODE_AI_SMART) {
+                        Text(
+                            text = "Oi pash theke je jey style-e (Banglish, Bangla, English, casual/romantic/tui/tumi) msg dibe, $assistantName busy na bole thik tomar moto manush-er style-e ans dibe.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SkyGlowLight
+                        )
+                    } else {
+                        // Busy Reason / Custom Reply for Fixed Busy Status
+                        Text(
+                            text = "Fixed Busy Reply Text",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SilverMuted
+                        )
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        listOf(
-                            "Busy achi" to "Ami ekhon ektu busy achi, kaj sesh kore apnake call ba message korchi.",
-                            "Sleeping" to "Ami ekhon ghumacchi, sokale uthe apnake reply debo.",
-                            "Driving / Bike" to "Ami ekhon bike/gari chalacchi, safe jaygay giye reply korchi.",
-                            "Meeting / Class" to "Ami ekhon meeting/class-e achi, free hoye kotha bolchi."
-                        ).forEach { (chipLabel, presetText) ->
-                            SelectableSoftChip(
-                                label = chipLabel,
-                                selected = busyDraft.equals(presetText, ignoreCase = true),
-                                onClick = {
-                                    if (!isFreeTrial) {
-                                        busyDraft = presetText
-                                        ZoyaAutoReplyManager.setBusyMessage(context, presetText)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(
+                                "Busy achi" to "Ami ekhon ektu busy achi, kaj sesh kore apnake call ba message korchi.",
+                                "Sleeping" to "Ami ekhon ghumacchi, sokale uthe apnake reply debo.",
+                                "Driving / Bike" to "Ami ekhon bike/gari chalacchi, safe jaygay giye reply korchi.",
+                                "Meeting / Class" to "Ami ekhon meeting/class-e achi, free hoye kotha bolchi."
+                            ).forEach { (chipLabel, presetText) ->
+                                SelectableSoftChip(
+                                    label = chipLabel,
+                                    selected = busyDraft.equals(presetText, ignoreCase = true),
+                                    onClick = {
+                                        if (!isFreeTrial) {
+                                            busyDraft = presetText
+                                            ZoyaAutoReplyManager.setBusyMessage(context, presetText)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
-                    }
 
-                    RecessedInputBox(
-                        value = busyDraft,
-                        onValueChange = { busyDraft = it },
-                        placeholder = "Apna busy reason ya reply message likho..."
-                    )
+                        RecessedInputBox(
+                            value = busyDraft,
+                            onValueChange = { busyDraft = it },
+                            placeholder = "Apna fixed busy reply likho..."
+                        )
+                    }
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        SelectableSoftChip(
-                            label = "Save Busy Note",
-                            selected = true,
-                            onClick = {
-                                if (!isFreeTrial) {
-                                    ZoyaAutoReplyManager.setBusyMessage(context, busyDraft)
-                                    Toast.makeText(context, "Busy message saved ✓", Toast.LENGTH_SHORT).show()
+                        if (replyMode == ZoyaAutoReplyManager.MODE_FIXED) {
+                            SelectableSoftChip(
+                                label = "Save Busy Note",
+                                selected = true,
+                                onClick = {
+                                    if (!isFreeTrial) {
+                                        ZoyaAutoReplyManager.setBusyMessage(context, busyDraft)
+                                        Toast.makeText(context, "Busy message saved ✓", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                         SelectableSoftChip(
                             label = if (hasNotificationAccess) "Notification Access ✓" else "Grant Notification Access",
                             selected = hasNotificationAccess,

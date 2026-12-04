@@ -78,6 +78,20 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".security.ZoyaDeviceAdminReceiver"
+            android:label="Zoya Intruder Guard"
+            android:description="@string/device_admin_intruder_description"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_policies" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".screenshare.ScreenSharePermissionActivity"
             android:exported="false"

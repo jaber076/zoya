@@ -203,6 +203,14 @@ private val allZoyaFeaturesList = listOf(
         icon = Icons.Rounded.Lock
     ),
     ZoyaFeatureCommandItem(
+        title = "Intruder Selfie Vault (Wrong Password Catcher)",
+        category = "Cyber & Power",
+        howToSayCommand = "Zoya, intruder selfie on koro / Keu phone unlock korar chesta korchilo?",
+        description = "আপনার অজান্তে কেউ ভুল পাসওয়ার্ড, পিন বা প্যাটার্ন দিলে ফ্রন্ট ক্যামেরা দিয়ে চুপচাপ তার ছবি তুলে প্রাইভেট ভল্টে সেভ রাখবে এবং আনলক করলেই জানাবে।",
+        icon = Icons.Rounded.CameraAlt,
+        isProRequired = false
+    ),
+    ZoyaFeatureCommandItem(
         title = "Escape Fake Incoming Call Generator",
         category = "Cyber & Power",
         howToSayCommand = "Zoya, 5 second por Boss Office theke ekta fake call dao",
