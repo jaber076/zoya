@@ -56,17 +56,12 @@ object ZoyaCyberPowerManager {
     private const val PREFS_NAME = "ZoyaPrefs"
     private const val KEY_EXPENSES_JSON = "zoya_expenses_log_json"
     private const val KEY_VAULT_JSON = "zoya_secret_vault_json"
-    private const val KEY_AUTO_REPLY_ENABLED = "zoya_auto_reply_enabled"
-    private const val KEY_AUTO_REPLY_TEXT = "zoya_auto_reply_text"
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // 1. Anti-Theft Pocket & Charger Guard state
-    private val _isAntiTheftArmedFlow = MutableStateFlow(false)
-    val isAntiTheftArmedFlow: StateFlow<Boolean> = _isAntiTheftArmedFlow.asStateFlow()
-    private var accelListener: SensorEventListener? = null
-    private var baselineAccelMag = 0f
-    private var antiTheftArmedAtMs = 0L
+    // 1. Anti-Theft Pocket & Charger Guard state (unified with ZoyaTouchGuardManager)
+    val isAntiTheftArmedFlow: StateFlow<Boolean>
+        get() = ZoyaTouchGuardManager.isArmedFlow
 
     // 2. Hand-Wave Proximity Sensor Magic state
     private val _isHandWaveMagicFlow = MutableStateFlow(false)
@@ -85,55 +80,7 @@ object ZoyaCyberPowerManager {
 
     // --- FEATURE: ANTI-THEFT MOTION & CHARGER GUARD ---
     fun setAntiTheftGuard(context: Context, enabled: Boolean): String {
-        val appCtx = context.applicationContext
-        val sm = appCtx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        if (!enabled) {
-            _isAntiTheftArmedFlow.value = false
-            accelListener?.let { sm?.unregisterListener(it) }
-            accelListener = null
-            ZoyaExtraPowerFeatures.stopFindMyPhoneSiren(appCtx)
-            return "Anti-Theft Security Guard DISARMED."
-        }
-
-        if (_isAntiTheftArmedFlow.value) {
-            return "Anti-Theft Security Guard is already ARMED."
-        }
-
-        val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            ?: return "Accelerometer sensor not available on this device."
-
-        _isAntiTheftArmedFlow.value = true
-        antiTheftArmedAtMs = System.currentTimeMillis() + 3000L // 3s grace period to put phone down
-        baselineAccelMag = 0f
-
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent?) {
-                if (event == null || !_isAntiTheftArmedFlow.value) return
-                val now = System.currentTimeMillis()
-                val x = event.values[0]
-                val y = event.values[1]
-                val z = event.values[2]
-                val mag = sqrt(x * x + y * y + z * z)
-                if (now < antiTheftArmedAtMs) {
-                    baselineAccelMag = mag
-                    return
-                }
-                if (baselineAccelMag == 0f) baselineAccelMag = mag
-                val delta = abs(mag - baselineAccelMag)
-                if (delta > 3.6f && !ZoyaExtraPowerFeatures.isFindMyPhoneActiveFlow.value) {
-                    Log.w(TAG, "Anti-theft motion detected! Delta=$delta")
-                    ZoyaExtraPowerFeatures.startFindMyPhoneSiren(appCtx)
-                    ZoyaForegroundService.activeService?.sendTextMessage(
-                        "[System Notification]: SECURITY ALERT! Someone just touched or moved the phone while Anti-Theft Guard was armed! Speak a loud warning: 'Warning! Phone-e haat deben na! Security alarm chalu hoyeche!'"
-                    )
-                }
-            }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-        }
-        accelListener = listener
-        sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
-        return "Anti-Theft Motion & Charger Guard ARMED (3-second grace period). If anyone touches or moves the phone, the police siren and strobe will fire immediately!"
+        return ZoyaTouchGuardManager.setTouchGuardArmed(context, enabled, fromVoice = false)
     }
 
     // --- FEATURE: HAND-WAVE PROXIMITY SENSOR MAGIC ---
@@ -472,7 +419,6 @@ object ZoyaCyberPowerManager {
     }
 
     fun cooldownAndBoostPhone(context: Context): String {
-        Runtime.getRuntime().gc()
         try {
             if (Settings.System.canWrite(context)) {
                 Settings.System.putInt(
@@ -485,7 +431,7 @@ object ZoyaCyberPowerManager {
             val camId = cm?.cameraIdList?.firstOrNull()
             if (camId != null) cm.setTorchMode(camId, false)
         } catch (_: Exception) {}
-        return "Thermal Cooldown & RAM Boost completed: cleared app memory caches, reduced display thermal load to 25%, and turned off background drain. ${getCyberSystemReport(context)}"
+        return "Thermal Cooldown & RAM Boost completed: reduced display thermal load to 25% and turned off background drain. ${getCyberSystemReport(context)}"
     }
 
     // --- FEATURE: INSTANT STEALTH & PRIVACY SHIELD ---
@@ -551,21 +497,6 @@ object ZoyaCyberPowerManager {
         )
     }
 
-    // --- FEATURE: AI AUTO-REPLY ASSISTANT BOT ---
-    fun setAutoReplyBotMode(
-        context: Context,
-        enabled: Boolean,
-        customMessage: String = "",
-        mode: String? = null
-    ): String {
-        return ZoyaAutoReplyManager.setAutoReplyEnabled(
-            context = context,
-            enabled = enabled,
-            customMessage = customMessage,
-            mode = mode
-        )
-    }
-
     // --- FEATURE: VOICE SCREEN HIGHLIGHT & SNAPSHOT SAVER ---
     fun saveCurrentScreenHighlight(context: Context): String {
         val latestJpeg = ZoyaScreenShareManager.latestScreenJpeg
@@ -589,9 +520,10 @@ object ZoyaCyberPowerManager {
         val emergencyText = "EMERGENCY SOS! Amar ekhon help dorkar! Please amar sathe jogajog koro. Sent via Zoya Emergency SOS."
         val target = contactNameOrNumber.trim()
         if (target.isNotEmpty()) {
-            val encoded = Uri.encode(emergencyText)
             try {
-                val smsIntent = Intent(Intent.ACTION_VIEW, Uri.parse("sms:$target?body=$encoded")).apply {
+                ZoyaAccessibilityService.requestWhatsAppAutoSend(emergencyText)
+                val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$target")).apply {
+                    putExtra("sms_body", emergencyText)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(smsIntent)

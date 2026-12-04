@@ -106,7 +106,7 @@ enum class SettingsDetailPage(val title: String) {
     INTRUDER_SELFIE("Intruder Selfie Vault"),
     REELS_AUTO_SCROLL("Reels auto-scroll"),
     API_KEYS("API Keys"),
-    BATTERY_CHARGING("Battery Saver & Charging")
+    BATTERY_CHARGING("Battery Saver")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -138,9 +138,6 @@ internal fun ZoyaSettingsDetailPageHost(
     var sleepWakeWordEnabled by remember {
         mutableStateOf(ZoyaWakeWordEngine.isEnabled(context))
     }
-    var chargingAnimEnabled by remember {
-        mutableStateOf(com.example.overlay.ZoyaChargingAnimationManager.isEnabled(context))
-    }
     var romanticNickname by remember {
         mutableStateOf(ZoyaRomanticFeaturesManager.getCustomNickname(context))
     }
@@ -159,13 +156,10 @@ internal fun ZoyaSettingsDetailPageHost(
     var heartbeatHapticsEnabled by remember {
         mutableStateOf(ZoyaRomanticFeaturesManager.isHeartbeatHapticsEnabled(context))
     }
-    val isAntiTheftArmed = ZoyaCyberPowerManager.isAntiTheftArmedFlow.value
-    val isHandWaveActive = ZoyaCyberPowerManager.isHandWaveMagicFlow.value
+    val isAntiTheftArmed by ZoyaCyberPowerManager.isAntiTheftArmedFlow.collectAsState()
+    val isHandWaveActive by ZoyaCyberPowerManager.isHandWaveMagicFlow.collectAsState()
     var notificationReaderEnabled by remember {
         mutableStateOf(com.example.features.ZoyaSmartFeaturesManager.isVoiceNotificationReaderEnabled(context))
-    }
-    var batteryVoiceAlertEnabled by remember {
-        mutableStateOf(prefs.getBoolean("zoya_battery_voice_alert", true))
     }
     var chatGptKeyInput by remember {
         mutableStateOf(ZoyaChatGptManager.resolveApiKey(context))
@@ -1336,97 +1330,33 @@ internal fun ZoyaSettingsDetailPageHost(
                         }
                         PersonalSectionCard(
                             icon = Icons.Rounded.BatteryChargingFull,
-                            title = "Charging Animation & Voice",
-                            subtitle = "Charger lagalei glowing animation dekhabe ar Zoya mishti golay react korbe"
+                            title = "Background Battery Saver",
+                            subtitle = "Zoya-ke background-e nirbighne chalu rakhte battery optimization bondho rakho"
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (chargingAnimEnabled) {
-                                                "Active (Plug-in & 100% Full Alert)"
-                                            } else {
-                                                "Disabled"
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (chargingAnimEnabled) EmeraldGlow else SilverMuted
-                                        )
-                                        Text(
-                                            text = "Overlay ON thakle Home screen-eo glowing animation dekhabe",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = SilverMuted
-                                        )
-                                    }
-                                    Switch(
-                                        checked = chargingAnimEnabled,
-                                        onCheckedChange = { enabled ->
-                                            chargingAnimEnabled = enabled
-                                            com.example.overlay.ZoyaChargingAnimationManager.setEnabled(context, enabled)
-                                            Toast.makeText(
-                                                context,
-                                                if (enabled) "Charging Animation ON ⚡" else "Charging Animation OFF",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = ObsidianDeep,
-                                            checkedTrackColor = SkyGlowLight,
-                                            uncheckedThumbColor = PearlWhite,
-                                            uncheckedTrackColor = ObsidianElevated
-                                        ),
-                                        modifier = Modifier.testTag("settings_charging_anim_switch")
-                                    )
-                                }
-
-                                SettingsToggleRow(
-                                    title = "Smart Battery & Charging Voice Alerts",
-                                    subtitle = "Charger lagale, 100% full hole ba low battery-te bolbe",
-                                    checked = batteryVoiceAlertEnabled,
-                                    isProFeature = true,
-                                    isLocked = isFreeTrial,
-                                    onLockedClick = { onUnlockPro("Smart Battery Voice Alerts") },
-                                    onCheckedChange = {
-                                        batteryVoiceAlertEnabled = it
-                                        prefs.edit().putBoolean("zoya_battery_voice_alert", it).apply()
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                SelectableSoftChip(
+                                    label = if (isBatteryUnrestricted) "Battery Unrestricted ✓" else "Battery Optimization Off",
+                                    selected = isBatteryUnrestricted,
+                                    onClick = {
+                                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        runCatching { context.startActivity(intent) }.onFailure {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(
+                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                        Uri.parse("package:${context.packageName}")
+                                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
+                                        }
                                     }
                                 )
-
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    SelectableSoftChip(
-                                        label = "Preview Animation ⚡",
-                                        selected = false,
-                                        onClick = {
-                                            com.example.overlay.ZoyaChargingAnimationManager.showPreview(context)
-                                        }
-                                    )
-                                    SelectableSoftChip(
-                                        label = if (isBatteryUnrestricted) "Battery Unrestricted ✓" else "Battery Optimization Off",
-                                        selected = isBatteryUnrestricted,
-                                        onClick = {
-                                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            runCatching { context.startActivity(intent) }.onFailure {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(
-                                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                            Uri.parse("package:${context.packageName}")
-                                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    )
-                                }
                             }
                         }
                     }

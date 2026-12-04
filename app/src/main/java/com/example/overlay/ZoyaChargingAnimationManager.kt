@@ -70,19 +70,13 @@ object ZoyaChargingAnimationManager {
         dismiss()
     }
 
-    fun isEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CHARGING_ANIM_ENABLED, true)
-    }
+    fun isEnabled(context: Context): Boolean = true
 
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CHARGING_ANIM_ENABLED, enabled)
+            .putBoolean(KEY_CHARGING_ANIM_ENABLED, true)
             .apply()
-        if (!enabled) {
-            dismiss()
-        }
     }
 
     /**

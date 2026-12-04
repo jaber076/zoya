@@ -123,9 +123,6 @@ object ZoyaTouchGuardManager {
             _isArmedFlow.value = false
             unregisterMotionSensor(appCtx)
             ZoyaExtraPowerFeatures.stopFindMyPhoneSiren(appCtx)
-            if (ZoyaCyberPowerManager.isAntiTheftArmedFlow.value) {
-                ZoyaCyberPowerManager.setAntiTheftGuard(appCtx, false)
-            }
             return "Touch Guard DISARMED! Siren aur monitoring band kar diya gaya hai."
         }
 

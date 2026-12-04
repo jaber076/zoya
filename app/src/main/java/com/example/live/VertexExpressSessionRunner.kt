@@ -239,6 +239,7 @@ internal class VertexExpressSessionRunner(
         val detectedTone = EmotionalContextHandler.detectTone(text)
         currentDetectedTone = detectedTone
         onEmotionDetected(detectedTone)
+        val isTaskTurn = DualModelRouter.isLikelyDeviceTask(text)
         val enriched = EmotionalContextHandler.enrichTextTurnWithEmotionalContext(
             text, detectedTone, personality, language
         )
@@ -246,11 +247,15 @@ internal class VertexExpressSessionRunner(
         parts.add(buildJsonObject { put("text", enriched) })
         attachFreshVisionFrameIfPresent(parts)
 
+        val isInternalSystemPrompt = text.startsWith("[System Notification]:") ||
+            text.startsWith("[Background Auto-Reply Report]:")
         runnerScope?.launch {
             executePromptTurn(
-                displayUserLog = "You: $text",
+                displayUserLog = if (isInternalSystemPrompt) null else "You: $text",
                 userParts = parts,
-                historySummaryText = text
+                historySummaryText = text,
+                turnToolsOverride = if (isTaskTurn && !isInternalSystemPrompt) DualModelRouter.actionToolsJson else null,
+                preferPureTalk = !isTaskTurn || isInternalSystemPrompt
             )
         }
     }
@@ -375,7 +380,9 @@ internal class VertexExpressSessionRunner(
     private suspend fun executePromptTurn(
         displayUserLog: String?,
         userParts: List<JsonObject>,
-        historySummaryText: String
+        historySummaryText: String,
+        turnToolsOverride: JsonObject? = toolsJson,
+        preferPureTalk: Boolean = false
     ) {
         val generation = streamGeneration.incrementAndGet()
         turnMutex.withLock {
@@ -403,7 +410,12 @@ internal class VertexExpressSessionRunner(
             var toolSteps = 0
 
             while (active && streamGeneration.get() == generation && toolSteps < 5) {
-                val streamResult = callStreamingGenerateContent(workingContents, generation)
+                val streamResult = callStreamingGenerateContent(
+                    contents = workingContents,
+                    generation = generation,
+                    turnTools = turnToolsOverride,
+                    preferPureTalk = preferPureTalk
+                )
                 val turnResult = streamResult.getOrElse { err ->
                     if (streamGeneration.get() == generation) {
                         Log.e("GeminiStreamRunner", "Gemini streaming failed: ${err.message}")
@@ -438,10 +450,30 @@ internal class VertexExpressSessionRunner(
                 for (fc in turnResult.functionCalls) {
                     val fnName = fc["name"]?.jsonPrimitive?.content ?: continue
                     val fnArgs = fc["args"]?.jsonObject ?: buildJsonObject { }
-                    val toolResult = try {
-                        toolEngine.execute(fnName, fnArgs)
-                    } catch (e: Exception) {
-                        "Error executing $fnName: ${e.message}"
+                    val toolResult = if (fnName == "delegatePhoneTask") {
+                        val taskCmd = fnArgs["taskCommand"]?.jsonPrimitive?.content.orEmpty()
+                        val recentSnippets = synchronized(historyLock) {
+                            conversationHistory.takeLast(4).mapNotNull { item ->
+                                item["parts"]?.jsonArray?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content
+                            }
+                        }
+                        try {
+                            DualModelRouter.executeActionTask(
+                                context = context,
+                                apiKey = apiKey,
+                                taskCommand = taskCmd,
+                                toolEngine = toolEngine,
+                                recentContext = recentSnippets
+                            )
+                        } catch (e: Exception) {
+                            "Action router error: ${e.message}"
+                        }
+                    } else {
+                        try {
+                            toolEngine.execute(fnName, fnArgs)
+                        } catch (e: Exception) {
+                            "Error executing $fnName: ${e.message}"
+                        }
                     }
                     responseParts.add(
                         buildJsonObject {
@@ -503,25 +535,34 @@ internal class VertexExpressSessionRunner(
 
     private suspend fun callStreamingGenerateContent(
         contents: List<JsonObject>,
-        generation: Long
+        generation: Long,
+        turnTools: JsonObject? = toolsJson,
+        preferPureTalk: Boolean = false
     ): Result<StreamTurnResult> = withContext(Dispatchers.IO) {
         val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
+        val allowTools = turnTools != null
         val defaultAttempts = buildList {
             if (isAq) {
-                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = true, includeTools = true))
-                add(StreamAttempt("vertex", "gemini-2.5-flash", includeThinking = true, includeTools = true))
-                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = false, includeTools = true))
-                add(StreamAttempt("vertex", "gemini-2.5-flash", includeThinking = false, includeTools = true))
-                add(StreamAttempt("vertex", "gemini-2.0-flash", includeThinking = false, includeTools = true))
+                if (!allowTools && preferPureTalk) {
+                    add(StreamAttempt("gemini", "gemini-2.5-flash-lite", includeThinking = false, includeTools = false))
+                }
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = true, includeTools = allowTools))
+                add(StreamAttempt("vertex", "gemini-2.5-flash", includeThinking = true, includeTools = allowTools))
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = false, includeTools = allowTools))
+                add(StreamAttempt("vertex", "gemini-2.5-flash", includeThinking = false, includeTools = allowTools))
+                add(StreamAttempt("vertex", "gemini-2.0-flash", includeThinking = false, includeTools = allowTools))
                 add(StreamAttempt("vertex", "gemini-2.0-flash", includeThinking = false, includeTools = false))
             } else {
-                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = true, includeTools = true))
-                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = false, includeTools = true))
-                add(StreamAttempt("gemini", "gemini-2.0-flash", includeThinking = false, includeTools = true))
+                if (!allowTools && preferPureTalk) {
+                    add(StreamAttempt("gemini", "gemini-2.5-flash-lite", includeThinking = false, includeTools = false))
+                }
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = true, includeTools = allowTools))
+                add(StreamAttempt("gemini", "gemini-2.5-flash", includeThinking = false, includeTools = allowTools))
+                add(StreamAttempt("gemini", "gemini-2.0-flash", includeThinking = false, includeTools = allowTools))
                 add(StreamAttempt("gemini", "gemini-2.0-flash", includeThinking = false, includeTools = false))
             }
         }
-        val cached = cachedWorkingAttempt
+        val cached = cachedWorkingAttempt?.takeIf { it.includeTools == allowTools }
         val attempts = if (cached != null) {
             listOf(cached) + defaultAttempts.filterNot { it == cached }
         } else {
@@ -542,14 +583,14 @@ internal class VertexExpressSessionRunner(
                 putJsonArray("contents") {
                     contents.forEach { add(it) }
                 }
-                if (attempt.includeTools) {
+                if (attempt.includeTools && turnTools != null) {
                     putJsonArray("tools") {
-                        add(toolsJson)
+                        add(turnTools)
                     }
                 }
                 putJsonObject("generationConfig") {
                     put("temperature", 0.65)
-                    put("maxOutputTokens", 220)
+                    put("maxOutputTokens", 240)
                     if (attempt.includeThinking) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
@@ -613,6 +654,12 @@ internal class VertexExpressSessionRunner(
                                 rawParts.add(partObj)
                                 partObj["functionCall"]?.jsonObject?.let { fc ->
                                     functionCalls.add(fc)
+                                    if (firstClauseQueued) {
+                                        synchronized(ttsLock) { runCatching { tts?.stop() } }
+                                        firstClauseQueued = false
+                                        lastFinalUtteranceId = ""
+                                        activeFinalUtteranceId = ""
+                                    }
                                 }
                                 val deltaText = partObj["text"]?.jsonPrimitive?.content
                                 if (!deltaText.isNullOrEmpty()) {

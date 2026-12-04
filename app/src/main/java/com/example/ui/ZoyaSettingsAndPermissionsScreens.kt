@@ -524,10 +524,10 @@ fun ZoyaSettingsScreen(
                         ),
                         SettingsHubRowData(
                             id = "battery_saver",
-                            title = "Battery saver & Charging",
-                            subtitle = "Charging animation, voice alerts aur background battery saver",
+                            title = "Battery Saver",
+                            subtitle = "Background-e Zoya-ke active rakhar battery optimization control",
                             icon = Icons.Rounded.BatteryChargingFull,
-                            keywords = "battery saver charging animation voice alert optimization",
+                            keywords = "battery saver optimization background",
                             testTag = "settings_row_battery",
                             onClick = { activeDetailPage = SettingsDetailPage.BATTERY_CHARGING }
                         ),

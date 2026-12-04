@@ -12,6 +12,21 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class ToolExecutionEngine(private val context: Context) {
 
+    companion object {
+        private data class CachedLaunchableApp(
+            val packageName: String,
+            val label: String,
+            val lowerLabel: String,
+            val lowerPkg: String
+        )
+
+        @Volatile
+        private var cachedApps: List<CachedLaunchableApp> = emptyList()
+
+        @Volatile
+        private var cachedAppsTimestampMs: Long = 0L
+    }
+
     suspend fun execute(name: String, args: JsonObject): String = withContext(Dispatchers.IO) {
         val isAllowedInFreeTrial = name == "openZoyaWebsite" ||
             name == "goToSleepMode" ||
@@ -69,12 +84,12 @@ class ToolExecutionEngine(private val context: Context) {
                     com.example.features.ZoyaSmartFeaturesManager.getRecentNotificationsReport()
                 }
                 "setVoiceReminder" -> {
-                    val title = args["title"]?.jsonPrimitive?.content ?: "Reminder"
-                    val minutes = args["minutesFromNow"]?.jsonPrimitive?.content?.toIntOrNull() ?: 5
+                    val title = (args["title"] ?: args["message"])?.jsonPrimitive?.content ?: "Reminder"
+                    val minutes = (args["minutesFromNow"] ?: args["delayMinutes"])?.jsonPrimitive?.content?.toIntOrNull() ?: 5
                     com.example.features.ZoyaSmartFeaturesManager.scheduleVoiceReminder(context, title, minutes)
                 }
                 "setSystemAlarm" -> {
-                    val hour = args["hour24"]?.jsonPrimitive?.content?.toIntOrNull() ?: 7
+                    val hour = (args["hour24"] ?: args["hour"])?.jsonPrimitive?.content?.toIntOrNull() ?: 7
                     val minute = args["minute"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
                     val label = args["label"]?.jsonPrimitive?.content ?: "Zoya Alarm"
                     com.example.features.ZoyaSmartFeaturesManager.setSystemAlarm(context, hour, minute, label)
@@ -122,8 +137,8 @@ class ToolExecutionEngine(private val context: Context) {
                 }
                 "typeTextOnScreen" -> {
                     val text = args["text"]?.jsonPrimitive?.content ?: ""
-                    val autoSubmit = args["autoSubmit"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
-                    val isComment = args["isSocialComment"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                    val autoSubmit = (args["autoSend"] ?: args["autoSubmit"])?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                    val isComment = (args["isComment"] ?: args["isSocialComment"])?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
                     if (isComment) {
                         com.example.accessibility.ZoyaAccessibilityService.postSocialCommentOnScreen(text)
                     } else {
@@ -132,17 +147,17 @@ class ToolExecutionEngine(private val context: Context) {
                 }
                 "controlPhoneCall" -> {
                     val action = args["action"]?.jsonPrimitive?.content ?: "answer"
-                    val speaker = args["speakerphone"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                    val speaker = (args["speakerOn"] ?: args["speakerphone"])?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
                     com.example.features.ZoyaCyberPowerManager.controlIncomingCall(context, action, speaker)
                 }
                 "controlMediaPlayback" -> {
-                    val action = args["action"]?.jsonPrimitive?.content ?: "play_pause"
+                    val action = (args["command"] ?: args["action"])?.jsonPrimitive?.content ?: "play_pause"
                     com.example.features.ZoyaCyberPowerManager.controlMediaPlayback(context, action)
                 }
                 "manageExpenseHisab" -> {
                     val action = args["action"]?.jsonPrimitive?.content ?: "summary"
                     val item = args["item"]?.jsonPrimitive?.content ?: "Expense"
-                    val amount = args["amountTaka"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
+                    val amount = (args["amount"] ?: args["amountTaka"])?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
                     if (action.lowercase().contains("add") || action.lowercase().contains("log") || amount > 0.0) {
                         com.example.features.ZoyaCyberPowerManager.logExpense(context, item, amount)
                     } else {
@@ -151,17 +166,24 @@ class ToolExecutionEngine(private val context: Context) {
                 }
                 "screenGestureOrLock" -> {
                     val action = args["action"]?.jsonPrimitive?.content?.lowercase() ?: "double_tap"
-                    val count = args["repeatCount"]?.jsonPrimitive?.content?.toIntOrNull() ?: 5
+                    val explicitCount = (args["tapCount"] ?: args["repeatCount"])?.jsonPrimitive?.content?.toIntOrNull()
+                    val count = (explicitCount ?: 5).coerceIn(1, 25)
                     val targetText = args["targetText"]?.jsonPrimitive?.content ?: ""
                     when {
                         action.contains("lock") -> com.example.accessibility.ZoyaAccessibilityService.lockScreenNow()
-                        action.contains("rapid") || count > 2 -> com.example.accessibility.ZoyaAccessibilityService.rapidTapScreen(count, targetText)
+                        action.contains("rapid") || (explicitCount != null && explicitCount > 2 && !action.contains("double")) ->
+                            com.example.accessibility.ZoyaAccessibilityService.rapidTapScreen(count, targetText)
                         else -> com.example.accessibility.ZoyaAccessibilityService.doubleTapScreenCenter()
                     }
                 }
                 "triggerEmergencySos" -> {
-                    val contact = args["contact"]?.jsonPrimitive?.content ?: ""
-                    com.example.features.ZoyaCyberPowerManager.triggerEmergencySos(context, contact)
+                    val rawContact = (args["contactName"] ?: args["contact"])?.jsonPrimitive?.content?.trim().orEmpty()
+                    val resolvedNumber = if (rawContact.isNotEmpty() && rawContact.count { it.isDigit() } < 7) {
+                        findContactsWithAliases(rawContact).firstOrNull()?.second ?: rawContact
+                    } else {
+                        rawContact
+                    }
+                    com.example.features.ZoyaCyberPowerManager.triggerEmergencySos(context, resolvedNumber)
                 }
                 "cyberSystemRadarAndBooster" -> {
                     val mode = args["mode"]?.jsonPrimitive?.content?.lowercase() ?: "scan"
@@ -219,12 +241,15 @@ class ToolExecutionEngine(private val context: Context) {
                 }
                 "speakWithCyberVoiceFx" -> {
                     val text = args["text"]?.jsonPrimitive?.content ?: "Hello Boss, I am Zoya Cyber Mode."
-                    val style = args["style"]?.jsonPrimitive?.content ?: "robot"
+                    val style = (args["fxStyle"] ?: args["style"])?.jsonPrimitive?.content ?: "robot"
                     com.example.features.ZoyaCyberPowerManager.speakWithCyberVoiceFx(context, text, style)
                 }
                 "convertCurrencyOrMath" -> {
-                    val amount = args["amount"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 100.0
-                    val fromCurrency = args["fromCurrency"]?.jsonPrimitive?.content ?: "USD"
+                    val expr = args["expression"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    val parsedAmountFromExpr = Regex("([0-9]+(?:\\.[0-9]+)?)").find(expr)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                    val parsedCurrFromExpr = Regex("([A-Za-z]{3,})").find(expr)?.groupValues?.getOrNull(1)
+                    val amount = args["amount"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: parsedAmountFromExpr ?: 100.0
+                    val fromCurrency = args["fromCurrency"]?.jsonPrimitive?.content ?: parsedCurrFromExpr ?: "USD"
                     com.example.features.ZoyaCyberPowerManager.convertCurrencyOrCalculate(amount, fromCurrency)
                 }
                 "saveScreenHighlight" -> {
@@ -232,13 +257,13 @@ class ToolExecutionEngine(private val context: Context) {
                 }
                 "clipboardGenie" -> {
                     val action = args["action"]?.jsonPrimitive?.content ?: "read"
-                    val text = args["text"]?.jsonPrimitive?.content ?: ""
+                    val text = (args["text"] ?: args["textToCopy"])?.jsonPrimitive?.content ?: ""
                     com.example.features.ZoyaCyberPowerManager.handleClipboardGenie(context, action, text)
                 }
                 "manageSecretVaultAndCapsule" -> {
                     val action = args["action"]?.jsonPrimitive?.content ?: "read"
-                    val label = args["label"]?.jsonPrimitive?.content ?: "Secret"
-                    val content = args["content"]?.jsonPrimitive?.content ?: ""
+                    val label = (args["label"] ?: args["title"])?.jsonPrimitive?.content ?: "Secret"
+                    val content = (args["content"] ?: args["secretContent"])?.jsonPrimitive?.content ?: ""
                     if (action.lowercase().contains("save") || content.isNotBlank()) {
                         com.example.features.ZoyaCyberPowerManager.saveVaultOrCapsuleNote(context, label, content)
                     } else {
@@ -259,6 +284,10 @@ class ToolExecutionEngine(private val context: Context) {
                     } else {
                         openAppGeneric(appName)
                     }
+                }
+                "closeApp" -> {
+                    val appName = (args["appName"] ?: args["packageName"])?.jsonPrimitive?.content ?: "current"
+                    closeAppGeneric(appName)
                 }
                 "searchAndCallContact" -> {
                     val contactName = args["contactName"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing contactName"
@@ -289,8 +318,8 @@ class ToolExecutionEngine(private val context: Context) {
                 }
                 "controlSmartLight" -> {
                     val action = args["action"]?.jsonPrimitive?.content ?: "color"
-                    val colorName = args["colorName"]?.jsonPrimitive?.content ?: "Blue"
-                    val brightness = args["brightnessPercent"]?.jsonPrimitive?.content?.toIntOrNull() ?: 100
+                    val colorName = (args["colorName"] ?: args["color"])?.jsonPrimitive?.content ?: "Blue"
+                    val brightness = (args["brightnessPercent"] ?: args["brightness"])?.jsonPrimitive?.content?.toIntOrNull() ?: 100
                     val combinedActionOrColor = if (action.equals("off", ignoreCase = true)) "off" else colorName.ifBlank { action }
                     com.example.features.ZoyaRemoteBluetoothLightManager.controlSmartLight(
                         context = context,
@@ -340,17 +369,21 @@ class ToolExecutionEngine(private val context: Context) {
                     adjustSystemVolume(direction)
                 }
                 "toggleTorch" -> {
-                    val state = args["state"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing state (on/off)"
-                    toggleTorch(state)
+                    val rawState = (args["state"] ?: args["enable"])?.jsonPrimitive?.content?.trim()?.lowercase()
+                        ?: return@withContext "Error: Missing state (on/off)"
+                    val normState = if (rawState == "on" || rawState == "true" || rawState == "1") "on" else "off"
+                    toggleTorch(normState)
                 }
                 "setBrightness" -> {
-                    val levelStr = args["level"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing level"
-                    val level = levelStr.toIntOrNull() ?: 50
+                    val levelStr = (args["level"] ?: args["percent"] ?: args["brightness"])?.jsonPrimitive?.content
+                        ?: return@withContext "Error: Missing level"
+                    val level = (levelStr.toIntOrNull() ?: 50).coerceIn(1, 100)
                     setBrightness(level)
                 }
                 "setVolumePercent" -> {
-                    val percentStr = args["percent"]?.jsonPrimitive?.content ?: return@withContext "Error: Missing percent"
-                    val percent = percentStr.toIntOrNull() ?: 50
+                    val percentStr = (args["percent"] ?: args["level"])?.jsonPrimitive?.content
+                        ?: return@withContext "Error: Missing percent"
+                    val percent = (percentStr.toIntOrNull() ?: 50).coerceIn(0, 100)
                     setVolumePercent(percent)
                 }
                 "openNotificationPanel" -> {
@@ -473,43 +506,109 @@ class ToolExecutionEngine(private val context: Context) {
         )
     }
 
-    private fun openAppGeneric(appName: String): String {
-        val lowerName = appName.lowercase()
+    private fun resolveLaunchableAppPackage(appName: String): Pair<String, String>? {
+        val lowerName = appName.trim().lowercase()
+        if (lowerName.isEmpty()) return null
+        val pm = context.packageManager
+        val now = System.currentTimeMillis()
+        var apps = cachedApps
+        if (apps.isEmpty() || (now - cachedAppsTimestampMs) > 60_000L) {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolvedInfos = runCatching { pm.queryIntentActivities(launcherIntent, 0) }.getOrDefault(emptyList())
+            val built = ArrayList<CachedLaunchableApp>(resolvedInfos.size)
+            val seenPkgs = HashSet<String>(resolvedInfos.size)
+            for (ri in resolvedInfos) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (!seenPkgs.add(pkg)) continue
+                val label = runCatching { ri.loadLabel(pm).toString().trim() }.getOrDefault("")
+                built.add(
+                    CachedLaunchableApp(
+                        packageName = pkg,
+                        label = label.ifEmpty { pkg.substringAfterLast('.') },
+                        lowerLabel = label.lowercase(),
+                        lowerPkg = pkg.lowercase()
+                    )
+                )
+            }
+            apps = built
+            cachedApps = built
+            cachedAppsTimestampMs = now
+        }
 
-        if (lowerName == "camera" || lowerName == "kamera") {
+        var bestPkg: String? = null
+        var bestLabel = appName
+        var bestScore = 0
+
+        for (app in apps) {
+            val lowerLabel = app.lowerLabel
+            val lowerPkg = app.lowerPkg
+
+            val score = when {
+                lowerLabel == lowerName -> 100
+                lowerLabel.startsWith(lowerName) -> 75
+                lowerPkg == lowerName -> 70
+                lowerPkg.endsWith(".$lowerName") -> 60
+                lowerLabel.contains(lowerName) -> 45
+                lowerPkg.contains(lowerName) -> 30
+                else -> 0
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestPkg = app.packageName
+                bestLabel = app.label.ifBlank { appName }
+                if (score == 100) break
+            }
+        }
+        return bestPkg?.let { it to bestLabel }
+    }
+
+    private fun openAppGeneric(appName: String): String {
+        val lowerName = appName.trim().lowercase()
+
+        if (lowerName == "camera" || lowerName == "kamera" || lowerName == "ক্যামেরা") {
             val intent = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 context.startActivity(intent)
                 return "Camera opened"
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Fallback to searching packages
             }
         }
 
-        val pm = context.packageManager
-        val packages = pm.getInstalledApplications(0)
-        
-        var targetPackage: String? = null
-        for (app in packages) {
-            val name = pm.getApplicationLabel(app).toString().lowercase()
-            if (name.contains(lowerName)) {
-                targetPackage = app.packageName
-                break
-            }
-        }
+        val resolved = resolveLaunchableAppPackage(appName)
+            ?: return "Could not find an installed app matching '$appName'"
 
-        if (targetPackage == null) {
-            return "Could not find an installed app matching '$appName'"
-        }
-
-        val launchIntent = pm.getLaunchIntentForPackage(targetPackage)
+        val (targetPackage, resolvedLabel) = resolved
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPackage)
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launchIntent)
-            return "App '$appName' launched successfully."
+            return "App '$resolvedLabel' launched successfully."
         }
         return "Could not launch app '$appName'"
+    }
+
+    private fun closeAppGeneric(appName: String): String {
+        val trimmed = appName.trim()
+        val lower = trimmed.lowercase()
+        val wantsCurrent = trimmed.isEmpty() ||
+            lower == "current" ||
+            lower == "this" ||
+            lower == "this app" ||
+            lower == "active" ||
+            lower == "ei app"
+        if (wantsCurrent) {
+            return com.example.accessibility.ZoyaAccessibilityService.closeAppOnScreen(null, "current")
+        }
+        val resolved = resolveLaunchableAppPackage(trimmed)
+        val targetPkg = resolved?.first
+        val targetLabel = resolved?.second ?: trimmed
+        return if (targetPkg != null) {
+            com.example.accessibility.ZoyaAccessibilityService.closeAppOnScreen(targetPkg, targetLabel)
+        } else {
+            com.example.accessibility.ZoyaAccessibilityService.closeAppOnScreen(null, trimmed)
+        }
     }
 
     private fun callContact(nameOrNumber: String, useDialer: Boolean = false, simSlot: Int? = null): String {
@@ -910,7 +1009,7 @@ class ToolExecutionEngine(private val context: Context) {
                 else -> return "Unknown volume direction. Use up, down, mute, or max."
             }
         } catch (e: Exception) {
-            return "Failed to adjust volume: \${e.message}"
+            return "Failed to adjust volume: ${e.message}"
         }
     }
 
@@ -926,7 +1025,7 @@ class ToolExecutionEngine(private val context: Context) {
                 return "Torch turned off"
             }
         } catch (e: Exception) {
-            return "Failed to toggle torch: \${e.message}"
+            return "Failed to toggle torch: ${e.message}"
         }
     }
 
@@ -954,7 +1053,7 @@ class ToolExecutionEngine(private val context: Context) {
             )
             return "Brightness set to $level%"
         } catch (e: Exception) {
-            return "Failed to set brightness: \${e.message}"
+            return "Failed to set brightness: ${e.message}"
         }
     }
 
@@ -1000,14 +1099,14 @@ class ToolExecutionEngine(private val context: Context) {
     private fun setVolumePercent(percent: Int): String {
         try {
             val ctx = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) context.createAttributionContext("zoya_audio") else context
-        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             val streamType = android.media.AudioManager.STREAM_MUSIC
             val maxVol = audioManager.getStreamMaxVolume(streamType)
             val targetVol = (maxVol * Math.max(0, Math.min(100, percent))) / 100
             audioManager.setStreamVolume(streamType, targetVol, android.media.AudioManager.FLAG_SHOW_UI)
             return "Volume set to $percent%"
         } catch (e: Exception) {
-            return "Failed to set volume: \${e.message}"
+            return "Failed to set volume: ${e.message}"
         }
     }
 
@@ -1025,7 +1124,7 @@ class ToolExecutionEngine(private val context: Context) {
                 return "Accessibility service not running. Enable Zoya Automation in Settings > Accessibility."
             }
         } catch (e: Exception) {
-            return "Error opening notification panel: \${e.message}"
+            return "Error opening notification panel: ${e.message}"
         }
     }
 
@@ -1036,9 +1135,9 @@ class ToolExecutionEngine(private val context: Context) {
         try {
             val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
             val phoneAccounts = telecomManager.callCapablePhoneAccounts
-            return "The device has \${phoneAccounts.size} active calling SIM cards."
+            return "The device has ${phoneAccounts.size} active calling SIM cards."
         } catch (e: Exception) {
-            return "Error determining SIM cards: \${e.message}. Proceed assuming 1 SIM."
+            return "Error determining SIM cards: ${e.message}. Proceed assuming 1 SIM."
         }
     }
 }

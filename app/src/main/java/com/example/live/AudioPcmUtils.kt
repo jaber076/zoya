@@ -191,6 +191,29 @@ object AudioPcmUtils {
             .build()
     }
 
+    fun buildGeminiRestGenerateRequest(
+        endpointMode: String,
+        modelId: String,
+        apiKey: String,
+        jsonBody: String
+    ): Request {
+        val cleanedKey = VoicePreviewPlayer.sanitizeApiKey(apiKey)
+        val url = when {
+            endpointMode == "vertex" ->
+                "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent"
+            VoicePreviewPlayer.isAqApiKey(cleanedKey) ->
+                "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
+            else ->
+                "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$cleanedKey"
+        }
+        return Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", cleanedKey)
+            .header("Accept", "application/json")
+            .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+    }
+
     /**
      * Speaks a one-shot announcement and shuts down the temporary TextToSpeech engine
      * immediately on utterance completion/error (or safety timeout) so binders never leak.
