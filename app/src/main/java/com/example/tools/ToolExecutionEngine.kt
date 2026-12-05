@@ -44,23 +44,10 @@ class ToolExecutionEngine(private val context: Context) {
                     val affectionType = args["affectionType"]?.jsonPrimitive?.content ?: "hug"
                     com.example.features.ZoyaRomanticFeaturesManager.triggerVirtualHugAndHeartbeat(context, affectionType)
                 }
-                "calculateLoveOrAnniversary" -> {
-                    val partnerName = args["partnerName"]?.jsonPrimitive?.content ?: "Zoya"
-                    val anniversaryDate = args["anniversaryDate"]?.jsonPrimitive?.content ?: ""
-                    com.example.features.ZoyaRomanticFeaturesManager.calculateLoveOrTrackAnniversary(context, partnerName, anniversaryDate)
-                }
                 "generateRomanticShayari" -> {
                     val style = args["style"]?.jsonPrimitive?.content ?: "romantic"
                     val autoType = args["autoType"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
                     com.example.features.ZoyaRomanticFeaturesManager.generateRomanticShayariOrLoveNote(style, autoType)
-                }
-                "playRomanticCoupleGame" -> {
-                    val mode = args["mode"]?.jsonPrimitive?.content ?: "truth"
-                    com.example.features.ZoyaRomanticFeaturesManager.playRomanticCoupleGame(mode)
-                }
-                "startCandlelightDateOrLullaby" -> {
-                    val mode = args["mode"]?.jsonPrimitive?.content ?: "date"
-                    com.example.features.ZoyaRomanticFeaturesManager.startCandlelightDateOrLullaby(context, mode)
                 }
                 "setRomanticNickname" -> {
                     val nickname = args["nickname"]?.jsonPrimitive?.content ?: "Jaan"
@@ -188,8 +175,6 @@ class ToolExecutionEngine(private val context: Context) {
                 "cyberSystemRadarAndBooster" -> {
                     val mode = args["mode"]?.jsonPrimitive?.content?.lowercase() ?: "scan"
                     when {
-                        mode.contains("stealth") || mode.contains("blackout") ->
-                            com.example.features.ZoyaCyberPowerManager.activateStealthMode(context)
                         mode.contains("boost") || mode.contains("cool") || mode.contains("clean") ->
                             com.example.features.ZoyaCyberPowerManager.cooldownAndBoostPhone(context)
                         else ->
@@ -234,16 +219,6 @@ class ToolExecutionEngine(private val context: Context) {
                         mode = mode
                     )
                 }
-                "triggerFakeIncomingCall" -> {
-                    val caller = args["callerName"]?.jsonPrimitive?.content ?: "Boss (Urgent)"
-                    val delaySec = args["delaySeconds"]?.jsonPrimitive?.content?.toIntOrNull() ?: 5
-                    com.example.features.ZoyaCyberPowerManager.scheduleFakeIncomingCall(context, caller, delaySec)
-                }
-                "speakWithCyberVoiceFx" -> {
-                    val text = args["text"]?.jsonPrimitive?.content ?: "Hello Boss, I am Zoya Cyber Mode."
-                    val style = (args["fxStyle"] ?: args["style"])?.jsonPrimitive?.content ?: "robot"
-                    com.example.features.ZoyaCyberPowerManager.speakWithCyberVoiceFx(context, text, style)
-                }
                 "convertCurrencyOrMath" -> {
                     val expr = args["expression"]?.jsonPrimitive?.content?.trim().orEmpty()
                     val parsedAmountFromExpr = Regex("([0-9]+(?:\\.[0-9]+)?)").find(expr)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
@@ -259,20 +234,6 @@ class ToolExecutionEngine(private val context: Context) {
                     val action = args["action"]?.jsonPrimitive?.content ?: "read"
                     val text = (args["text"] ?: args["textToCopy"])?.jsonPrimitive?.content ?: ""
                     com.example.features.ZoyaCyberPowerManager.handleClipboardGenie(context, action, text)
-                }
-                "manageSecretVaultAndCapsule" -> {
-                    val action = args["action"]?.jsonPrimitive?.content ?: "read"
-                    val label = (args["label"] ?: args["title"])?.jsonPrimitive?.content ?: "Secret"
-                    val content = (args["content"] ?: args["secretContent"])?.jsonPrimitive?.content ?: ""
-                    if (action.lowercase().contains("save") || content.isNotBlank()) {
-                        com.example.features.ZoyaCyberPowerManager.saveVaultOrCapsuleNote(context, label, content)
-                    } else {
-                        com.example.features.ZoyaCyberPowerManager.getVaultOrCapsuleNotes(context, label)
-                    }
-                }
-                "setHandWaveMagic" -> {
-                    val enabled = args["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
-                    com.example.features.ZoyaCyberPowerManager.setHandWaveMagicMode(context, enabled)
                 }
                 "runZoyaBossBriefing" -> {
                     com.example.features.ZoyaCyberPowerManager.buildZoyaBossBriefing(context)
@@ -315,31 +276,6 @@ class ToolExecutionEngine(private val context: Context) {
                         context = context,
                         actionRaw = action,
                         deviceNameRaw = targetDevice
-                    )
-                }
-                "controlSmartLight" -> {
-                    val action = args["action"]?.jsonPrimitive?.content ?: "color"
-                    val colorName = (args["colorName"] ?: args["color"])?.jsonPrimitive?.content ?: "Blue"
-                    val brightness = (args["brightnessPercent"] ?: args["brightness"])?.jsonPrimitive?.content?.toIntOrNull() ?: 100
-                    val combinedActionOrColor = if (action.equals("off", ignoreCase = true)) "off" else colorName.ifBlank { action }
-                    com.example.features.ZoyaRemoteBluetoothLightManager.controlSmartLight(
-                        context = context,
-                        actionOrColorRaw = combinedActionOrColor,
-                        brightnessPercent = brightness,
-                        showAmbientGlow = true
-                    )
-                }
-                "controlOtherPhoneRemotely" -> {
-                    val contactOrPhone = args["targetPhoneOrContact"]?.jsonPrimitive?.content ?: "last"
-                    val action = args["remoteAction"]?.jsonPrimitive?.content ?: "TORCH_ON"
-                    val param = args["parameter"]?.jsonPrimitive?.content ?: ""
-                    val platform = args["platform"]?.jsonPrimitive?.content ?: "auto"
-                    com.example.features.ZoyaRemoteBluetoothLightManager.sendRemoteCommandToOtherPhone(
-                        context = context,
-                        targetContactRaw = contactOrPhone,
-                        remoteActionRaw = action,
-                        parameterRaw = param,
-                        platformRaw = platform
                     )
                 }
                 "setClapWhistlePhoneFinder" -> {

@@ -3,9 +3,6 @@ package com.example.live
 import android.content.Context
 import android.util.Base64
 import android.util.Log
-import com.example.brain.BrainCategory
-import com.example.brain.BrainMemory
-import com.example.brain.ZoyaBrainRepository
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +14,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -35,7 +31,6 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ZoyaState {
     IDLE,
@@ -47,31 +42,33 @@ enum class ZoyaState {
 /**
  * Ultra-low-latency Gemini Live API (BidiGenerateContent) native-audio WebSocket manager.
  *
- * - Streams 16 kHz, 16-bit mono PCM microphone chunks (20-40 ms) directly to Gemini Live over a
- *   persistent WebSocket connection.
- * - Receives 24 kHz, 16-bit mono PCM audio chunks from Gemini Live and forwards them immediately
- *   to [onAudioOut] for zero-delay streaming playback via AudioTrack.
- * - Uses automatic server-side VAD with short end-of-speech silence (320 ms) and minimal/disabled
- *   thinking (`thinkingBudget = 0`) so replies start immediately.
- * - Supports instant barge-in (`interrupted = true` or local vocal barge-in), clearing playback
- *   immediately and returning to [ZoyaState.LISTENING].
- * - Streams live input and output audio transcriptions so both sides appear in [messages] in real time.
+ * - Warms up and keeps one persistent WebSocket session open across turns; reconnects only if dropped.
+ * - Streams 16 kHz, 16-bit mono PCM microphone chunks (20 ms) directly to Gemini Live with zero batching.
+ * - Receives 24 kHz, 16-bit mono PCM audio chunks and forwards them immediately to [onAudioOut].
+ * - Configures server-side VAD with sensitive start-of-speech (`START_SENSITIVITY_HIGH`) and
+ *   short end-of-speech silence (`silenceDurationMs = 350`, within 300-500 ms).
+ * - Disables model thinking (`thinkingBudget = 0`) and uses a short system instruction asking for brief replies.
  */
 class LiveSessionManager(
     private val context: Context,
     private val toolEngine: ToolExecutionEngine,
     private val onAudioOut: (ByteArray) -> Unit,
     private val onInterrupt: () -> Unit = {},
-    private val isAudioPlaybackBusy: () -> Boolean = { false }
+    private val isAudioPlaybackBusy: () -> Boolean = { false },
+    private val onUserSpeechTranscribed: (String) -> Unit = {}
 ) {
     companion object {
         private const val TAG = "GeminiLiveSession"
         private const val PRIMARY_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
         private const val FALLBACK_LIVE_MODEL = "models/gemini-2.0-flash-live-001"
+        const val VAD_SILENCE_DURATION_MS = 350
     }
 
     private val _zoyaState = MutableStateFlow(ZoyaState.IDLE)
     val zoyaState: StateFlow<ZoyaState> = _zoyaState.asStateFlow()
+
+    private val _isSessionReady = MutableStateFlow(false)
+    val isSessionReady: StateFlow<Boolean> = _isSessionReady.asStateFlow()
 
     private val _emotionalTone = MutableStateFlow(EmotionalTone.NEUTRAL)
     val emotionalTone: StateFlow<EmotionalTone> = _emotionalTone.asStateFlow()
@@ -83,7 +80,7 @@ class LiveSessionManager(
     private val json = Json { ignoreUnknownKeys = true }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
@@ -96,6 +93,9 @@ class LiveSessionManager(
 
     @Volatile
     private var shouldStayConnected = false
+
+    @Volatile
+    private var micStreamingActive = false
 
     @Volatile
     private var isConnecting = false
@@ -118,9 +118,6 @@ class LiveSessionManager(
     private var reconnectJob: Job? = null
     private var setupWatchdogJob: Job? = null
 
-    @Volatile
-    private var cachedSessionMemories: List<BrainMemory> = emptyList()
-
     // Reusable PCM -> byte conversion buffer for 20-40ms chunks (zero per-frame heap allocation)
     private val pcmScratchLock = Any()
     private var pcmByteScratch = ByteArray(2048)
@@ -132,50 +129,77 @@ class LiveSessionManager(
     private var activeUserTranscriptIndex: Int = -1
     private var activeAssistantTranscriptIndex: Int = -1
 
-    private val hasSentInitialGreeting = AtomicBoolean(false)
-
     fun isServerTurnStreaming(): Boolean = isServerTurnStreamingFlag
 
+    fun isConnectionWarmAndReady(): Boolean = webSocket != null && isSetupComplete
+
+    /**
+     * Warms up the Gemini Live WebSocket connection in the background without activating mic state,
+     * so the session handshake is already complete before the user speaks.
+     */
+    fun warmUpSession() {
+        if (destroyed) return
+        shouldStayConnected = true
+        ensureWebSocketConnected()
+    }
+
+    /**
+     * Starts or resumes active voice interaction over the persistent Live API session.
+     * If the session is already warmed up, transitions to [ZoyaState.LISTENING] in 0 ms.
+     */
     fun startSession() {
         if (destroyed) return
         shouldStayConnected = true
+        micStreamingActive = true
+        if (webSocket != null && isSetupComplete) {
+            if (_zoyaState.value == ZoyaState.IDLE) {
+                _zoyaState.value = ZoyaState.LISTENING
+            }
+            return
+        }
+        ensureWebSocketConnected()
+    }
+
+    /**
+     * Pauses microphone streaming while keeping the underlying Live API WebSocket open and warm
+     * between turns/pauses so the next interaction has zero connection latency.
+     */
+    fun pauseMicKeepSessionWarm() {
+        micStreamingActive = false
+        isServerTurnStreamingFlag = false
+        finalizeOpenTranscripts()
+        _zoyaState.value = ZoyaState.IDLE
+    }
+
+    private fun ensureWebSocketConnected() {
+        if (destroyed || !shouldStayConnected) return
         if (webSocket != null || isConnecting) return
 
         val apiKey = VoicePreviewPlayer.resolveApiKey(context)
         if (!VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
             Log.e(TAG, "Missing or invalid Gemini API Key")
-            appendFinalMessage("System: Valid Gemini API key required in Settings.")
+            if (micStreamingActive) {
+                appendFinalMessage("System: Valid Gemini API key required in Settings.")
+            }
             _zoyaState.value = ZoyaState.IDLE
             return
         }
 
         isConnecting = true
         reconnectJob?.cancel()
-
-        scope.launch {
-            cachedSessionMemories = runCatching {
-                withTimeoutOrNull(350L) {
-                    ZoyaBrainRepository(context).getMemoriesOnce()
-                }
-            }.getOrNull() ?: cachedSessionMemories
-
-            if (destroyed || !shouldStayConnected) {
-                isConnecting = false
-                return@launch
-            }
-
-            openWebSocket(
-                apiKey = apiKey,
-                versionPath = activeVersionPath,
-                modelName = activeModelName
-            )
-        }
+        openWebSocket(
+            apiKey = apiKey,
+            versionPath = activeVersionPath,
+            modelName = activeModelName
+        )
     }
 
     fun stopSession() {
         shouldStayConnected = false
+        micStreamingActive = false
         isConnecting = false
         isSetupComplete = false
+        _isSessionReady.value = false
         isServerTurnStreamingFlag = false
         reconnectAttemptCount = 0
         reconnectJob?.cancel()
@@ -194,10 +218,12 @@ class LiveSessionManager(
 
     fun restartSessionWithUpdatedSettings() {
         val wasConnected = shouldStayConnected
-        hasSentInitialGreeting.set(false)
+        val wasMicActive = micStreamingActive
         stopSession()
         if (!destroyed && wasConnected) {
-            startSession()
+            shouldStayConnected = true
+            micStreamingActive = wasMicActive
+            ensureWebSocketConnected()
         }
     }
 
@@ -207,11 +233,17 @@ class LiveSessionManager(
         scope.cancel()
     }
 
+    fun markThinkingIfListening() {
+        if (micStreamingActive && isSetupComplete && _zoyaState.value == ZoyaState.LISTENING) {
+            _zoyaState.value = ZoyaState.THINKING
+        }
+    }
+
     fun interruptCurrentPlayback() {
         isServerTurnStreamingFlag = false
         onInterrupt()
         finalizeOpenTranscripts()
-        if (shouldStayConnected && isSetupComplete) {
+        if (shouldStayConnected && isSetupComplete && micStreamingActive) {
             _zoyaState.value = ZoyaState.LISTENING
         }
     }
@@ -219,17 +251,18 @@ class LiveSessionManager(
     fun onAudioPlaybackDrained() {
         if (!isServerTurnStreamingFlag && shouldStayConnected && isSetupComplete) {
             if (_zoyaState.value == ZoyaState.SPEAKING) {
-                _zoyaState.value = ZoyaState.LISTENING
+                _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
             }
         }
     }
 
     /**
-     * Streams a 20-40ms 16kHz 16-bit mono PCM chunk directly to Gemini Live over the open WebSocket.
+     * Streams a 20-40ms 16kHz 16-bit mono PCM chunk directly to Gemini Live over the open WebSocket
+     * with zero buffering/batching and zero JsonObject allocation overhead.
      */
     fun sendPcm16Chunk(pcmSamples: ShortArray, length: Int) {
+        if (!micStreamingActive || !isSetupComplete || length <= 0) return
         val ws = webSocket ?: return
-        if (!isSetupComplete || length <= 0) return
 
         val byteLen = length * 2
         val base64Audio = synchronized(pcmScratchLock) {
@@ -240,38 +273,18 @@ class LiveSessionManager(
             Base64.encodeToString(pcmByteScratch, 0, byteLen, Base64.NO_WRAP)
         }
 
-        val frameJson = buildJsonObject {
-            putJsonObject("realtimeInput") {
-                putJsonArray("mediaChunks") {
-                    add(
-                        buildJsonObject {
-                            put("mimeType", "audio/pcm;rate=16000")
-                            put("data", base64Audio)
-                        }
-                    )
-                }
-            }
-        }
-        ws.send(frameJson.toString())
+        ws.send(
+            "{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$base64Audio\"}]}}"
+        )
     }
 
     fun sendVideoFrame(jpegBytes: ByteArray) {
         val ws = webSocket ?: return
         if (!isSetupComplete || jpegBytes.isEmpty()) return
         val base64Jpeg = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        val payload = buildJsonObject {
-            putJsonObject("realtimeInput") {
-                putJsonArray("mediaChunks") {
-                    add(
-                        buildJsonObject {
-                            put("mimeType", "image/jpeg")
-                            put("data", base64Jpeg)
-                        }
-                    )
-                }
-            }
-        }
-        ws.send(payload.toString())
+        ws.send(
+            "{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"image/jpeg\",\"data\":\"$base64Jpeg\"}]}}"
+        )
     }
 
     fun sendTextMessage(text: String) {
@@ -334,6 +347,7 @@ class LiveSessionManager(
                 Log.i(TAG, "Gemini Live WebSocket opened ($versionPath / $modelName)")
                 isConnecting = false
                 isSetupComplete = false
+                _isSessionReady.value = false
                 isServerTurnStreamingFlag = false
                 sendSetupConfiguration(webSocket, modelName)
                 armSetupWatchdog(webSocket, apiKey, versionPath, modelName)
@@ -362,6 +376,7 @@ class LiveSessionManager(
                 isConnecting = false
                 val hadCompletedSetup = isSetupComplete
                 isSetupComplete = false
+                _isSessionReady.value = false
                 isServerTurnStreamingFlag = false
                 finalizeOpenTranscripts()
 
@@ -370,7 +385,6 @@ class LiveSessionManager(
                     return
                 }
 
-                // If the initial model was rejected during setup, try fallback model / version immediately
                 if (!hadCompletedSetup && tryNextSetupFallback(apiKey, versionPath, modelName)) {
                     return
                 }
@@ -385,6 +399,7 @@ class LiveSessionManager(
                 isConnecting = false
                 val hadCompletedSetup = isSetupComplete
                 isSetupComplete = false
+                _isSessionReady.value = false
                 isServerTurnStreamingFlag = false
                 finalizeOpenTranscripts()
 
@@ -442,7 +457,7 @@ class LiveSessionManager(
     ) {
         setupWatchdogJob?.cancel()
         setupWatchdogJob = scope.launch {
-            delay(3500L)
+            delay(3200L)
             if (!destroyed && shouldStayConnected && !isSetupComplete && webSocket === expectedSocket) {
                 Log.w(TAG, "Setup timeout on $versionPath/$modelName — advancing fallback")
                 webSocket = null
@@ -460,16 +475,16 @@ class LiveSessionManager(
         val attempt = reconnectAttemptCount.coerceAtMost(5)
         reconnectAttemptCount++
         val delayMs = when (attempt) {
-            0 -> 500L
-            1 -> 1000L
-            2 -> 2000L
-            else -> 3500L
+            0 -> 300L
+            1 -> 700L
+            2 -> 1500L
+            else -> 2800L
         }
         _zoyaState.value = ZoyaState.IDLE
         reconnectJob = scope.launch {
             delay(delayMs)
             if (!destroyed && shouldStayConnected && webSocket == null && !isConnecting) {
-                startSession()
+                ensureWebSocketConnected()
             }
         }
     }
@@ -490,7 +505,7 @@ class LiveSessionManager(
                     putJsonArray("responseModalities") {
                         add("AUDIO")
                     }
-                    put("temperature", 0.7)
+                    put("temperature", 0.6)
                     if (isNativeAudio25) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
@@ -509,8 +524,8 @@ class LiveSessionManager(
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                         put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                        put("prefixPaddingMs", 100)
-                        put("silenceDurationMs", 320)
+                        put("prefixPaddingMs", 80)
+                        put("silenceDurationMs", VAD_SILENCE_DURATION_MS)
                     }
                 }
                 putJsonObject("inputAudioTranscription") {}
@@ -535,35 +550,15 @@ class LiveSessionManager(
     ): String {
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val assistantName = prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
-        val userName = VoiceConfigManager.getSpokenUserName(context)
-
-        val personaLine = when (personality) {
-            ZoyaPersonality.GIRLFRIEND ->
-                "You are $assistantName, the user's affectionate, warm, and natural girlfriend companion."
-            ZoyaPersonality.FRIENDLY ->
-                "You are $assistantName, the user's cheerful, caring, and natural best friend."
-            ZoyaPersonality.PROFESSIONAL ->
-                "You are $assistantName, a fast, crisp, and direct executive voice assistant."
+        val role = when (personality) {
+            ZoyaPersonality.GIRLFRIEND -> "warm, affectionate girlfriend companion"
+            ZoyaPersonality.FRIENDLY -> "cheerful, caring best friend"
+            ZoyaPersonality.PROFESSIONAL -> "crisp, direct voice assistant"
         }
-
-        val notes = cachedSessionMemories
-            .take(5)
-            .map { it.content }
-            .filter { it.isNotBlank() }
-
-        return buildString {
-            appendLine(personaLine)
-            appendLine("Keep every reply brief, natural, and conversational (1-2 short sentences) so responses start fast.")
-            appendLine("Respond in the exact same language the user speaks (Bangla, English, or Hindi). Default preference: ${language.label}.")
-            appendLine("If asked who created you, say 'Jaber Sir' created you.")
-            if (userName.isNotBlank()) {
-                appendLine("User's name is $userName (use rarely, do not repeat in every reply).")
-            }
-            if (notes.isNotEmpty()) {
-                appendLine("Key user context: ${notes.joinToString("; ")}")
-            }
-            appendLine("For opening apps call `openApp`, for closing apps call `closeApp`, and for other device actions call `delegatePhoneTask`.")
-        }.trim()
+        return "You are $assistantName, a $role created by Jaber Sir. " +
+            "Reply in the same language the user speaks (Bangla, English, or Hindi; default ${language.label}). " +
+            "Keep replies very brief and conversational (1 short sentence) for instant response. " +
+            "Use openApp, closeApp, or delegatePhoneTask for device actions."
     }
 
     private fun handleServerMessage(sourceWs: WebSocket, rawJson: String) {
@@ -575,12 +570,10 @@ class LiveSessionManager(
             if (root.containsKey("setupComplete")) {
                 setupWatchdogJob?.cancel()
                 isSetupComplete = true
+                _isSessionReady.value = true
                 reconnectAttemptCount = 0
-                _zoyaState.value = ZoyaState.LISTENING
-                Log.i(TAG, "Gemini Live setupComplete — ready for real-time audio streaming")
-                if (hasSentInitialGreeting.compareAndSet(false, true)) {
-                    sendInitialShortGreetingTrigger(sourceWs)
-                }
+                _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
+                Log.i(TAG, "Gemini Live setupComplete — session warm and ready (micActive=$micStreamingActive)")
                 return
             }
 
@@ -598,7 +591,7 @@ class LiveSessionManager(
                     isServerTurnStreamingFlag = false
                     onInterrupt()
                     finalizeOpenTranscripts()
-                    _zoyaState.value = ZoyaState.LISTENING
+                    _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
                     return
                 }
 
@@ -606,6 +599,7 @@ class LiveSessionManager(
                 serverContent["inputTranscription"]?.jsonObject?.let { inputTrans ->
                     val chunk = inputTrans["text"]?.jsonPrimitive?.content.orEmpty()
                     if (chunk.isNotEmpty()) {
+                        onUserSpeechTranscribed(chunk)
                         appendStreamingTranscript(isUser = true, delta = chunk)
                         val tone = EmotionalContextHandler.detectTone(chunk)
                         if (tone != EmotionalTone.NEUTRAL) {
@@ -649,7 +643,7 @@ class LiveSessionManager(
                     isServerTurnStreamingFlag = false
                     finalizeOpenTranscripts()
                     if (!isAudioPlaybackBusy()) {
-                        _zoyaState.value = ZoyaState.LISTENING
+                        _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
                     }
                 }
             }
@@ -665,28 +659,6 @@ class LiveSessionManager(
         } catch (e: Exception) {
             Log.e(TAG, "Error handling Gemini Live message: ${e.message}")
         }
-    }
-
-    private fun sendInitialShortGreetingTrigger(ws: WebSocket) {
-        val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-        val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-        val prompt = "Greet the user warmly in 1 very short natural sentence in ${language.label} and ask how you can help."
-        val greetingPayload = buildJsonObject {
-            putJsonObject("clientContent") {
-                putJsonArray("turns") {
-                    add(
-                        buildJsonObject {
-                            put("role", "user")
-                            putJsonArray("parts") {
-                                add(buildJsonObject { put("text", prompt) })
-                            }
-                        }
-                    )
-                }
-                put("turnComplete", true)
-            }
-        }
-        ws.send(greetingPayload.toString())
     }
 
     private fun handleToolCalls(sourceWs: WebSocket, functionCalls: List<JsonObject>) {
@@ -745,7 +717,6 @@ class LiveSessionManager(
         synchronized(transcriptLock) {
             val currentList = _messages.value.toMutableList()
             if (isUser) {
-                // If user started speaking, finalize any open assistant transcript first
                 if (activeAssistantTranscriptIndex != -1) {
                     currentAssistantTranscript.clear()
                     activeAssistantTranscriptIndex = -1

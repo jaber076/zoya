@@ -1,26 +1,18 @@
 package com.example.live
 
-import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.sqrt
 
 /**
- * Shared zero-duplication PCM16 / WAV / TTS / Gemini WebSocket helpers for Zoya's voice pipeline.
+ * Shared zero-duplication PCM16 / WAV / Gemini WebSocket helpers for Zoya's voice pipeline.
  */
 object AudioPcmUtils {
-
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun wrapPcmAsWav(
         pcmBytes: ByteArray,
@@ -212,77 +204,5 @@ object AudioPcmUtils {
             .header("Accept", "application/json")
             .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-    }
-
-    /**
-     * Speaks a one-shot announcement and shuts down the temporary TextToSpeech engine
-     * immediately on utterance completion/error (or safety timeout) so binders never leak.
-     */
-    fun speakOneShotTts(
-        context: Context,
-        text: String,
-        locale: Locale,
-        pitch: Float = 1.0f,
-        speechRate: Float = 1.0f,
-        utterancePrefix: String = "zoya_oneshot",
-        onEngineCreated: (TextToSpeech?) -> Unit = {}
-    ) {
-        val appCtx = context.applicationContext
-        mainHandler.post {
-            var engineRef: TextToSpeech? = null
-            val cleanupRunnable = Runnable {
-                runCatching { engineRef?.stop() }
-                runCatching { engineRef?.shutdown() }
-            }
-            engineRef = runCatching {
-                TextToSpeech(appCtx) { status ->
-                    val tts = engineRef ?: return@TextToSpeech
-                    if (status == TextToSpeech.SUCCESS) {
-                        val utteranceId = "${utterancePrefix}_${System.currentTimeMillis()}"
-                        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(id: String?) {}
-                            override fun onDone(id: String?) {
-                                if (id == utteranceId) {
-                                    mainHandler.removeCallbacks(cleanupRunnable)
-                                    mainHandler.post(cleanupRunnable)
-                                }
-                            }
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(id: String?) {
-                                if (id == utteranceId) {
-                                    mainHandler.removeCallbacks(cleanupRunnable)
-                                    mainHandler.post(cleanupRunnable)
-                                }
-                            }
-                            override fun onError(id: String?, errorCode: Int) {
-                                if (id == utteranceId) {
-                                    mainHandler.removeCallbacks(cleanupRunnable)
-                                    mainHandler.post(cleanupRunnable)
-                                }
-                            }
-                        })
-                        tts.language = locale
-                        tts.setPitch(pitch)
-                        val adjustedRate = (speechRate * VoiceConfigManager.getTtsRateMultiplier(appCtx))
-                            .coerceIn(0.75f, 1.45f)
-                        tts.setSpeechRate(adjustedRate)
-                        val spokenText = VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, text)
-                        val res = runCatching {
-                            tts.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                        }.getOrDefault(TextToSpeech.ERROR)
-                        if (res == TextToSpeech.ERROR) {
-                            mainHandler.removeCallbacks(cleanupRunnable)
-                            mainHandler.post(cleanupRunnable)
-                        } else {
-                            mainHandler.postDelayed(cleanupRunnable, 15_000L)
-                        }
-                    } else {
-                        mainHandler.removeCallbacks(cleanupRunnable)
-                        mainHandler.post(cleanupRunnable)
-                    }
-                }
-            }.getOrNull()
-            onEngineCreated(engineRef)
-        }
     }
 }

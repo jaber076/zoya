@@ -111,11 +111,6 @@ object ZoyaSmartFeaturesManager {
         val cleanText = text.trim()
         if (cleanTitle.isEmpty() && cleanText.isEmpty()) return
 
-        // Intercept Phone ⇄ Phone Remote Control commands (#ZOYA-CMD:<PIN>:<ACTION>:<PARAM>)
-        if (!isLatestFromOwner && ZoyaRemoteBluetoothLightManager.onIncomingMessageInspectForRemoteControl(context, cleanTitle, cleanText)) {
-            return
-        }
-
         // Ignore generic ongoing summaries like "Checking for new messages" or "2 messages from 2 chats"
         val lowerCombined = "$cleanTitle $cleanText".lowercase()
         if (lowerCombined.contains("checking for new messages") ||

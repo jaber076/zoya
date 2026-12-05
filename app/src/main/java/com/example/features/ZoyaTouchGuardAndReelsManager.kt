@@ -25,7 +25,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -75,7 +74,6 @@ object ZoyaTouchGuardManager {
     private var baselineAccelMag = 0f
     private var armedGraceUntilMs = 0L
     private var lastTriggerAtMs = 0L
-    private var warningTts: TextToSpeech? = null
     private val isCapturingPhoto = AtomicBoolean(false)
 
     fun syncPreferences(context: Context) {
@@ -204,8 +202,6 @@ object ZoyaTouchGuardManager {
             systemReceiver = null
         }
         unregisterMotionSensor(appCtx)
-        runCatching { warningTts?.shutdown() }
-        warningTts = null
     }
 
     private fun registerMotionSensor(context: Context) {
@@ -278,19 +274,13 @@ object ZoyaTouchGuardManager {
     }
 
     private fun speakTouchGuardWarningViaTts(context: Context, assistantName: String) {
-        runCatching { warningTts?.stop() }
-        runCatching { warningTts?.shutdown() }
-        warningTts = null
-        com.example.live.AudioPcmUtils.speakOneShotTts(
+        com.example.live.VoicePreviewPlayer.speakGuideText(
             context = context,
-            text = "Warning! $assistantName Touch Guard alert! Kisi ne tumhara phone chhua hai. Phone pakadne wale, turant phone rakh do!",
-            locale = Locale("hi", "IN"),
-            pitch = 1.04f,
-            speechRate = 1.08f,
-            utterancePrefix = "touch_guard"
-        ) { engine ->
-            warningTts = engine
-        }
+            cacheKey = "touch_guard_warn_$assistantName",
+            spokenText = "Warning! $assistantName Touch Guard alert! Kisi ne tumhara phone chhua hai. Phone pakadne wale, turant phone rakh do!",
+            onStarted = {},
+            onFinished = {}
+        )
     }
 
     @SuppressLint("MissingPermission")

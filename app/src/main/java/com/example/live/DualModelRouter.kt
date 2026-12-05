@@ -54,9 +54,9 @@ object DualModelRouter {
             "type|lekho|likho|comment|call|dial|ring|torch|flashlight|flash|volume|sound|" +
             "mute|unmute|brightness|alarm|remind|reminder|namaz|prayer|weather|battery|" +
             "scroll|swipe|back|home|recents|screenshot|lock|selfie|photo|camera|find\\s*my\\s*phone|" +
-            "bluetooth|light|bulb|routine|hisab|expense|currency|taka|dollar|clipboard|vault|" +
+            "bluetooth|routine|hisab|expense|currency|taka|dollar|clipboard|" +
             "touch\\s*guard|anti\\s*theft|intruder|auto\\s*reply|screen\\s*share|translate|" +
-            "hug|kiss|shayari|lullaby|date|nickname|jealous|fake\\s*call|radar|boost|stealth|" +
+            "hug|kiss|shayari|nickname|jealous|radar|boost|" +
             "youtube|play\\s*song|pause|resume|next\\s*song|previous\\s*song|website|license|" +
             "ghumao|gomaw|chole\\s*jao|sleep\\s*mode" +
             ")\\b",
@@ -658,29 +658,6 @@ object DualModelRouter {
                 }
             })
             add(buildJsonObject {
-                put("name", "triggerFakeIncomingCall")
-                put("description", "Schedule a fake incoming call screen.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {
-                        putJsonObject("callerName") { put("type", "STRING") }
-                        putJsonObject("delaySeconds") { put("type", "INTEGER") }
-                    }
-                }
-            })
-            add(buildJsonObject {
-                put("name", "speakWithCyberVoiceFx")
-                put("description", "Speak line with voice FX ('robot', 'anime', 'deep_boss', 'alien', 'chipmunk').")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {
-                        putJsonObject("text") { put("type", "STRING") }
-                        putJsonObject("fxStyle") { put("type", "STRING") }
-                    }
-                    putJsonArray("required") { add("text"); add("fxStyle") }
-                }
-            })
-            add(buildJsonObject {
                 put("name", "convertCurrencyOrMath")
                 put("description", "Convert USD, SAR, AED, EUR, GBP, MYR, INR, KWD to BDT Taka.")
                 putJsonObject("parameters") {
@@ -714,29 +691,6 @@ object DualModelRouter {
                 }
             })
             add(buildJsonObject {
-                put("name", "manageSecretVaultAndCapsule")
-                put("description", "Save or read private notes in Secret Voice Vault ('save' or 'read').")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {
-                        putJsonObject("action") { put("type", "STRING") }
-                        putJsonObject("label") { put("type", "STRING") }
-                        putJsonObject("content") { put("type", "STRING") }
-                        putJsonObject("query") { put("type", "STRING") }
-                    }
-                    putJsonArray("required") { add("action") }
-                }
-            })
-            add(buildJsonObject {
-                put("name", "setHandWaveMagic")
-                put("description", "Enable or disable proximity hand-wave torch toggle.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") { putJsonObject("enabled") { put("type", "BOOLEAN") } }
-                    putJsonArray("required") { add("enabled") }
-                }
-            })
-            add(buildJsonObject {
                 put("name", "runZoyaBossBriefing")
                 put("description", "Generate Zoya VIP Boss Welcome Briefing.")
                 putJsonObject("parameters") {
@@ -754,33 +708,6 @@ object DualModelRouter {
                         putJsonObject("deviceName") { put("type", "STRING") }
                     }
                     putJsonArray("required") { add("action") }
-                }
-            })
-            add(buildJsonObject {
-                put("name", "controlSmartLight")
-                put("description", "Control smart Bluetooth RGB light/bulb ('on', 'off', 'color', 'scan').")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {
-                        putJsonObject("action") { put("type", "STRING") }
-                        putJsonObject("colorName") { put("type", "STRING") }
-                        putJsonObject("brightnessPercent") { put("type", "INTEGER") }
-                    }
-                    putJsonArray("required") { add("action") }
-                }
-            })
-            add(buildJsonObject {
-                put("name", "controlOtherPhoneRemotely")
-                put("description", "Control another linked phone via WhatsApp/Messenger/Telegram/SMS command packet.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {
-                        putJsonObject("targetPhoneOrContact") { put("type", "STRING") }
-                        putJsonObject("remoteAction") { put("type", "STRING") }
-                        putJsonObject("parameter") { put("type", "STRING") }
-                        putJsonObject("platform") { put("type", "STRING") }
-                    }
-                    putJsonArray("required") { add("targetPhoneOrContact"); add("remoteAction") }
                 }
             })
             add(buildJsonObject {
@@ -802,17 +729,6 @@ object DualModelRouter {
                 }
             })
             add(buildJsonObject {
-                put("name", "calculateLoveOrAnniversary")
-                put("description", "Calculate couple love match or anniversary days.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {
-                        putJsonObject("partnerName") { put("type", "STRING") }
-                        putJsonObject("anniversaryDate") { put("type", "STRING") }
-                    }
-                }
-            })
-            add(buildJsonObject {
                 put("name", "generateRomanticShayari")
                 put("description", "Generate romantic Bangla/Hindi shayari or love note.")
                 putJsonObject("parameters") {
@@ -822,24 +738,6 @@ object DualModelRouter {
                         putJsonObject("autoType") { put("type", "BOOLEAN") }
                     }
                     putJsonArray("required") { add("style") }
-                }
-            })
-            add(buildJsonObject {
-                put("name", "playRomanticCoupleGame")
-                put("description", "Couple Truth, Dare, or Love Quiz game.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") { putJsonObject("mode") { put("type", "STRING") } }
-                    putJsonArray("required") { add("mode") }
-                }
-            })
-            add(buildJsonObject {
-                put("name", "startCandlelightDateOrLullaby")
-                put("description", "Launch candlelight date mode or soft sleep lullaby.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") { putJsonObject("mode") { put("type", "STRING") } }
-                    putJsonArray("required") { add("mode") }
                 }
             })
             add(buildJsonObject {

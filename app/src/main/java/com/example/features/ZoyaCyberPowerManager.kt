@@ -6,14 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -24,38 +18,22 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
 import android.telecom.TelecomManager
-import android.util.Log
 import android.view.KeyEvent
-import android.widget.Toast
-import com.example.ZoyaForegroundService
 import com.example.accessibility.ZoyaAccessibilityService
 import com.example.screenshare.ZoyaScreenShareManager
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.sqrt
-
-data class FakeIncomingCallUiState(
-    val callerName: String,
-    val callerNumber: String,
-    val isAnswered: Boolean = false
-)
 
 object ZoyaCyberPowerManager {
     private const val TAG = "ZoyaCyberPower"
     private const val PREFS_NAME = "ZoyaPrefs"
     private const val KEY_EXPENSES_JSON = "zoya_expenses_log_json"
-    private const val KEY_VAULT_JSON = "zoya_secret_vault_json"
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -63,134 +41,9 @@ object ZoyaCyberPowerManager {
     val isAntiTheftArmedFlow: StateFlow<Boolean>
         get() = ZoyaTouchGuardManager.isArmedFlow
 
-    // 2. Hand-Wave Proximity Sensor Magic state
-    private val _isHandWaveMagicFlow = MutableStateFlow(false)
-    val isHandWaveMagicFlow: StateFlow<Boolean> = _isHandWaveMagicFlow.asStateFlow()
-    private var proximityListener: SensorEventListener? = null
-    private var lastWaveAtMs = 0L
-    private var handWaveTorchState = false
-
-    // 3. Fake Incoming Call Escape state
-    private val _fakeCallStateFlow = MutableStateFlow<FakeIncomingCallUiState?>(null)
-    val fakeCallStateFlow: StateFlow<FakeIncomingCallUiState?> = _fakeCallStateFlow.asStateFlow()
-    private var activeRingtone: Ringtone? = null
-
-    // 4. Cyber Voice FX TTS instance
-    private var fxTts: TextToSpeech? = null
-
     // --- FEATURE: ANTI-THEFT MOTION & CHARGER GUARD ---
     fun setAntiTheftGuard(context: Context, enabled: Boolean): String {
         return ZoyaTouchGuardManager.setTouchGuardArmed(context, enabled, fromVoice = false)
-    }
-
-    // --- FEATURE: HAND-WAVE PROXIMITY SENSOR MAGIC ---
-    fun setHandWaveMagicMode(context: Context, enabled: Boolean): String {
-        val appCtx = context.applicationContext
-        val sm = appCtx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        if (!enabled) {
-            _isHandWaveMagicFlow.value = false
-            proximityListener?.let { sm?.unregisterListener(it) }
-            proximityListener = null
-            return "Hand-Wave Proximity Gesture Magic turned OFF."
-        }
-        val prox = sm?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-            ?: return "Proximity sensor is not available on this phone."
-
-        _isHandWaveMagicFlow.value = true
-        val maxRange = prox.maximumRange.coerceAtMost(5f)
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent?) {
-                if (event == null || !_isHandWaveMagicFlow.value) return
-                val distance = event.values.firstOrNull() ?: return
-                val isNear = distance < maxRange
-                val now = System.currentTimeMillis()
-                if (isNear && now - lastWaveAtMs > 1100L) {
-                    lastWaveAtMs = now
-                    handWaveTorchState = !handWaveTorchState
-                    try {
-                        val cm = appCtx.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-                        val camId = cm?.cameraIdList?.firstOrNull()
-                        if (camId != null) cm.setTorchMode(camId, handWaveTorchState)
-                    } catch (_: Exception) {}
-                }
-            }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-        }
-        proximityListener = listener
-        sm.registerListener(listener, prox, SensorManager.SENSOR_DELAY_NORMAL)
-        return "Hand-Wave Proximity Sensor Magic ON! Wave your hand over the top of the phone without touching it to toggle the flashlight."
-    }
-
-    // --- FEATURE: ESCAPE FAKE INCOMING CALL GENERATOR ---
-    fun scheduleFakeIncomingCall(
-        context: Context,
-        callerNameRaw: String,
-        delaySeconds: Int
-    ): String {
-        val caller = callerNameRaw.trim().ifEmpty { "Boss (Urgent)" }
-        val safeDelay = delaySeconds.coerceIn(1, 60)
-        val appCtx = context.applicationContext
-
-        mainHandler.postDelayed({
-            _fakeCallStateFlow.value = FakeIncomingCallUiState(
-                callerName = caller,
-                callerNumber = "+880 1711-${(100000..999999).random()}",
-                isAnswered = false
-            )
-            try {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                val ringtone = RingtoneManager.getRingtone(appCtx, uri)
-                activeRingtone = ringtone
-                ringtone?.play()
-            } catch (_: Exception) {}
-        }, safeDelay * 1000L)
-
-        return "Scheduled realistic Fake Incoming Call from '$caller' in $safeDelay second(s)."
-    }
-
-    fun answerFakeIncomingCall() {
-        try {
-            activeRingtone?.stop()
-        } catch (_: Exception) {}
-        activeRingtone = null
-        val cur = _fakeCallStateFlow.value ?: return
-        _fakeCallStateFlow.value = cur.copy(isAnswered = true)
-    }
-
-    fun dismissFakeIncomingCall() {
-        try {
-            activeRingtone?.stop()
-        } catch (_: Exception) {}
-        activeRingtone = null
-        _fakeCallStateFlow.value = null
-    }
-
-    // --- FEATURE: CYBER VOICE FX & MIMICRY ---
-    fun speakWithCyberVoiceFx(context: Context, textToSpeak: String, fxStyleRaw: String): String {
-        val style = fxStyleRaw.trim().lowercase()
-        val (pitch, rate, label) = when {
-            style.contains("robot") || style.contains("cyber") -> Triple(0.55f, 0.88f, "Cyber Robot")
-            style.contains("anime") || style.contains("chipmunk") || style.contains("cute") -> Triple(1.72f, 1.22f, "Cute Anime / Chipmunk")
-            style.contains("boss") || style.contains("deep") || style.contains("monster") -> Triple(0.42f, 0.80f, "Deep Boss")
-            style.contains("alien") -> Triple(1.48f, 0.72f, "Alien")
-            else -> Triple(0.58f, 0.90f, "Cyber Robot")
-        }
-
-        runCatching { fxTts?.stop() }
-        runCatching { fxTts?.shutdown() }
-        fxTts = null
-        com.example.live.AudioPcmUtils.speakOneShotTts(
-            context = context,
-            text = textToSpeak,
-            locale = Locale("bn", "BD"),
-            pitch = pitch,
-            speechRate = rate,
-            utterancePrefix = "fx"
-        ) { engine ->
-            fxTts = engine
-        }
-        return "Playing '$textToSpeak' in $label Voice FX mode (pitch=$pitch, speed=$rate)."
     }
 
     // --- FEATURE: DAILY EXPENSE & HISAB TRACKER ---
@@ -241,53 +94,6 @@ object ZoyaCyberPowerManager {
             }
         }
         return "Hisab Summary — Today's Total: ${todayTotal.toInt()} Taka | All-Time Total: ${allTimeTotal.toInt()} Taka | Recent: ${recentItems.joinToString(", ")}."
-    }
-
-    // --- FEATURE: SECRET VOICE VAULT & TIME CAPSULE DIARY ---
-    fun saveVaultOrCapsuleNote(context: Context, label: String, secretContent: String): String {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val arr = try {
-            JSONArray(prefs.getString(KEY_VAULT_JSON, "[]") ?: "[]")
-        } catch (_: Exception) {
-            JSONArray()
-        }
-        val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-        val obj = JSONObject().apply {
-            put("label", label.trim().ifEmpty { "Note" })
-            put("content", secretContent.trim())
-            put("savedAt", dateStr)
-        }
-        arr.put(obj)
-        prefs.edit().putString(KEY_VAULT_JSON, arr.toString()).apply()
-        return "Saved '$label' securely in Zoya Personal Vault & Time Capsule ($dateStr)."
-    }
-
-    fun getVaultOrCapsuleNotes(context: Context, queryRaw: String = ""): String {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val arr = try {
-            JSONArray(prefs.getString(KEY_VAULT_JSON, "[]") ?: "[]")
-        } catch (_: Exception) {
-            JSONArray()
-        }
-        if (arr.length() == 0) {
-            return "Your Zoya Personal Vault & Time Capsule is currently empty."
-        }
-        val q = queryRaw.trim().lowercase()
-        val matches = mutableListOf<String>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val lbl = obj.optString("label", "")
-            val cnt = obj.optString("content", "")
-            val dt = obj.optString("savedAt", "")
-            if (q.isEmpty() || lbl.lowercase().contains(q) || cnt.lowercase().contains(q)) {
-                matches.add("[$lbl • $dt]: $cnt")
-            }
-        }
-        return if (matches.isEmpty()) {
-            "No matching vault note found for '$queryRaw'."
-        } else {
-            "Vault & Time Capsule Entries:\n" + matches.takeLast(6).joinToString("\n")
-        }
     }
 
     // --- FEATURE: SMART CLIPBOARD & LINK GENIE ---
@@ -432,43 +238,6 @@ object ZoyaCyberPowerManager {
             if (camId != null) cm.setTorchMode(camId, false)
         } catch (_: Exception) {}
         return "Thermal Cooldown & RAM Boost completed: reduced display thermal load to 25% and turned off background drain. ${getCyberSystemReport(context)}"
-    }
-
-    // --- FEATURE: INSTANT STEALTH & PRIVACY SHIELD ---
-    fun activateStealthMode(context: Context): String {
-        try {
-            if (Settings.System.canWrite(context)) {
-                Settings.System.putInt(
-                    context.contentResolver,
-                    Settings.System.SCREEN_BRIGHTNESS_MODE,
-                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
-                )
-                Settings.System.putInt(
-                    context.contentResolver,
-                    Settings.System.SCREEN_BRIGHTNESS,
-                    2 // Near-black screen
-                )
-            }
-        } catch (_: Exception) {}
-
-        try {
-            val ctx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.createAttributionContext("zoya_audio")
-            } else {
-                context
-            }
-            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            am?.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-        } catch (_: Exception) {}
-
-        try {
-            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-            val camId = cm?.cameraIdList?.firstOrNull()
-            if (camId != null) cm.setTorchMode(camId, false)
-        } catch (_: Exception) {}
-
-        ZoyaAccessibilityService.performSystemNavigation("home")
-        return "Stealth Blackout Mode activated: screen dimmed to 1%, media muted, and active apps hidden to Home screen."
     }
 
     // --- FEATURE: VOICE CURRENCY & MATH CALCULATOR ---

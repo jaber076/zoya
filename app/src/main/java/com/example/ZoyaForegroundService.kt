@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -54,13 +55,22 @@ import kotlin.concurrent.thread
 import kotlin.math.ln
 import kotlin.math.sqrt
 
+data class LatencyDebugMetrics(
+    val lastLatencyMs: Long? = null,
+    val lastPostVadMs: Long? = null,
+    val isMeasuring: Boolean = false,
+    val isSessionWarm: Boolean = false
+)
+
 /**
  * Real-time Gemini Live Native Audio Foreground Service:
- * - Captures microphone audio via AudioRecord at 16 kHz, 16-bit PCM mono in 30 ms (480-sample) chunks.
- * - Streams chunks continuously over the open Gemini Live WebSocket.
- * - Plays 24 kHz, 16-bit PCM mono response audio via AudioTrack in MODE_STREAM with a small low-latency buffer
- *   starting immediately on the first received chunk.
- * - Supports instant barge-in (clears playback queue & flushes AudioTrack immediately when user speaks).
+ * - Captures microphone audio via AudioRecord at 16 kHz, 16-bit PCM mono in 20 ms (320-sample) chunks
+ *   using the smallest safe hardware buffer size.
+ * - Streams 20 ms chunks continuously over a single persistent Gemini Live WebSocket without buffering or batching.
+ * - Plays 24 kHz, 16-bit PCM mono response audio via AudioTrack in MODE_STREAM with PERFORMANCE_MODE_LOW_LATENCY
+ *   and the smallest safe buffer size, starting immediately on the first received chunk.
+ * - Warms up the Live API WebSocket connection at app start and keeps it open between turns.
+ * - Measures and logs exact turn latency (end of user speech -> first audio chunk played).
  */
 class ZoyaForegroundService : Service() {
 
@@ -89,11 +99,12 @@ class ZoyaForegroundService : Service() {
     @Volatile
     private var isAudioPlaybackActive = false
 
-    // 16 kHz, 16-bit PCM mono input — 30 ms chunks (480 samples = 960 bytes)
+    // 16 kHz, 16-bit PCM mono input — 20 ms chunks (320 samples = 640 bytes)
     private val inputSampleRate = 16000
-    private val captureChunkSamples = 480 // 30 ms @ 16 kHz
+    private val captureChunkSamples = 320 // 20 ms @ 16 kHz
     private val inChannelConfig = AudioFormat.CHANNEL_IN_MONO
     private val pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+    private val silentChunk20ms = ShortArray(captureChunkSamples)
 
     // 24 kHz, 16-bit PCM mono streaming output
     private val outputSampleRate = 24000
@@ -111,6 +122,25 @@ class ZoyaForegroundService : Service() {
     private val playbackHeadOffset = AtomicLong(0L)
     private var consecutiveBargeInFrames = 0
 
+    // Latency measurement state (End of user speech -> First audio chunk played)
+    private var ambientNoiseFloorRms = 80.0
+    private var consecutiveSpeechOnsetFrames = 0
+
+    @Volatile
+    private var userSpeechInProgress = false
+
+    @Volatile
+    private var awaitingFirstAudioChunk = false
+
+    @Volatile
+    private var lastUserVoiceElapsedMs = 0L
+
+    @Volatile
+    private var speechEndedElapsedMs = 0L
+
+    @Volatile
+    private var vadSilenceConfirmedElapsedMs = 0L
+
     @Volatile
     private var isPausedByUser = false
 
@@ -124,7 +154,6 @@ class ZoyaForegroundService : Service() {
     private var sawSpeakingForPendingSleep = false
 
     private val serviceHandler = Handler(Looper.getMainLooper())
-    private var wakeWordEngine: ZoyaWakeWordEngine? = null
 
     private val enterSleepAfterGoodbyeRunnable = Runnable {
         if (pendingSleepAfterSpeech && !isPausedByUser) {
@@ -132,12 +161,6 @@ class ZoyaForegroundService : Service() {
             sawSpeakingForPendingSleep = false
             playSleepChime()
             pauseZoyaInBackground()
-        }
-    }
-
-    private val startWakeWordRunnable = Runnable {
-        if (isPausedByUser && ZoyaWakeWordEngine.isEnabled(this)) {
-            wakeWordEngine?.startListening()
         }
     }
 
@@ -156,6 +179,8 @@ class ZoyaForegroundService : Service() {
     }
 
     companion object {
+        private const val LATENCY_TAG = "ZoyaLatency"
+        const val ACTION_WARMUP_SESSION = "com.example.action.WARMUP_SESSION"
         const val ACTION_PAUSE_ZOYA = "com.example.action.PAUSE_ZOYA"
         const val ACTION_RESUME_ZOYA = "com.example.action.RESUME_ZOYA"
         const val ACTION_START_SLEEP_MODE = "com.example.action.START_SLEEP_MODE"
@@ -170,6 +195,9 @@ class ZoyaForegroundService : Service() {
 
         private val _audioLevelFlow = MutableStateFlow(0f)
         val audioLevelFlow: StateFlow<Float> = _audioLevelFlow.asStateFlow()
+
+        private val _latencyMetricsFlow = MutableStateFlow(LatencyDebugMetrics())
+        val latencyMetricsFlow: StateFlow<LatencyDebugMetrics> = _latencyMetricsFlow.asStateFlow()
 
         var currentState: ZoyaState = ZoyaState.IDLE
             private set
@@ -272,10 +300,10 @@ class ZoyaForegroundService : Service() {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
         val now = System.currentTimeMillis()
         val elapsedSinceWrite = if (lastPlaybackActivityMs > 0L) now - lastPlaybackActivityMs else Long.MAX_VALUE
-        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 900L) {
+        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 250L) {
             return true
         }
-        return elapsedSinceWrite < 180L
+        return elapsedSinceWrite < 45L
     }
 
     override fun onCreate() {
@@ -296,16 +324,15 @@ class ZoyaForegroundService : Service() {
                 toolEngine = toolEngine,
                 onAudioOut = { pcmBytes -> enqueueResponseAudio(pcmBytes) },
                 onInterrupt = { flushAudioOutputImmediately() },
-                isAudioPlaybackBusy = { isAudioPlaybackBusy() }
-            )
-
-            wakeWordEngine = ZoyaWakeWordEngine(this) { matchedPhrase ->
-                Log.i("ZoyaService", "Wake-word detected: '$matchedPhrase' — waking Zoya!")
-                if (ZoyaLicenseController.isAiCurrentlyAllowed()) {
-                    triggerWakeHapticFeedback()
-                    resumeZoyaInBackground(fromWakeWord = true)
+                isAudioPlaybackBusy = { isAudioPlaybackBusy() },
+                onUserSpeechTranscribed = {
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    if (!awaitingFirstAudioChunk || lastUserVoiceElapsedMs == 0L) {
+                        lastUserVoiceElapsedMs = nowElapsed
+                        awaitingFirstAudioChunk = true
+                    }
                 }
-            }
+            )
 
             createNotificationChannel()
             ZoyaNotificationHelper.ensureUpdatesChannel(this)
@@ -322,6 +349,12 @@ class ZoyaForegroundService : Service() {
                 }
             } else {
                 try { startForeground(FOREGROUND_NOTIFICATION_ID, createNotification()) } catch (_: Exception) {}
+            }
+
+            scope.launch {
+                liveSessionManager.isSessionReady.collect { ready ->
+                    _latencyMetricsFlow.value = _latencyMetricsFlow.value.copy(isSessionWarm = ready)
+                }
             }
 
             scope.launch {
@@ -354,6 +387,9 @@ class ZoyaForegroundService : Service() {
 
             initStreamingAudioTrack()
             ZoyaSmartFeaturesManager.registerBatteryMonitor(this)
+
+            // Warm up the Live API WebSocket connection immediately when the service is created
+            liveSessionManager.warmUpSession()
         } catch (e: Exception) {
             Log.e("ZoyaService", "Error in onCreate", e)
         }
@@ -365,8 +401,8 @@ class ZoyaForegroundService : Service() {
 
     private fun buildLowLatencyAudioTrack(): AudioTrack? {
         val minBuf = AudioTrack.getMinBufferSize(outputSampleRate, outChannelConfig, pcmEncoding)
-        // Small streaming buffer (~100 ms at 24 kHz PCM16 = 4800 bytes) so playback starts on first chunk
-        val smallBuf = if (minBuf > 0) maxOf(minBuf, 4800) else 4800
+        // Use the smallest safe buffer size for 24 kHz PCM16 (~40 ms = 1920 bytes floor)
+        val smallBuf = if (minBuf > 0) maxOf(minBuf, 1920) else 2400
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -390,6 +426,8 @@ class ZoyaForegroundService : Service() {
 
         val track = builder.build()
         return if (track.state == AudioTrack.STATE_INITIALIZED) {
+            track.setVolume(1.0f)
+            track.play()
             track
         } else {
             runCatching { track.release() }
@@ -405,13 +443,13 @@ class ZoyaForegroundService : Service() {
         }
         isAudioPlaybackActive = true
         playbackThread = thread(start = true, name = "ZoyaAudioOut") {
-            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             var hadOutputChunks = false
 
             while (isAudioPlaybackActive && !Thread.currentThread().isInterrupted) {
                 try {
                     val chunk = if (hadOutputChunks) {
-                        audioOutputQueue.poll(20, TimeUnit.MILLISECONDS)
+                        audioOutputQueue.poll(15, TimeUnit.MILLISECONDS)
                     } else {
                         audioOutputQueue.take()
                     }
@@ -439,7 +477,7 @@ class ZoyaForegroundService : Service() {
 
                         if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
                             if (isFirstChunkOfTurn) {
-                                AudioPcmUtils.applyTurnStartSoftFadeIn(chunk, outputSampleRate)
+                                recordFirstAudioChunkPlayedLatency(chunk.size)
                             }
                             _audioLevelFlow.value = AudioPcmUtils.computePcm16BytesLevel(chunk)
                             val written = track.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
@@ -452,14 +490,6 @@ class ZoyaForegroundService : Service() {
                         isWritingAudio = false
                     } else if (hadOutputChunks && !isWritingAudio && audioOutputQueue.isEmpty() && !isAudioPlaybackBusy()) {
                         totalPlaybackFramesWritten.set(0L)
-                        synchronized(audioTrackLock) {
-                            audioTrack?.let { t ->
-                                if (t.state == AudioTrack.STATE_INITIALIZED && t.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                                    t.pause()
-                                    playbackHeadOffset.set(t.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
-                                }
-                            }
-                        }
                         _audioLevelFlow.value = 0f
                         hadOutputChunks = false
                         liveSessionManager.onAudioPlaybackDrained()
@@ -471,6 +501,39 @@ class ZoyaForegroundService : Service() {
                     Log.e("ZoyaService", "AudioTrack playback error: ${e.message}")
                 }
             }
+        }
+    }
+
+    private fun recordFirstAudioChunkPlayedLatency(chunkBytes: Int) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val refEndMs = when {
+            speechEndedElapsedMs > 0L -> speechEndedElapsedMs
+            lastUserVoiceElapsedMs > 0L -> lastUserVoiceElapsedMs
+            else -> 0L
+        }
+        if (refEndMs > 0L && (awaitingFirstAudioChunk || (nowElapsed - refEndMs) in 1L..15_000L)) {
+            val endOfSpeechToFirstAudioMs = (nowElapsed - refEndMs).coerceAtLeast(1L)
+            val postVadMs = if (vadSilenceConfirmedElapsedMs > 0L && nowElapsed >= vadSilenceConfirmedElapsedMs) {
+                (nowElapsed - vadSilenceConfirmedElapsedMs).coerceAtLeast(1L)
+            } else {
+                endOfSpeechToFirstAudioMs
+            }
+            awaitingFirstAudioChunk = false
+            userSpeechInProgress = false
+            speechEndedElapsedMs = 0L
+            vadSilenceConfirmedElapsedMs = 0L
+
+            _latencyMetricsFlow.value = LatencyDebugMetrics(
+                lastLatencyMs = endOfSpeechToFirstAudioMs,
+                lastPostVadMs = postVadMs,
+                isMeasuring = false,
+                isSessionWarm = ::liveSessionManager.isInitialized && liveSessionManager.isConnectionWarmAndReady()
+            )
+            Log.i(
+                LATENCY_TAG,
+                "End-of-speech -> first audio chunk played: ${endOfSpeechToFirstAudioMs} ms " +
+                    "(post-VAD: ${postVadMs} ms, firstChunk=${chunkBytes}B)"
+            )
         }
     }
 
@@ -493,6 +556,7 @@ class ZoyaForegroundService : Service() {
                         runCatching { track.pause() }
                     }
                     runCatching { track.flush() }
+                    runCatching { track.play() }
                     playbackHeadOffset.set(track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
                 }
             }
@@ -500,7 +564,7 @@ class ZoyaForegroundService : Service() {
     }
 
     // =========================================================================
-    // 16 kHz 16-bit PCM Mono Microphone Capture (30 ms / 480-sample chunks)
+    // 16 kHz 16-bit PCM Mono Microphone Capture (20 ms / 320-sample chunks)
     // =========================================================================
 
     private fun startMicrophoneCaptureLoop() {
@@ -517,7 +581,8 @@ class ZoyaForegroundService : Service() {
 
             try {
                 val minBuf = AudioRecord.getMinBufferSize(inputSampleRate, inChannelConfig, pcmEncoding)
-                val bufferBytes = if (minBuf > 0) maxOf(minBuf, captureChunkSamples * 4) else 4096
+                // Smallest safe buffer size for AudioRecord (minBuf, floor 2x 20ms chunk = 1280 bytes)
+                val bufferBytes = if (minBuf > 0) maxOf(minBuf, captureChunkSamples * 2) else 1280
 
                 val ctx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     createAttributionContext("zoya_audio")
@@ -554,7 +619,7 @@ class ZoyaForegroundService : Service() {
 
                 micThread = thread(start = true, name = "ZoyaMicStream") {
                     runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
-                    val chunkBuffer = ShortArray(captureChunkSamples) // 30 ms @ 16 kHz
+                    val chunkBuffer = ShortArray(captureChunkSamples) // 20 ms @ 16 kHz = 320 samples
 
                     while (isRecording && !Thread.currentThread().isInterrupted) {
                         try {
@@ -568,7 +633,7 @@ class ZoyaForegroundService : Service() {
                             if (samplesRead > 0) {
                                 processMicChunk(chunkBuffer, samplesRead)
                             } else if (samplesRead < 0) {
-                                Thread.sleep(20L)
+                                Thread.sleep(10L)
                             }
                         } catch (_: InterruptedException) {
                             break
@@ -613,12 +678,14 @@ class ZoyaForegroundService : Service() {
         val state = liveSessionManager.zoyaState.value
         val speakingOrPlaying = state == ZoyaState.SPEAKING || isAudioPlaybackBusy()
 
-        com.example.features.ZoyaRemoteBluetoothLightManager.processMicFrameForClapAndWhistle(
-            context = this,
-            buffer = chunk,
-            length = length,
-            isSpeakingOrBusy = speakingOrPlaying
-        )
+        if (com.example.features.ZoyaRemoteBluetoothLightManager.clapWhistleEnabledFlow.value) {
+            com.example.features.ZoyaRemoteBluetoothLightManager.processMicFrameForClapAndWhistle(
+                context = this,
+                buffer = chunk,
+                length = length,
+                isSpeakingOrBusy = speakingOrPlaying
+            )
+        }
 
         var sumSq = 0.0
         for (i in 0 until length) {
@@ -627,36 +694,93 @@ class ZoyaForegroundService : Service() {
         }
         val rms = sqrt(sumSq / length.coerceAtLeast(1))
         val normalizedLevel = ((ln(1.0 + rms / 100.0) / ln(1.0 + 5500.0 / 100.0)).toFloat()).coerceIn(0f, 1f)
+        val nowElapsed = SystemClock.elapsedRealtime()
 
         if (speakingOrPlaying) {
-            // Instant local barge-in detection: if user speaks while assistant is talking,
-            // stop playback immediately, clear the audio queue, and stream the user's speech
-            val bargeInThreshold = if (isHeadsetConnected()) 650.0 else 2800.0
+            // Instant local barge-in detection: 2 consecutive 20ms frames (40ms) of user speech stops playback
+            val bargeInThreshold = if (isHeadsetConnected()) 550.0 else 2400.0
             if (rms >= bargeInThreshold) {
                 consecutiveBargeInFrames++
-                if (consecutiveBargeInFrames >= 3) {
+                if (consecutiveBargeInFrames >= 2) {
                     consecutiveBargeInFrames = 0
                     flushAudioOutputImmediately()
                     liveSessionManager.interruptCurrentPlayback()
+                    userSpeechInProgress = true
+                    awaitingFirstAudioChunk = true
+                    lastUserVoiceElapsedMs = nowElapsed
+                    speechEndedElapsedMs = 0L
+                    vadSilenceConfirmedElapsedMs = 0L
                     _audioLevelFlow.value = normalizedLevel
                     liveSessionManager.sendPcm16Chunk(chunk, length)
+                    return
                 }
             } else {
                 consecutiveBargeInFrames = 0
             }
-            // Also stream to server when headset is used so server-side VAD can detect barge-in
+            // Keep streaming 20ms chunks continuously so server VAD clock never stalls
             if (isHeadsetConnected()) {
                 liveSessionManager.sendPcm16Chunk(chunk, length)
+            } else {
+                liveSessionManager.sendPcm16Chunk(silentChunk20ms, captureChunkSamples)
             }
             return
         }
 
         consecutiveBargeInFrames = 0
+
+        // Sensitive start-of-speech and 350ms end-of-speech timing tracking
+        val startThreshold = maxOf(155.0, ambientNoiseFloorRms * 2.05)
+        val holdThreshold = maxOf(115.0, ambientNoiseFloorRms * 1.50)
+        val isVoiceFrame = if (userSpeechInProgress) rms >= holdThreshold else rms >= startThreshold
+
+        if (isVoiceFrame) {
+            consecutiveSpeechOnsetFrames++
+            if (userSpeechInProgress || consecutiveSpeechOnsetFrames >= 1) {
+                if (!userSpeechInProgress) {
+                    userSpeechInProgress = true
+                    awaitingFirstAudioChunk = true
+                    speechEndedElapsedMs = 0L
+                    vadSilenceConfirmedElapsedMs = 0L
+                    _latencyMetricsFlow.value = _latencyMetricsFlow.value.copy(isMeasuring = false)
+                }
+                lastUserVoiceElapsedMs = nowElapsed
+            }
+        } else {
+            consecutiveSpeechOnsetFrames = 0
+            if (!userSpeechInProgress) {
+                if (rms < ambientNoiseFloorRms) {
+                    ambientNoiseFloorRms = (ambientNoiseFloorRms * 0.88 + rms * 0.12).coerceIn(45.0, 320.0)
+                } else if (rms < startThreshold) {
+                    ambientNoiseFloorRms = (ambientNoiseFloorRms * 0.985 + rms * 0.015).coerceIn(45.0, 320.0)
+                }
+            } else {
+                val silenceElapsedMs = nowElapsed - lastUserVoiceElapsedMs
+                if (silenceElapsedMs >= LiveSessionManager.VAD_SILENCE_DURATION_MS) {
+                    userSpeechInProgress = false
+                    speechEndedElapsedMs = lastUserVoiceElapsedMs
+                    vadSilenceConfirmedElapsedMs = nowElapsed
+                    liveSessionManager.markThinkingIfListening()
+                    _latencyMetricsFlow.value = _latencyMetricsFlow.value.copy(isMeasuring = true)
+                    Log.i(
+                        LATENCY_TAG,
+                        "End-of-speech silence reached (${silenceElapsedMs} ms). Waiting for first audio chunk..."
+                    )
+                }
+            }
+        }
+
         if (state == ZoyaState.LISTENING) {
             _audioLevelFlow.value = normalizedLevel
         }
-        // Stream 30 ms PCM chunk continuously to Gemini Live WebSocket
-        liveSessionManager.sendPcm16Chunk(chunk, length)
+
+        // Stream 20 ms PCM chunk continuously to Gemini Live WebSocket without buffering or batching.
+        // During post-speech silence, send clean digital zeros when rms is below the idle noise floor
+        // so server-side VAD detects end-of-speech promptly at 350 ms without room-hiss delay.
+        if (!userSpeechInProgress && (nowElapsed - lastUserVoiceElapsedMs) > 100L && rms < holdThreshold) {
+            liveSessionManager.sendPcm16Chunk(silentChunk20ms, captureChunkSamples)
+        } else {
+            liveSessionManager.sendPcm16Chunk(chunk, length)
+        }
     }
 
     private fun stopMicrophoneOnly() {
@@ -667,7 +791,7 @@ class ZoyaForegroundService : Service() {
         if (threadRef != null && threadRef != Thread.currentThread()) {
             runCatching {
                 threadRef.interrupt()
-                threadRef.join(150L)
+                threadRef.join(120L)
             }
         }
         runCatching { noiseSuppressor?.release() }
@@ -681,7 +805,7 @@ class ZoyaForegroundService : Service() {
     }
 
     // =========================================================================
-    // Service Lifecycle, Sleep/Wake-Word & Notification Controls
+    // Service Lifecycle, Warm-Up & Notification Controls
     // =========================================================================
 
     fun promoteToMediaProjectionForeground() {
@@ -710,6 +834,7 @@ class ZoyaForegroundService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_WARMUP_SESSION,
             ACTION_PAUSE_ZOYA,
             ACTION_START_SLEEP_MODE -> {
                 wasStoppedByUser = false
@@ -751,35 +876,9 @@ class ZoyaForegroundService : Service() {
         return START_STICKY
     }
 
-    private fun triggerWakeHapticFeedback() {
-        try {
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-            if (vibrator != null && vibrator.hasVibrator()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(45L)
-                }
-            }
-        } catch (_: Exception) {}
-    }
-
+    @Suppress("UNUSED_PARAMETER")
     fun onSleepWakeWordPreferenceChanged(enabled: Boolean) {
-        if (isPausedByUser) {
-            serviceHandler.removeCallbacks(startWakeWordRunnable)
-            if (enabled) {
-                serviceHandler.postDelayed(startWakeWordRunnable, 180L)
-            } else {
-                wakeWordEngine?.stopListening()
-            }
-            updateForegroundNotification()
-        }
+        updateForegroundNotification()
     }
 
     private fun playWakeUpChime() {
@@ -787,12 +886,12 @@ class ZoyaForegroundService : Service() {
             threadName = "ZoyaWakeChime",
             firstFreqHz = 784.0,
             secondFreqHz = 1046.5,
-            durationSec = 0.175f,
+            durationSec = 0.14f,
             splitRatio = 0.44f,
-            attackSec = 0.008,
-            decayRate = 3.6,
-            harmonicMix = 0.22,
-            amplitude = 13500.0
+            attackSec = 0.006,
+            decayRate = 3.8,
+            harmonicMix = 0.20,
+            amplitude = 12500.0
         )
     }
 
@@ -801,12 +900,12 @@ class ZoyaForegroundService : Service() {
             threadName = "ZoyaSleepChime",
             firstFreqHz = 1046.5,
             secondFreqHz = 784.0,
-            durationSec = 0.165f,
+            durationSec = 0.14f,
             splitRatio = 0.46f,
-            attackSec = 0.010,
+            attackSec = 0.008,
             decayRate = 3.8,
             harmonicMix = 0.15,
-            amplitude = 11000.0
+            amplitude = 10500.0
         )
     }
 
@@ -869,7 +968,7 @@ class ZoyaForegroundService : Service() {
 
                 track.write(pcm, 0, pcm.size)
                 track.play()
-                Thread.sleep((durationSec * 1000L).toLong() + 30L)
+                Thread.sleep((durationSec * 1000L).toLong() + 25L)
             } catch (_: Exception) {
             } finally {
                 runCatching { track?.stop() }
@@ -893,13 +992,17 @@ class ZoyaForegroundService : Service() {
         serviceHandler.postDelayed(enterSleepAfterGoodbyeRunnable, maxWaitMs)
     }
 
+    /**
+     * Pauses microphone capture while keeping the single Live API WebSocket session open and warm.
+     */
     fun pauseZoyaInBackground() {
         val hadActiveMic = isRecording || audioRecord != null
         pendingSleepAfterSpeech = false
         sawSpeakingForPendingSleep = false
+        userSpeechInProgress = false
+        awaitingFirstAudioChunk = false
         serviceHandler.removeCallbacks(enterSleepAfterGoodbyeRunnable)
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
-        serviceHandler.removeCallbacks(startWakeWordRunnable)
         isPausedByUser = true
         _isPausedFlow.value = true
         _audioLevelFlow.value = 0f
@@ -909,14 +1012,12 @@ class ZoyaForegroundService : Service() {
         }
         flushAudioOutputImmediately()
         if (::liveSessionManager.isInitialized) {
-            liveSessionManager.stopSession()
+            // Keep the Live API WebSocket session open and warm; only pause mic streaming
+            liveSessionManager.pauseMicKeepSessionWarm()
+            liveSessionManager.warmUpSession()
         }
         abandonVoiceAudioFocus()
         updateForegroundNotification()
-        if (ZoyaWakeWordEngine.isEnabled(this)) {
-            val delayMs = if (hadActiveMic) 260L else 100L
-            serviceHandler.postDelayed(startWakeWordRunnable, delayMs)
-        }
     }
 
     fun resumeZoyaInBackground(fromWakeWord: Boolean = false) {
@@ -928,20 +1029,16 @@ class ZoyaForegroundService : Service() {
         sawSpeakingForPendingSleep = false
         serviceHandler.removeCallbacks(enterSleepAfterGoodbyeRunnable)
         if (!isPausedByUser && isRecording && currentState != ZoyaState.IDLE) return
-        serviceHandler.removeCallbacks(startWakeWordRunnable)
         serviceHandler.removeCallbacks(startLiveAudioAfterWakeRunnable)
         val wasSleeping = isPausedByUser
-        val wasWakeListening = ZoyaWakeWordEngine.isListeningFlow.value
-        wakeWordEngine?.stopListeningSync()
         isPausedByUser = false
         _isPausedFlow.value = false
         updateForegroundNotification()
-        if (wasSleeping || fromWakeWord || wasWakeListening) {
+        if (wasSleeping || fromWakeWord) {
             playWakeUpChime()
-            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 160L)
-        } else {
-            startLiveAudioAfterWakeRunnable.run()
         }
+        // Start mic & transition warm Live API session immediately (0 ms delay)
+        startLiveAudioAfterWakeRunnable.run()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -955,6 +1052,11 @@ class ZoyaForegroundService : Service() {
             if (isPausedByUser) {
                 resumeZoyaInBackground()
             }
+            lastUserVoiceElapsedMs = SystemClock.elapsedRealtime()
+            speechEndedElapsedMs = lastUserVoiceElapsedMs
+            vadSilenceConfirmedElapsedMs = lastUserVoiceElapsedMs
+            awaitingFirstAudioChunk = true
+            _latencyMetricsFlow.value = _latencyMetricsFlow.value.copy(isMeasuring = true)
             liveSessionManager.sendTextMessage(text)
         }
     }
@@ -984,7 +1086,7 @@ class ZoyaForegroundService : Service() {
     }
 
     fun refreshSession() {
-        if (::liveSessionManager.isInitialized && !isPausedByUser) {
+        if (::liveSessionManager.isInitialized) {
             liveSessionManager.restartSessionWithUpdatedSettings()
         }
     }
@@ -992,8 +1094,6 @@ class ZoyaForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         serviceHandler.removeCallbacksAndMessages(null)
-        wakeWordEngine?.destroy()
-        wakeWordEngine = null
         activeService = null
         ZoyaSmartFeaturesManager.unregisterBatteryMonitor(this)
         com.example.features.ZoyaTouchGuardManager.unregisterSystemReceiver(this)
@@ -1010,6 +1110,7 @@ class ZoyaForegroundService : Service() {
         currentState = ZoyaState.IDLE
         _stateFlow.value = ZoyaState.IDLE
         _audioLevelFlow.value = 0f
+        _latencyMetricsFlow.value = LatencyDebugMetrics()
         ZoyaOverlayManager.updateState(ZoyaState.IDLE)
         onStateChange?.invoke(currentState)
         audioOutputQueue.clear()
@@ -1019,7 +1120,7 @@ class ZoyaForegroundService : Service() {
         if (outThread != null) {
             runCatching {
                 outThread.interrupt()
-                outThread.join(150L)
+                outThread.join(120L)
             }
         }
         abandonVoiceAudioFocus()
@@ -1090,14 +1191,9 @@ class ZoyaForegroundService : Service() {
 
         val assistantName = getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
             .getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
-        val wakeWordEnabled = ZoyaWakeWordEngine.isEnabled(this)
         val title = assistantName
         val subtitle = if (isPausedByUser) {
-            if (wakeWordEnabled) {
-                "$assistantName ghumacche \uD83D\uDE34 — 'Hey $assistantName', 'Hey Zoya' ba 'Hey Arohi' bole jagao"
-            } else {
-                "$assistantName ghumacche \uD83D\uDE34 — Chalu korte niche 'Chalu koro' tap koro"
-            }
+            "$assistantName Standby (Session Warm) — Tap 'Chalu koro' for instant voice"
         } else {
             when (currentState) {
                 ZoyaState.LISTENING -> "$assistantName jege ache • Listening... (Ghumate 'Ghumao' tap koro)"

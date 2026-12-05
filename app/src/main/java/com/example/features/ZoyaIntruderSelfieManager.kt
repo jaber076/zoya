@@ -28,7 +28,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.MediaStore
-import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -100,7 +99,6 @@ object ZoyaIntruderSelfieManager {
     val lastEventStatusFlow: StateFlow<String?> = _lastEventStatusFlow.asStateFlow()
 
     private var systemReceiver: BroadcastReceiver? = null
-    private var alertTts: TextToSpeech? = null
     private val isCapturingPhoto = AtomicBoolean(false)
 
     @Volatile
@@ -229,8 +227,6 @@ object ZoyaIntruderSelfieManager {
             runCatching { appCtx.unregisterReceiver(it) }
             systemReceiver = null
         }
-        runCatching { alertTts?.shutdown() }
-        alertTts = null
     }
 
     fun onPasswordFailedAttempt(context: Context, sourceLabel: String = "Wrong PIN / Password") {
@@ -752,18 +748,12 @@ object ZoyaIntruderSelfieManager {
         } else {
             "Boss! Keu $attemptCount bar bhul password diyechilo. Intruder Vault-e chobi save ache."
         }
-        runCatching { alertTts?.stop() }
-        runCatching { alertTts?.shutdown() }
-        alertTts = null
-        com.example.live.AudioPcmUtils.speakOneShotTts(
+        com.example.live.VoicePreviewPlayer.speakGuideText(
             context = context,
-            text = msg,
-            locale = Locale("bn", "BD"),
-            pitch = 1.03f,
-            speechRate = 1.04f,
-            utterancePrefix = "intruder_unlock"
-        ) { engine ->
-            alertTts = engine
-        }
+            cacheKey = "intruder_unlock_$attemptCount",
+            spokenText = msg,
+            onStarted = {},
+            onFinished = {}
+        )
     }
 }

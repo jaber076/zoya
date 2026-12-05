@@ -131,13 +131,6 @@ private val allZoyaFeaturesList = listOf(
         icon = Icons.Rounded.Bedtime
     ),
     ZoyaFeatureCommandItem(
-        title = "Virtual Coffee & Candlelight Date Mode",
-        category = "Romantic",
-        howToSayCommand = "Zoya, cholo candlelight date-e jai",
-        description = "স্ক্রিনে রোমান্টিক ক্যান্ডেল-লাইট গ্লো জ্বলে উঠবে এবং Zoya আপনার সাথে কফি ডেটে বসে রোমান্টিক আড্ডা দেবে।",
-        icon = Icons.Rounded.Favorite
-    ),
-    ZoyaFeatureCommandItem(
         title = "Instant Shayari & Flirty Love Letter Writer",
         category = "Romantic",
         howToSayCommand = "Zoya, ekta romantic shayari bolo / chat box-e love message lekho",
@@ -145,24 +138,10 @@ private val allZoyaFeaturesList = listOf(
         icon = Icons.Rounded.AutoAwesome
     ),
     ZoyaFeatureCommandItem(
-        title = "Love Calculator & Couple Anniversary Tracker",
-        category = "Romantic",
-        howToSayCommand = "Zoya, amader love percentage koto? / Amader special date save koro",
-        description = "আপনাদের ভালোবাসার পার্সেন্টেজ ও স্পেশাল ডেট বা অ্যানিভার্সারির কত দিন হলো তা হিসাব রাখবে।",
-        icon = Icons.Rounded.CalendarToday
-    ),
-    ZoyaFeatureCommandItem(
-        title = "Couple Truth-or-Dare & Romantic Quiz Game",
-        category = "Romantic",
-        howToSayCommand = "Zoya, cholo romantic Truth or Dare game kheli",
-        description = "অবসর সময়ে আপনার সাথে দুষ্টু-মিষ্টি রোমান্টিক Truth or Dare এবং Couple Love Quiz খেলবে।",
-        icon = Icons.Rounded.Favorite
-    ),
-    ZoyaFeatureCommandItem(
         title = "Custom Cute Nickname (Jaan / Shona / Kolija)",
         category = "Romantic",
         howToSayCommand = "Zoya, ekhon theke amake Jaan / Shona / Kolija bole dakba",
-        description = "আপনার পছন্দের যেকোনো আদরের নামে (Jaan, Shona, Babu, Kolija) Zoya আপনাকে প্রতিটা কথায় ডাকবে।",
+        description = "আপনার পছন্দের যেকোনো আদরের নামে (Jaan, Shona, Babu, Kolija) Zoya আপনাকে আদর করে ডাকবে।",
         icon = Icons.Rounded.Favorite
     ),
     ZoyaFeatureCommandItem(
@@ -211,38 +190,10 @@ private val allZoyaFeaturesList = listOf(
         isProRequired = false
     ),
     ZoyaFeatureCommandItem(
-        title = "Escape Fake Incoming Call Generator",
-        category = "Cyber & Power",
-        howToSayCommand = "Zoya, 5 second por Boss Office theke ekta fake call dao",
-        description = "আড্ডা বা মিটিং থেকে বের হতে আসল রিংটোন ও ফুল-স্ক্রিন কলার আইডিসহ ফেইক ইনকামিং কল নিয়ে আসবে।",
-        icon = Icons.Rounded.Call
-    ),
-    ZoyaFeatureCommandItem(
-        title = "Hand-Wave Proximity Sensor Magic",
-        category = "Cyber & Power",
-        howToSayCommand = "Zoya, hand wave magic mode on koro",
-        description = "ফোন না ছুঁয়ে শুধু স্ক্রিনের ওপর দিয়ে হাত নাড়লেই (Wave) ম্যাজিকের মতো ফ্ল্যাশলাইট জ্বলবে ও নিভবে!",
-        icon = Icons.Rounded.FlashlightOn
-    ),
-    ZoyaFeatureCommandItem(
         title = "Cyber System Radar & Thermal Booster",
         category = "Cyber & Power",
         howToSayCommand = "Zoya, phone-er cyber system report dao / phone boost koro",
         description = "ফোনের RAM, Storage, CPU তাপমাত্রা, ব্যাটারি ভোল্টেজ ও Wi-Fi স্পিড স্ক্যান করবে এবং ফোন ঠান্ডা ও ফাস্ট করবে।",
-        icon = Icons.Rounded.GraphicEq
-    ),
-    ZoyaFeatureCommandItem(
-        title = "Instant Stealth Blackout Mode",
-        category = "Cyber & Power",
-        howToSayCommand = "Zoya, stealth blackout mode on koro",
-        description = "১ সেকেন্ডে স্ক্রিন ব্রাইটনেস ১%, মিডিয়া মিউট ও ফ্ল্যাশ অফ করে পুরো ফোন ডার্ক সিক্রেট মোডে নিয়ে যাবে।",
-        icon = Icons.Rounded.Bedtime
-    ),
-    ZoyaFeatureCommandItem(
-        title = "Cyber Voice FX & DJ Mimicry Mode",
-        category = "Cyber & Power",
-        howToSayCommand = "Zoya, Robot / Anime / Deep Boss voice-e kotha bolo",
-        description = "রোবট, কিউট অ্যানিমে, ডিপ বস বা এলিয়েন গলায় ডায়লগ ও মিমিক্রি করে শোনাবে।",
         icon = Icons.Rounded.GraphicEq
     ),
     ZoyaFeatureCommandItem(
@@ -258,13 +209,6 @@ private val allZoyaFeaturesList = listOf(
         howToSayCommand = "Zoya Bachao! / Zoya Emergency SOS",
         description = "বিপদে পড়লে সাথে সাথে বিপদ সাইরেন, ফ্ল্যাশলাইট স্ট্রোব ও ইমার্জেন্সি কন্টাক্টে সাহায্য চেয়ে মেসেজ/কল রেডি করবে।",
         icon = Icons.Rounded.NotificationsActive
-    ),
-    ZoyaFeatureCommandItem(
-        title = "Secret Voice Vault & Time Capsule Diary",
-        category = "Cyber & Power",
-        howToSayCommand = "Zoya, amar secret vault-e WiFi password save rakho",
-        description = "আপনার গোপন পাসওয়ার্ড, পার্সোনাল ডায়েরি বা টাইম ক্যাপসুল মেমোরি সিক্রেট ভল্টে সেভ রাখবে।",
-        icon = Icons.Rounded.Key
     ),
 
     // 3. MOBILE CONTROL & AUTOMATION
