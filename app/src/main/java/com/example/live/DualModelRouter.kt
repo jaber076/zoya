@@ -915,7 +915,7 @@ object DualModelRouter {
         return hasChainConnector && hasSecondaryVerb
     }
 
-    private suspend fun tryFastSingleStepAppOpenOrClose(
+    internal suspend fun tryFastSingleStepAppOpenOrClose(
         cleanTask: String,
         toolEngine: ToolExecutionEngine
     ): String? {

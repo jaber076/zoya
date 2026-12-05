@@ -973,7 +973,8 @@ fun ZoyaScreen(
                                     triggerUpdateCheck()
                                 }
                             },
-                            availableUpdateTag = availableUpdateTag
+                            availableUpdateTag = availableUpdateTag,
+                            onToggleVoiceSession = { handleCenterMicTap() }
                         )
 
                         ZoyaTab.SCAN -> ZoyaVisionTabContent(
@@ -1620,7 +1621,8 @@ private fun HomeTabContent(
     onOpenMenu: () -> Unit,
     onOpenPersonal: () -> Unit = {},
     onCheckUpdates: () -> Unit,
-    availableUpdateTag: String?
+    availableUpdateTag: String?,
+    onToggleVoiceSession: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val localPrefs = remember(context) {
@@ -1900,6 +1902,120 @@ private fun HomeTabContent(
                 isPaused = isZoyaPaused,
                 audioLevelProvider = audioLevelProvider
             )
+        }
+
+        // Gemini Live Voice Control + State Indicator + Live Transcript of Both Sides
+        val liveMessages by ZoyaForegroundService.messages.collectAsState()
+        val recentTranscriptTurns = remember(liveMessages) {
+            liveMessages.filter { it.startsWith("You:") || it.startsWith("Zoya:") }.takeLast(4)
+        }
+        val isSessionActive = serviceStarted && !isZoyaPaused && zoyaState != ZoyaState.IDLE
+        val stateLabelText = when {
+            isZoyaPaused -> "Sleeping"
+            !serviceStarted || zoyaState == ZoyaState.IDLE -> "Idle • Tap Mic to Start"
+            zoyaState == ZoyaState.LISTENING -> "Listening..."
+            zoyaState == ZoyaState.THINKING -> "Thinking..."
+            zoyaState == ZoyaState.SPEAKING -> "Speaking..."
+            else -> "Ready"
+        }
+
+        Surface(
+            color = ObsidianSurfaceVariant.copy(alpha = 0.86f),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, stateAccent.copy(alpha = 0.42f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+                .testTag("gemini_live_session_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(stateAccent)
+                        )
+                        Text(
+                            text = stateLabelText,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PearlWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Surface(
+                        color = if (isSessionActive) CrimsonSoft.copy(alpha = 0.20f) else SkyGlowPrimary.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSessionActive) CrimsonSoft.copy(alpha = 0.55f) else SkyGlowLight.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onToggleVoiceSession)
+                            .testTag("live_mic_toggle_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSessionActive) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                contentDescription = if (isSessionActive) "Stop Voice Session" else "Start Voice Session",
+                                tint = if (isSessionActive) CrimsonSoft else SkyGlowLight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isSessionActive) "Stop" else "Start Mic",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PearlWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Live Transcript of Both Sides (User & Zoya)
+                if (recentTranscriptTurns.isEmpty()) {
+                    Text(
+                        text = "Live transcript will appear here as you and Zoya speak...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SilverMuted.copy(alpha = 0.85f)
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        recentTranscriptTurns.forEach { turnLine ->
+                            val isUserLine = turnLine.startsWith("You:")
+                            Text(
+                                text = turnLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isUserLine) SkyGlowLight else EmeraldGlow,
+                                fontWeight = if (isUserLine) FontWeight.Medium else FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Lower Luxury Dynamic Bento Section (Pro Key directly above Aaj + 3 Live Cards + Prompt Capsule)

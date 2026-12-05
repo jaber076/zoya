@@ -9,13 +9,13 @@ enum class ListeningPatienceMode(
     val silenceMs: Long,
     val proSilenceMs: Long
 ) {
-    FULL_CONTEXT("full_context", "Full Context", 920L, 760L),
-    BALANCED("balanced", "Balanced", 720L, 600L),
-    FAST("fast", "Fast Reply", 520L, 430L);
+    FULL_CONTEXT("full_context", "Full Context", 680L, 560L),
+    BALANCED("balanced", "Balanced", 540L, 460L),
+    FAST("fast", "Fast Reply", 440L, 380L);
 
     companion object {
         fun fromKey(key: String?): ListeningPatienceMode {
-            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: FULL_CONTEXT
+            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: FAST
         }
     }
 }
@@ -111,7 +111,7 @@ object VoiceConfigManager {
     fun getListeningPatience(context: Context): ListeningPatienceMode {
         val raw = context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_LISTENING_PATIENCE, ListeningPatienceMode.FULL_CONTEXT.key)
+            .getString(KEY_LISTENING_PATIENCE, ListeningPatienceMode.FAST.key)
         return ListeningPatienceMode.fromKey(raw)
     }
 
