@@ -82,28 +82,46 @@ import androidx.compose.ui.window.Dialog
 import com.example.BuildConfig
 import com.example.R
 import com.example.update.UpdateCheckResult
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.ui.theme.AmberWarm
+import com.example.ui.theme.AuroraTeal
+import com.example.ui.theme.AuroraViolet
 import com.example.ui.theme.CardBottomShade
 import com.example.ui.theme.CardTopHighlight
+import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CrimsonSoft
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.DockSurface
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.PearlWhite
+import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.SilverMuted
 import com.example.ui.theme.SkyGlowLight
+import com.example.ui.theme.SkyGlowPrimary
 
 private data class DrawerMenuItemData(
+    val id: String,
     val title: String,
+    val subtitle: String,
     val section: String,
     val icon: ImageVector,
+    val accent: Color,
     val badge: String? = null,
     val showIndicatorDot: Boolean = false,
     val dotColor: Color = AmberWarm,
-    val isProBadge: Boolean = false,
-    val isLocked: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -136,45 +154,60 @@ fun ZoyaSettingsDrawer(
     val allItems = remember(availableUpdateTag, hasUnreadNotifications, isFreeTrial) {
         listOf(
             DrawerMenuItemData(
+                id = "personal",
                 title = "Personal",
-                section = "TOP",
+                subtitle = "Profile & vibe",
+                section = "BENTO",
                 icon = Icons.Rounded.Person,
+                accent = RoseSilk,
                 onClick = {
                     onDismiss()
                     onOpenPersonal()
                 }
             ),
             DrawerMenuItemData(
-                title = "Voice engine",
-                section = "TOP",
+                id = "voice_engine",
+                title = "Voice Engine",
+                subtitle = "Live acoustic",
+                section = "BENTO",
                 icon = Icons.Rounded.GraphicEq,
+                accent = SkyGlowLight,
                 onClick = {
                     onDismiss()
                     onOpenVoiceEngine()
                 }
             ),
             DrawerMenuItemData(
+                id = "skills",
                 title = "Skills",
-                section = "TOP",
+                subtitle = "Power commands",
+                section = "BENTO",
                 icon = Icons.Rounded.Bolt,
+                accent = AuroraViolet,
                 onClick = {
                     onDismiss()
                     onOpenAllFeaturesGuide()
                 }
             ),
             DrawerMenuItemData(
-                title = "All Permissions",
-                section = "TOP",
+                id = "permissions",
+                title = "Permissions",
+                subtitle = "Device access",
+                section = "BENTO",
                 icon = Icons.Rounded.Tune,
+                accent = AuroraTeal,
                 onClick = {
                     onDismiss()
                     onOpenAllPermissions()
                 }
             ),
             DrawerMenuItemData(
+                id = "accessibility",
                 title = "Accessibility",
-                section = "TOP",
+                subtitle = "Auto-tap & screen service",
+                section = "SYSTEM",
                 icon = Icons.Rounded.AccessibilityNew,
+                accent = SkyGlowLight,
                 onClick = {
                     onDismiss()
                     val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
@@ -184,54 +217,48 @@ fun ZoyaSettingsDrawer(
                 }
             ),
             DrawerMenuItemData(
+                id = "settings",
                 title = "Settings",
+                subtitle = "Orb, wake word & controls",
                 section = "SYSTEM",
                 icon = Icons.Rounded.Settings,
+                accent = AuroraViolet,
                 onClick = {
                     onDismiss()
                     onOpenSettings()
                 }
             ),
             DrawerMenuItemData(
-                title = "Zoya ke rules",
-                section = "SYSTEM",
-                icon = Icons.Rounded.VerifiedUser,
-                onClick = {
-                    onDismiss()
-                    onOpenRules()
-                }
-            ),
-            DrawerMenuItemData(
+                id = "api_key",
                 title = "API Key",
+                subtitle = "Gemini neural link key",
                 section = "SYSTEM",
                 icon = Icons.Rounded.Key,
+                accent = ChampagneGold,
                 onClick = {
                     onDismiss()
                     onOpenApiKey()
                 }
             ),
             DrawerMenuItemData(
-                title = "Privacy Policy",
-                section = "AUR",
-                icon = Icons.Rounded.Lock,
+                id = "rules",
+                title = "Zoya ke rules",
+                subtitle = "Voice etiquette & guide",
+                section = "SYSTEM",
+                icon = Icons.Rounded.VerifiedUser,
+                accent = EmeraldGlow,
                 onClick = {
                     onDismiss()
-                    showPrivacyDialog = true
+                    onOpenRules()
                 }
             ),
             DrawerMenuItemData(
-                title = "About",
-                section = "AUR",
-                icon = Icons.Rounded.Info,
-                onClick = {
-                    onDismiss()
-                    onOpenAbout()
-                }
-            ),
-            DrawerMenuItemData(
+                id = "upgrade",
                 title = "Upgrade",
-                section = "AUR",
+                subtitle = if (availableUpdateTag != null) "Ready to install" else "Check latest build",
+                section = "CONCIERGE",
                 icon = Icons.Rounded.Star,
+                accent = AmberWarm,
                 badge = availableUpdateTag,
                 showIndicatorDot = availableUpdateTag != null,
                 dotColor = AmberWarm,
@@ -241,14 +268,41 @@ fun ZoyaSettingsDrawer(
                 }
             ),
             DrawerMenuItemData(
+                id = "notifications",
                 title = "Notifications",
-                section = "AUR",
+                subtitle = if (hasUnreadNotifications) "New alerts waiting" else "Updates & alerts",
+                section = "CONCIERGE",
                 icon = Icons.Rounded.NotificationsNone,
+                accent = SkyGlowLight,
                 showIndicatorDot = hasUnreadNotifications,
                 dotColor = SkyGlowLight,
                 onClick = {
                     onDismiss()
                     onOpenNotifications()
+                }
+            ),
+            DrawerMenuItemData(
+                id = "privacy",
+                title = "Privacy Policy",
+                subtitle = "On-device memory safety",
+                section = "FOOTER",
+                icon = Icons.Rounded.Lock,
+                accent = AuroraTeal,
+                onClick = {
+                    onDismiss()
+                    showPrivacyDialog = true
+                }
+            ),
+            DrawerMenuItemData(
+                id = "about",
+                title = "About",
+                subtitle = "v${BuildConfig.VERSION_NAME} • Jaber Sir",
+                section = "FOOTER",
+                icon = Icons.Rounded.Info,
+                accent = ChampagneGold,
+                onClick = {
+                    onDismiss()
+                    onOpenAbout()
                 }
             )
         )
@@ -256,11 +310,17 @@ fun ZoyaSettingsDrawer(
 
     val filteredItems = remember(searchQuery, allItems) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) allItems else allItems.filter { it.title.lowercase().contains(q) }
+        if (q.isEmpty()) {
+            allItems
+        } else {
+            allItems.filter {
+                it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Scrim
+        // Deep Obsidian Velvet Scrim
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(),
@@ -269,7 +329,7 @@ fun ZoyaSettingsDrawer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.58f))
+                    .background(Color(0xFF02040B).copy(alpha = 0.72f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -278,27 +338,51 @@ fun ZoyaSettingsDrawer(
             )
         }
 
-        // Slide-out Left Panel matching reference UI
+        // Right-Anchored Luxury Atelier Command Panel (anchored to the 3-dot trigger)
         AnimatedVisibility(
             visible = visible,
-            enter = slideInHorizontally(initialOffsetX = { -it }),
-            exit = slideOutHorizontally(targetOffsetX = { -it })
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) + fadeIn(),
+            exit = slideOutHorizontally(
+                targetOffsetX = { it },
+                animationSpec = spring(stiffness = Spring.StiffnessMedium)
+            ) + fadeOut()
         ) {
+            val panelShape = RoundedCornerShape(topStart = 34.dp, bottomStart = 34.dp)
             Surface(
-                shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                shape = panelShape,
                 color = Color.Transparent,
                 border = BorderStroke(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(Color.Transparent, PearlWhite.copy(alpha = 0.14f))
+                    1.1.dp,
+                    Brush.verticalGradient(
+                        listOf(
+                            ChampagneGold.copy(alpha = 0.34f),
+                            SkyGlowLight.copy(alpha = 0.16f),
+                            AuroraViolet.copy(alpha = 0.12f),
+                            PearlWhite.copy(alpha = 0.05f)
+                        )
                     )
                 ),
                 modifier = Modifier
-                    .width(296.dp)
+                    .fillMaxWidth(0.88f)
+                    .widthIn(max = 348.dp)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+                    .shadow(28.dp, panelShape, ambientColor = Color.Black, spotColor = SkyGlowPrimary)
+                    .clip(panelShape)
                     .background(
-                        Brush.verticalGradient(listOf(ObsidianSurface, ObsidianDeep))
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF0E152B),
+                                ObsidianSurface,
+                                ObsidianDeep
+                            )
+                        )
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -306,153 +390,280 @@ fun ZoyaSettingsDrawer(
                         onClick = {}
                     )
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    // Drawer Brand Header
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, PearlWhite.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.zoya_brand_logo),
-                                contentDescription = "Zoya Logo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Zoya",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = PearlWhite
-                            )
-                            Text(
-                                text = "by Jaber Sir",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SilverMuted
-                            )
-                        }
-                        ProBadgePill(
-                            isLocked = isFreeTrial,
-                            compact = true,
-                            modifier = Modifier.testTag("drawer_subscription_status_badge")
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Celestial Aurora & Subtle Geometric Hairline Canvas
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    ChampagneGold.copy(alpha = 0.11f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.18f, size.height * 0.06f),
+                                radius = size.width * 0.72f
+                            ),
+                            center = Offset(size.width * 0.18f, size.height * 0.06f),
+                            radius = size.width * 0.72f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    SkyGlowPrimary.copy(alpha = 0.12f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.92f, size.height * 0.38f),
+                                radius = size.width * 0.65f
+                            ),
+                            center = Offset(size.width * 0.92f, size.height * 0.38f),
+                            radius = size.width * 0.65f
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    AuroraViolet.copy(alpha = 0.10f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.25f, size.height * 0.90f),
+                                radius = size.width * 0.58f
+                            ),
+                            center = Offset(size.width * 0.25f, size.height * 0.90f),
+                            radius = size.width * 0.58f
+                        )
+                        drawCircle(
+                            color = PearlWhite.copy(alpha = 0.035f),
+                            radius = size.width * 0.55f,
+                            center = Offset(size.width * 0.95f, size.height * 0.08f),
+                            style = Stroke(width = 1.2f)
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Search Bar ("Settings me dhundo")
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = ObsidianDeep.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.10f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search settings",
-                                tint = SilverMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = "Settings me dhundo",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = SilverMuted.copy(alpha = 0.8f)
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = PearlWhite),
-                                    cursorBrush = SolidColor(SkyGlowLight),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Clear search",
-                                        tint = SilverMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Scrollable Categorized Tactile Pills matching screenshot
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
                     ) {
-                        val topItems = filteredItems.filter { it.section == "TOP" }
-                        topItems.forEach { item ->
-                            DrawerPillItem(item = item)
-                        }
+                        // Atelier Brand Header Card
+                        AtelierDrawerHeader(
+                            isFreeTrial = isFreeTrial,
+                            onDismiss = onDismiss
+                        )
 
-                        val systemItems = filteredItems.filter { it.section == "SYSTEM" }
-                        if (systemItems.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            DrawerSectionHeader("SYSTEM")
-                            systemItems.forEach { item ->
-                                DrawerPillItem(item = item)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Sleek Frosted Search Capsule
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = ObsidianDeep.copy(alpha = 0.64f),
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        ChampagneGold.copy(alpha = 0.22f),
+                                        PearlWhite.copy(alpha = 0.08f)
+                                    )
+                                )
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search settings",
+                                    tint = ChampagneGold.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Settings me dhundo...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SilverMuted.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = PearlWhite),
+                                        cursorBrush = SolidColor(ChampagneGold),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("drawer_search_input")
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear search",
+                                            tint = SilverMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        val moreItems = filteredItems.filter { it.section == "AUR" }
-                        if (moreItems.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            DrawerSectionHeader("AUR")
-                            moreItems.forEach { item ->
-                                DrawerPillItem(item = item)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Scrollable Atelier Command Content
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            if (searchQuery.isNotBlank()) {
+                                if (filteredItems.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = ObsidianElevated.copy(alpha = 0.36f),
+                                        border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.08f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(22.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = "No search match",
+                                                tint = SilverMuted,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                            Text(
+                                                text = "Kuch nahi mila",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = PearlWhite
+                                            )
+                                            Text(
+                                                text = "Alag keyword try karo, jaise Voice, API, ya Rules.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = SilverMuted,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    DrawerAtelierSectionTitle(
+                                        title = "SEARCH RESULTS",
+                                        accent = SkyGlowLight
+                                    )
+                                    AtelierGroupedRail(items = filteredItems)
+                                }
+                            } else {
+                                // 1. Quick-Studio 2x2 Bento Grid
+                                val bentoItems = allItems.filter { it.section == "BENTO" }
+                                DrawerAtelierSectionTitle(
+                                    title = "STUDIO ESSENTIALS",
+                                    accent = ChampagneGold
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    bentoItems.chunked(2).forEach { rowPair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            rowPair.forEach { item ->
+                                                AtelierBentoTile(
+                                                    item = item,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (rowPair.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 2. Unified Frosted Glass System Rail
+                                val systemItems = allItems.filter { it.section == "SYSTEM" }
+                                DrawerAtelierSectionTitle(
+                                    title = "CORE & SYSTEM",
+                                    accent = SkyGlowLight
+                                )
+                                AtelierGroupedRail(items = systemItems)
+
+                                // 3. Highlight Concierge Cards (Upgrade + Notifications)
+                                val conciergeItems = allItems.filter { it.section == "CONCIERGE" }
+                                DrawerAtelierSectionTitle(
+                                    title = "CONCIERGE",
+                                    accent = EmeraldGlow
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    conciergeItems.forEach { item ->
+                                        AtelierHighlightCard(item = item)
+                                    }
+                                }
+
+                                // 4. Dual Architectural Footer Strip (Privacy + About)
+                                val footerItems = allItems.filter { it.section == "FOOTER" }
+                                if (footerItems.size >= 2) {
+                                    AtelierDualActionBar(
+                                        leftItem = footerItems[0],
+                                        rightItem = footerItems[1]
+                                    )
+                                }
                             }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Metallic Hairline Atelier Footer
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = ChampagneGold.copy(alpha = 0.16f)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = ChampagneGold.copy(alpha = 0.10f),
+                                border = BorderStroke(0.8.dp, ChampagneGold.copy(alpha = 0.30f))
+                            ) {
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    ),
+                                    color = ChampagneGold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = "Crafted by Jaber Sir",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    letterSpacing = 0.4.sp
+                                ),
+                                color = SilverMuted.copy(alpha = 0.84f)
+                            )
                         }
                     }
-
-                    // Footer matching screenshot ("v1.2 • Jaber Sir")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}  •  Jaber Sir",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SilverMuted.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
                 }
             }
         }
@@ -464,105 +675,563 @@ fun ZoyaSettingsDrawer(
 }
 
 @Composable
-private fun DrawerSectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelSmall.copy(
-            letterSpacing = 1.4.sp,
-            fontWeight = FontWeight.SemiBold
+private fun AtelierDrawerHeader(
+    isFreeTrial: Boolean,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = Color.Transparent,
+        border = BorderStroke(
+            1.dp,
+            Brush.horizontalGradient(
+                listOf(
+                    ChampagneGold.copy(alpha = 0.32f),
+                    PearlWhite.copy(alpha = 0.10f)
+                )
+            )
         ),
-        color = SilverMuted.copy(alpha = 0.85f),
-        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-    )
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        ObsidianElevated.copy(alpha = 0.86f),
+                        CardBottomShade.copy(alpha = 0.92f)
+                    )
+                )
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                ChampagneGold.copy(alpha = 0.25f),
+                                SkyGlowPrimary.copy(alpha = 0.20f)
+                            )
+                        )
+                    )
+                    .border(1.2.dp, ChampagneGold.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .padding(2.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.zoya_brand_logo),
+                    contentDescription = "Zoya Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Zoya",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = DisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 24.sp
+                        ),
+                        color = PearlWhite
+                    )
+                    ProBadgePill(
+                        isLocked = isFreeTrial,
+                        compact = true,
+                        modifier = Modifier.testTag("drawer_subscription_status_badge")
+                    )
+                }
+                Text(
+                    text = "ATELIER • JABER SIR",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 1.6.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp
+                    ),
+                    color = ChampagneGold.copy(alpha = 0.88f)
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = ObsidianDeep.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .size(48.dp)
+                    .minimumInteractiveComponentSize()
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("drawer_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close menu",
+                        tint = PearlWhite.copy(alpha = 0.90f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun DrawerPillItem(item: DrawerMenuItemData) {
-    val borderBrush = if (item.isProBadge && item.isLocked) {
-        Brush.horizontalGradient(
-            listOf(AmberWarm.copy(alpha = 0.55f), AmberWarm.copy(alpha = 0.22f))
+private fun DrawerAtelierSectionTitle(title: String, accent: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(horizontal = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 14.dp, height = 2.dp)
+                .clip(RoundedCornerShape(50))
+                .background(accent.copy(alpha = 0.85f))
         )
-    } else {
-        Brush.verticalGradient(
-            listOf(PearlWhite.copy(alpha = 0.14f), PearlWhite.copy(alpha = 0.03f))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall.copy(
+                letterSpacing = 1.8.sp,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.5.sp
+            ),
+            color = SilverMuted.copy(alpha = 0.92f)
         )
     }
+}
 
+@Composable
+private fun AtelierBentoTile(
+    item: DrawerMenuItemData,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(22.dp)
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = shape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, borderBrush),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    item.accent.copy(alpha = 0.36f),
+                    PearlWhite.copy(alpha = 0.06f)
+                )
+            )
+        ),
+        modifier = modifier
+            .height(94.dp)
             .minimumInteractiveComponentSize()
-            .shadow(4.dp, RoundedCornerShape(50), ambientColor = ObsidianDeep, spotColor = ObsidianDeep)
-            .clip(RoundedCornerShape(50))
+            .clip(shape)
             .background(
-                Brush.verticalGradient(listOf(CardTopHighlight, CardBottomShade)),
-                RoundedCornerShape(50)
+                Brush.linearGradient(
+                    listOf(
+                        item.accent.copy(alpha = 0.14f),
+                        CardTopHighlight.copy(alpha = 0.92f),
+                        CardBottomShade
+                    )
+                ),
+                shape
             )
             .clickable(onClick = item.onClick)
+            .testTag("drawer_item_${item.id}")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Icon(
-                imageVector = if (item.isProBadge && item.isLocked) Icons.Rounded.Lock else item.icon,
-                contentDescription = item.title,
-                tint = if (item.isProBadge && item.isLocked) AmberWarm else SkyGlowLight,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                color = PearlWhite,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (item.isProBadge) {
-                ProBadgePill(
-                    isLocked = item.isLocked,
-                    compact = true,
-                    modifier = Modifier.testTag("drawer_pro_feature_badge")
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Subtle top-right corner specular gleam
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(item.accent.copy(alpha = 0.22f), Color.Transparent),
+                        center = Offset(size.width * 0.92f, size.height * 0.12f),
+                        radius = size.width * 0.45f
+                    ),
+                    center = Offset(size.width * 0.92f, size.height * 0.12f),
+                    radius = size.width * 0.45f
                 )
-            } else if (!item.badge.isNullOrBlank()) {
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 13.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        color = EmeraldGlow.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(item.accent.copy(alpha = 0.18f))
+                            .border(0.9.dp, item.accent.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = item.badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldGlow,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.title,
+                            tint = item.accent,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    if (item.showIndicatorDot) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(item.accent.copy(alpha = 0.65f))
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        ),
+                        color = PearlWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = SilverMuted.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AtelierGroupedRail(items: List<DrawerMenuItemData>) {
+    val shape = RoundedCornerShape(24.dp)
+    Surface(
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(
+            1.dp,
+            Brush.verticalGradient(
+                listOf(
+                    PearlWhite.copy(alpha = 0.15f),
+                    PearlWhite.copy(alpha = 0.04f)
+                )
+            )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        CardTopHighlight.copy(alpha = 0.78f),
+                        CardBottomShade.copy(alpha = 0.94f)
+                    )
+                )
+            )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            items.forEachIndexed { idx, item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = item.onClick)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("drawer_item_${item.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(item.accent.copy(alpha = 0.14f))
+                            .border(0.8.dp, item.accent.copy(alpha = 0.36f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.title,
+                            tint = item.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp
+                            ),
+                            color = PearlWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = item.subtitle,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                            color = SilverMuted.copy(alpha = 0.80f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (!item.badge.isNullOrBlank()) {
+                        Surface(
+                            color = EmeraldGlow.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = item.badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldGlow,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    } else if (item.showIndicatorDot) {
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(item.dotColor)
                         )
                     }
+
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = SilverMuted.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
-            } else if (item.showIndicatorDot) {
+
+                if (idx < items.lastIndex) {
+                    HorizontalDivider(
+                        thickness = 0.7.dp,
+                        color = PearlWhite.copy(alpha = 0.07f),
+                        modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AtelierHighlightCard(item: DrawerMenuItemData) {
+    val hasAlert = item.showIndicatorDot || !item.badge.isNullOrBlank()
+    val shape = RoundedCornerShape(20.dp)
+    Surface(
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(
+            1.dp,
+            if (hasAlert) {
+                Brush.horizontalGradient(
+                    listOf(
+                        item.accent.copy(alpha = 0.55f),
+                        PearlWhite.copy(alpha = 0.10f)
+                    )
+                )
+            } else {
+                Brush.horizontalGradient(
+                    listOf(
+                        PearlWhite.copy(alpha = 0.14f),
+                        PearlWhite.copy(alpha = 0.04f)
+                    )
+                )
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        item.accent.copy(alpha = if (hasAlert) 0.18f else 0.09f),
+                        CardTopHighlight.copy(alpha = 0.85f),
+                        CardBottomShade
+                    )
+                ),
+                shape
+            )
+            .clickable(onClick = item.onClick)
+            .testTag("drawer_item_${item.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(item.accent.copy(alpha = 0.18f))
+                    .border(1.dp, item.accent.copy(alpha = 0.48f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = item.title,
+                    tint = item.accent,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    ),
+                    color = PearlWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = SilverMuted.copy(alpha = 0.86f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (!item.badge.isNullOrBlank()) {
+                Surface(
+                    color = EmeraldGlow.copy(alpha = 0.20f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = item.badge,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = EmeraldGlow,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (item.showIndicatorDot) {
                 Box(
                     modifier = Modifier
                         .size(9.dp)
                         .clip(CircleShape)
                         .background(item.dotColor)
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = SilverMuted.copy(alpha = 0.70f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AtelierDualActionBar(
+    leftItem: DrawerMenuItemData,
+    rightItem: DrawerMenuItemData
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = shape,
+        color = ObsidianSurfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.10f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = leftItem.onClick)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .testTag("drawer_item_${leftItem.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = leftItem.icon,
+                    contentDescription = leftItem.title,
+                    tint = leftItem.accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = leftItem.title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                    color = PearlWhite.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            VerticalDivider(
+                thickness = 0.8.dp,
+                color = PearlWhite.copy(alpha = 0.12f),
+                modifier = Modifier.padding(vertical = 10.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = rightItem.onClick)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .testTag("drawer_item_${rightItem.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = rightItem.icon,
+                    contentDescription = rightItem.title,
+                    tint = rightItem.accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = rightItem.title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                    color = PearlWhite.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
