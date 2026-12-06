@@ -9,13 +9,13 @@ enum class ListeningPatienceMode(
     val silenceMs: Long,
     val proSilenceMs: Long
 ) {
-    FULL_CONTEXT("full_context", "Full Context", 520L, 440L),
-    BALANCED("balanced", "Balanced", 360L, 300L),
-    FAST("fast", "Fast Reply", 240L, 200L);
+    FULL_CONTEXT("full_context", "Full Context", 680L, 600L),
+    BALANCED("balanced", "Balanced", 500L, 450L),
+    FAST("fast", "Fast Reply", 420L, 380L);
 
     companion object {
         fun fromKey(key: String?): ListeningPatienceMode {
-            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: FAST
+            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: BALANCED
         }
     }
 }
@@ -111,7 +111,7 @@ object VoiceConfigManager {
     fun getListeningPatience(context: Context): ListeningPatienceMode {
         val raw = context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_LISTENING_PATIENCE, ListeningPatienceMode.FAST.key)
+            .getString(KEY_LISTENING_PATIENCE, ListeningPatienceMode.BALANCED.key)
         return ListeningPatienceMode.fromKey(raw)
     }
 
@@ -129,7 +129,9 @@ object VoiceConfigManager {
     }
 
     fun isEndOfSpeechLowSensitivity(context: Context): Boolean {
-        return getListeningPatience(context) == ListeningPatienceMode.FULL_CONTEXT
+        // END_SENSITIVITY_LOW prevents Gemini Live from chopping off the user mid-sentence on brief breaths,
+        // while silenceDurationMs still triggers prompt responses right after the sentence finishes.
+        return true
     }
 
     fun isAntiInterruptShieldEnabled(context: Context): Boolean {

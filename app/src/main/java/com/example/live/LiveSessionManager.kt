@@ -64,6 +64,12 @@ class LiveSessionManager(
         private const val TAG = "GeminiLiveSession"
         private const val PRIMARY_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
         private const val FALLBACK_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
+
+        @Volatile
+        private var cachedWorkingModelName: String = PRIMARY_LIVE_MODEL
+
+        @Volatile
+        private var cachedWorkingVersionPath: String = "v1beta"
     }
 
     private val _zoyaState = MutableStateFlow(ZoyaState.IDLE)
@@ -113,10 +119,10 @@ class LiveSessionManager(
     private var isServerTurnStreamingFlag = false
 
     @Volatile
-    private var activeModelName = PRIMARY_LIVE_MODEL
+    private var activeModelName = cachedWorkingModelName
 
     @Volatile
-    private var activeVersionPath = "v1beta"
+    private var activeVersionPath = cachedWorkingVersionPath
 
     @Volatile
     private var reconnectAttemptCount = 0
@@ -477,27 +483,30 @@ class LiveSessionManager(
         failedModel: String
     ): Boolean {
         if (!shouldStayConnected || destroyed) return false
-        return when {
-            failedModel == PRIMARY_LIVE_MODEL && failedVersion == "v1beta" -> {
-                isConnecting = true
-                openWebSocket(apiKey, "v1alpha", PRIMARY_LIVE_MODEL)
-                true
-            }
-            failedModel == PRIMARY_LIVE_MODEL && failedVersion == "v1alpha" -> {
-                isConnecting = true
-                openWebSocket(apiKey, "v1beta", FALLBACK_LIVE_MODEL)
-                true
-            }
-            failedModel == FALLBACK_LIVE_MODEL && failedVersion == "v1beta" -> {
-                isConnecting = true
-                openWebSocket(apiKey, "v1alpha", FALLBACK_LIVE_MODEL)
-                true
-            }
-            else -> {
-                activeModelName = PRIMARY_LIVE_MODEL
-                activeVersionPath = "v1beta"
-                false
-            }
+        val candidates = listOf(
+            "v1beta" to PRIMARY_LIVE_MODEL,
+            "v1alpha" to PRIMARY_LIVE_MODEL,
+            "v1beta" to FALLBACK_LIVE_MODEL,
+            "v1alpha" to FALLBACK_LIVE_MODEL
+        )
+        val currentIdx = candidates.indexOfFirst { it.first == failedVersion && it.second == failedModel }
+        val nextIdx = currentIdx + 1
+        return if (currentIdx >= 0 && nextIdx in candidates.indices) {
+            val (nextVer, nextModel) = candidates[nextIdx]
+            isConnecting = true
+            openWebSocket(apiKey, nextVer, nextModel)
+            true
+        } else if (failedModel == FALLBACK_LIVE_MODEL && cachedWorkingModelName == FALLBACK_LIVE_MODEL) {
+            // If we started from cached FALLBACK_LIVE_MODEL and it failed, try PRIMARY_LIVE_MODEL once
+            cachedWorkingModelName = PRIMARY_LIVE_MODEL
+            cachedWorkingVersionPath = "v1beta"
+            isConnecting = true
+            openWebSocket(apiKey, "v1beta", PRIMARY_LIVE_MODEL)
+            true
+        } else {
+            activeModelName = cachedWorkingModelName
+            activeVersionPath = cachedWorkingVersionPath
+            false
         }
     }
 
@@ -548,9 +557,12 @@ class LiveSessionManager(
         val selectedVoice = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
             ?: prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" }
             ?: "Aoede"
-        val isNativeAudio25 = modelName.contains("2.5")
+        val supportsThinkingConfig = modelName.contains("2.5") ||
+            modelName.contains("3.1") ||
+            modelName.contains("native-audio") ||
+            modelName.contains("live-preview")
 
-        val silenceMs = VoiceConfigManager.getSilenceWindowMs(context, personality).toInt().coerceIn(180, 750)
+        val silenceMs = VoiceConfigManager.getSilenceWindowMs(context, personality).toInt().coerceIn(380, 850)
         val endSensitivity = if (VoiceConfigManager.isEndOfSpeechLowSensitivity(context)) {
             "END_SENSITIVITY_LOW"
         } else {
@@ -567,7 +579,7 @@ class LiveSessionManager(
                         add("AUDIO")
                     }
                     put("temperature", 0.68)
-                    if (isNativeAudio25) {
+                    if (supportsThinkingConfig) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
                         }
@@ -585,7 +597,7 @@ class LiveSessionManager(
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                         put("endOfSpeechSensitivity", endSensitivity)
-                        put("prefixPaddingMs", 60)
+                        put("prefixPaddingMs", 120)
                         put("silenceDurationMs", silenceMs)
                     }
                 }
@@ -715,8 +727,10 @@ class LiveSessionManager(
                 isSetupComplete = true
                 _isSessionReady.value = true
                 reconnectAttemptCount = 0
+                cachedWorkingModelName = activeModelName
+                cachedWorkingVersionPath = activeVersionPath
                 _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
-                Log.i(TAG, "Gemini Live setupComplete (micActive=$micStreamingActive)")
+                Log.i(TAG, "Gemini Live setupComplete ($activeVersionPath/$activeModelName, micActive=$micStreamingActive)")
                 if (micStreamingActive && !hasSentInitialGreeting) {
                     hasSentInitialGreeting = true
                     sendInitialShortGreetingTrigger(sourceWs)

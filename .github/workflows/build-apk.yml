@@ -135,9 +135,10 @@ jobs:
           generate_release_notes: false
           body: |
             Zoya ${{ steps.app_version.outputs.tag }} Update
-            • Faster Voice Engine & Smart Contact Lookup: Quicker voice responses with English-first & Bengali fallback contact/notification matching (no wrong name substitutions)
-            • Upgraded Zoya Chat (Gemini 3.5 & Live Fallback): Slower 120 FPS character fade-in typewriter, dynamic content-sized chat bubbles, cute status header & stylish Clear Chat option
-            • 120 FPS 3-Dot Atelier Drawer: Butter-smooth GPU open/close, swipe-to-dismiss, spring-press tiles & smooth sub-screen transitions
-            • Redesigned Zoya Update & Atelier Popups: Animated orbital update card, frosted status panel & gradient action pills
+            • Natural Voice Turn-Taking & Instant Reply: Fixed mid-sentence Thinking cutoffs with smart inter-word pause tolerance & zero thinking-delay across all Gemini Live voice models
+            • Human-Style WhatsApp AI Auto-Reply: Introduces itself as Zoya (your personal AI assistant with your saved name) when asked "Tumi ke?", answers all other messages naturally like a real human without robotic filler replies, and batches rapid burst messages cleanly
+            • Faster Voice Engine & Smart Contact Lookup: English-first & Bengali fallback contact/notification matching with zero wrong name substitutions
+            • Upgraded Zoya Chat (Gemini 3.5 & Live Fallback): Smooth 120 FPS character fade-in typewriter, dynamic content-sized chat bubbles, cute status header & stylish Clear Chat option
+            • 120 FPS 3-Dot Atelier Drawer & Orbital Update Card: Butter-smooth GPU open/close, swipe-to-dismiss, spring-press tiles & animated orbital update dialog
             • Zoya Vision, Yaadein Brain, 120 FPS Floating Orb, Security Guard & All Permission Manager
           files: release-assets/Zoya-${{ steps.app_version.outputs.tag }}.apk

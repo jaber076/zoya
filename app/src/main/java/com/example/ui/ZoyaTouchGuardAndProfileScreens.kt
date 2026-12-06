@@ -1047,6 +1047,9 @@ internal fun MessagesAutoReplyPageContent(
     val assistantName = remember {
         prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
     }
+    val ownerName = remember {
+        prefs.getString("user_name", "")?.trim()?.ifEmpty { "Boss" } ?: "Boss"
+    }
 
     LaunchedEffect(Unit) {
         ZoyaAutoReplyManager.syncPreferences(context)
@@ -1061,7 +1064,7 @@ internal fun MessagesAutoReplyPageContent(
     val replyLogs by ZoyaAutoReplyManager.replyLogFlow.collectAsState()
 
     var busyDraft by remember(busyMessage) { mutableStateOf(busyMessage) }
-    var testSampleMsg by remember { mutableStateOf("Kothai acho? Free acho ekhon?") }
+    var testSampleMsg by remember { mutableStateOf("Tumi ke?") }
     var testPreviewResult by remember { mutableStateOf<String?>(null) }
     var isTestingPreview by remember { mutableStateOf(false) }
 
@@ -1141,7 +1144,7 @@ internal fun MessagesAutoReplyPageContent(
                             Text(
                                 text = if (autoReplyEnabled) {
                                     if (replyMode == ZoyaAutoReplyManager.MODE_AI_SMART) {
-                                        "ON • Tomar moto manush-er style-e nijei chat korbe"
+                                        "ON • $assistantName ($ownerName-er AI) manush-er moto kotha bolbe"
                                     } else {
                                         "ON • Fixed busy message background me bhejegi"
                                     }
@@ -1189,7 +1192,7 @@ internal fun MessagesAutoReplyPageContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         SelectableSoftChip(
-                            label = "Human Style Chat (Ami nijei msg korchi)",
+                            label = "Human Style AI ($assistantName Porichoy + Sob Ans)",
                             selected = replyMode == ZoyaAutoReplyManager.MODE_AI_SMART,
                             onClick = {
                                 if (isFreeTrial) {
@@ -1214,7 +1217,7 @@ internal fun MessagesAutoReplyPageContent(
 
                     if (replyMode == ZoyaAutoReplyManager.MODE_AI_SMART) {
                         Text(
-                            text = "Oi pash theke je jey style-e (Banglish, Bangla, English, casual/romantic/tui/tumi) msg dibe, $assistantName busy na bole thik tomar moto manush-er style-e ans dibe.",
+                            text = "Kew \"Tumi ke?\" bolle $assistantName porichoy dibe: \"Ami $assistantName, $ownerName-er personal AI assistant\" — ar baki sob kothar ekdom manush-er moto natural ans dibe.",
                             style = MaterialTheme.typography.bodySmall,
                             color = SkyGlowLight
                         )
@@ -1345,7 +1348,7 @@ internal fun MessagesAutoReplyPageContent(
                 RecessedInputBox(
                     value = testSampleMsg,
                     onValueChange = { testSampleMsg = it },
-                    placeholder = "Test incoming message (e.g. Kothai acho?)"
+                    placeholder = "Test msg (e.g. Tumi ke? / Kemon acho?)"
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1363,7 +1366,11 @@ internal fun MessagesAutoReplyPageContent(
                                         senderName = "Friend",
                                         sampleIncoming = testSampleMsg
                                     )
-                                    val tag = if (usedAi) "AI Smart" else "Fixed"
+                                    val tag = when {
+                                        usedAi -> "$assistantName AI"
+                                        replyMode == ZoyaAutoReplyManager.MODE_FIXED -> "Fixed"
+                                        else -> "Smart Fallback"
+                                    }
                                     testPreviewResult = "[$tag]: $reply"
                                     isTestingPreview = false
                                 }

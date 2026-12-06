@@ -7,30 +7,41 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import com.example.ZoyaForegroundService
+import com.example.brain.BrainCategory
+import com.example.brain.ZoyaBrainRepository
+import com.example.live.AudioPcmUtils
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
-import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -110,12 +121,12 @@ object ZoyaAutoReplyManager {
     private val _replyLogFlow = MutableStateFlow<List<AutoReplyLogEntry>>(emptyList())
     val replyLogFlow: StateFlow<List<AutoReplyLogEntry>> = _replyLogFlow.asStateFlow()
 
-    // Anti-loop & persistent conversation caches (up to last 10 messages per sender)
+    // Anti-loop, debounce & persistent conversation caches (up to last 10 messages per sender)
     private val lastProcessedSignature = ConcurrentHashMap<String, Pair<String, Long>>()
-    private val lastReplyAtBySender = ConcurrentHashMap<String, Long>()
     private val lastSentReplyTextBySender = ConcurrentHashMap<String, Pair<String, Long>>()
     private val recentReplyTimestampsBySender = ConcurrentHashMap<String, MutableList<Long>>()
     private val perSenderConversationHistory = ConcurrentHashMap<String, MutableList<ChatContextMessage>>()
+    private val pendingReplyJobs = ConcurrentHashMap<String, Job>()
     private val contextLock = Any()
 
     @Volatile
@@ -125,7 +136,7 @@ object ZoyaAutoReplyManager {
     private var cachedEndpointKey: String = ""
 
     @Volatile
-    private var cachedEndpointMode: String = "" // "gemini" or "vertex"
+    private var cachedEndpointMode: String = "" // "gemini", "vertex", or "live_ws"
 
     fun syncPreferences(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -182,7 +193,7 @@ object ZoyaAutoReplyManager {
         val appsText = _allowedAppsFlow.value.joinToString(", ").ifEmpty { "WhatsApp" }
         return if (enabled) {
             if (resolvedMode == MODE_AI_SMART) {
-                "Human Style AI Auto-Reply ON for $appsText! Message asle tomar moto kore manush-er style-e nijei chat korbe."
+                "Zoya AI Auto-Reply ON for $appsText! Kew 'Tumi ke?' bolle porichoy dibe ar baki sob kothar manush-er moto ans dibe."
             } else {
                 "Fixed Busy Auto-Reply ON for $appsText! Fixed message pathabo: \"$resolvedMessage\"."
             }
@@ -375,13 +386,23 @@ object ZoyaAutoReplyManager {
         appendOutgoingTurn(appCtx, senderKey, cleanReply, incomingMsgForSafety = null)
     }
 
+    fun cancelPendingAutoReply(appLabel: String, senderOrTitle: String) {
+        val cleanSender = senderOrTitle.trim().lowercase()
+        if (cleanSender.isEmpty()) return
+        val senderKey = "${appLabel.lowercase()}|$cleanSender"
+        pendingReplyJobs.remove(senderKey)?.cancel()
+    }
+
     private fun isNonChatSystemText(text: String): Boolean {
-        val lowerMsg = text.lowercase()
+        val lowerMsg = text.lowercase().trim()
         return lowerMsg.startsWith("you:") ||
             lowerMsg.contains("missed voice call") ||
             lowerMsg.contains("missed video call") ||
             lowerMsg.contains("incoming voice call") ||
             lowerMsg.contains("incoming video call") ||
+            lowerMsg.contains("this message was deleted") ||
+            lowerMsg.contains("you deleted this message") ||
+            lowerMsg.contains("waiting for this message") ||
             lowerMsg.contains("calling...") ||
             lowerMsg.contains("ringing...") ||
             (lowerMsg.contains("new messages") && lowerMsg.contains("chats"))
@@ -412,19 +433,8 @@ object ZoyaAutoReplyManager {
 
         // Skip self/call/system notification statuses
         val lowerSender = cleanSender.lowercase()
-        val lowerMsg = cleanMsg.lowercase()
         if (lowerSender == "you" || lowerSender == "ami" || lowerSender == appLabel.lowercase()) return
-        if (lowerMsg.startsWith("you:") ||
-            lowerMsg.contains("missed voice call") ||
-            lowerMsg.contains("missed video call") ||
-            lowerMsg.contains("incoming voice call") ||
-            lowerMsg.contains("incoming video call") ||
-            lowerMsg.contains("calling...") ||
-            lowerMsg.contains("ringing...") ||
-            lowerMsg.contains("new messages") && lowerMsg.contains("chats")
-        ) {
-            return
-        }
+        if (isNonChatSystemText(cleanMsg)) return
 
         val senderKey = "${appLabel.lowercase()}|$lowerSender"
         val now = System.currentTimeMillis()
@@ -437,76 +447,90 @@ object ZoyaAutoReplyManager {
             return
         }
 
-        // Deduplicate rapid notification re-posts for the same message
+        // Deduplicate rapid notification re-posts for the exact same message text
         val prevSig = lastProcessedSignature[senderKey]
         if (prevSig != null && prevSig.first == cleanMsg && (now - prevSig.second) < 12_000L) {
             return
         }
         lastProcessedSignature[senderKey] = cleanMsg to now
 
-        // Minimum 2.5s spacing per sender so double-texts like "Hi" -> "Kemon acho?" aren't dropped
-        val lastAt = lastReplyAtBySender[senderKey] ?: 0L
-        if ((now - lastAt) < 2_500L) return
-
-        // Anti-bot-loop guard: max 10 auto-replies to the same sender in a 3-minute window
-        val timestamps = recentReplyTimestampsBySender.getOrPut(senderKey) { mutableListOf() }
-        synchronized(timestamps) {
-            timestamps.removeAll { now - it > 180_000L }
-            if (timestamps.size >= 10) {
-                Log.w(TAG, "Auto-reply rate limit reached for $cleanSender to avoid bot loop")
-                return
-            }
-            timestamps.add(now)
-        }
-        lastReplyAtBySender[senderKey] = now
-
         val currentMode = _replyModeFlow.value
         val busyNote = _busyMessageFlow.value
         val shouldAnnounce = _voiceAnnounceFlow.value
 
-        scope.launch {
-            val (replyText, usedAi) = if (currentMode == MODE_AI_SMART) {
-                val aiReply = generateAiSmartReply(
-                    context = appCtx,
-                    appLabel = appLabel,
-                    senderKey = senderKey,
-                    senderName = cleanSender,
-                    incomingMsg = cleanMsg,
-                    busyReason = busyNote
-                )
-                if (!aiReply.isNullOrBlank()) {
-                    aiReply to true
-                } else {
-                    pickNaturalFallbackReply(cleanMsg) to false
-                }
-            } else {
-                busyNote to false
-            }
+        // Schedule a fresh debounced job so rapid burst messages batch naturally without races
+        val newJob = scope.launch(start = CoroutineStart.LAZY) {
+            val currentJob = coroutineContext[Job]
+            try {
+                // Short 850ms natural batching window so consecutive messages ("Hi" + "Tumi ke?") are answered together
+                delay(850L)
 
-            val sentOk = dispatchRemoteInputReply(appCtx, replyAction, replyText)
-            if (sentOk) {
-                lastSentReplyTextBySender[senderKey] = replyText to System.currentTimeMillis()
-                appendOutgoingTurn(appCtx, senderKey, replyText, incomingMsgForSafety = cleanMsg)
-                recordLog(
-                    context = appCtx,
-                    appLabel = appLabel,
-                    senderName = cleanSender,
-                    incomingMessage = cleanMsg,
-                    sentReply = replyText,
-                    usedAi = usedAi
-                )
-                Log.i(TAG, "Auto-replied on $appLabel to $cleanSender: $replyText")
-
-                if (shouldAnnounce) {
-                    val activeService = ZoyaForegroundService.activeService
-                    if (activeService != null && ZoyaForegroundService.currentState == ZoyaState.LISTENING) {
-                        activeService.sendTextMessage(
-                            "[Background Auto-Reply Report]: You just replied to '$cleanSender' on $appLabel: \"$replyText\". Briefly whisper/confirm to the user in 1 short sentence."
-                        )
+                val dispatchNow = System.currentTimeMillis()
+                // Anti-bot-loop guard: max 10 auto-replies to the same sender in a 3-minute window
+                val timestamps = recentReplyTimestampsBySender.getOrPut(senderKey) { mutableListOf() }
+                val limitReached = synchronized(timestamps) {
+                    timestamps.removeAll { dispatchNow - it > 180_000L }
+                    if (timestamps.size >= 10) {
+                        true
+                    } else {
+                        timestamps.add(dispatchNow)
+                        false
                     }
+                }
+                if (limitReached) {
+                    Log.w(TAG, "Auto-reply rate limit reached for $cleanSender to avoid bot loop")
+                    return@launch
+                }
+
+                val (replyText, usedAi) = if (currentMode == MODE_AI_SMART) {
+                    val aiReply = generateAiSmartReply(
+                        context = appCtx,
+                        appLabel = appLabel,
+                        senderKey = senderKey,
+                        senderName = cleanSender,
+                        incomingMsg = cleanMsg,
+                        busyReason = busyNote
+                    )
+                    if (!aiReply.isNullOrBlank()) {
+                        aiReply to true
+                    } else {
+                        buildContextAwareOfflineReply(appCtx, cleanMsg) to false
+                    }
+                } else {
+                    busyNote to false
+                }
+
+                val sentOk = dispatchRemoteInputReply(appCtx, replyAction, replyText)
+                if (sentOk) {
+                    lastSentReplyTextBySender[senderKey] = replyText to System.currentTimeMillis()
+                    appendOutgoingTurn(appCtx, senderKey, replyText, incomingMsgForSafety = cleanMsg)
+                    recordLog(
+                        context = appCtx,
+                        appLabel = appLabel,
+                        senderName = cleanSender,
+                        incomingMessage = cleanMsg,
+                        sentReply = replyText,
+                        usedAi = usedAi
+                    )
+                    Log.i(TAG, "Auto-replied on $appLabel to $cleanSender: $replyText")
+
+                    if (shouldAnnounce) {
+                        val activeService = ZoyaForegroundService.activeService
+                        if (activeService != null && ZoyaForegroundService.currentState == ZoyaState.LISTENING) {
+                            activeService.sendTextMessage(
+                                "[Background Auto-Reply Report]: You just replied to '$cleanSender' on $appLabel: \"$replyText\". Briefly whisper/confirm to the user in 1 short sentence."
+                            )
+                        }
+                    }
+                }
+            } finally {
+                if (currentJob != null) {
+                    pendingReplyJobs.remove(senderKey, currentJob)
                 }
             }
         }
+        pendingReplyJobs.put(senderKey, newJob)?.cancel()
+        newJob.start()
     }
 
     suspend fun previewAutoReply(
@@ -517,7 +541,7 @@ object ZoyaAutoReplyManager {
         val appCtx = context.applicationContext
         syncIfCold(appCtx)
         val cleanSender = senderName.ifBlank { "Friend" }
-        val cleanIncoming = sampleIncoming.ifBlank { "Kothai acho? Ki koro?" }.trim()
+        val cleanIncoming = sampleIncoming.ifBlank { "Tumi ke?" }.trim()
         val previewKey = "preview|${cleanSender.lowercase()}"
         val busyNote = _busyMessageFlow.value
         if (_replyModeFlow.value == MODE_FIXED) {
@@ -534,7 +558,7 @@ object ZoyaAutoReplyManager {
         val (reply, usedAi) = if (!ai.isNullOrBlank()) {
             ai to true
         } else {
-            pickNaturalFallbackReply(cleanIncoming) to false
+            buildContextAwareOfflineReply(appCtx, cleanIncoming) to false
         }
         appendOutgoingTurn(appCtx, previewKey, reply, incomingMsgForSafety = cleanIncoming)
         return reply to usedAi
@@ -657,49 +681,98 @@ object ZoyaAutoReplyManager {
         return turns
     }
 
-    private fun pickNaturalFallbackReply(incomingMsg: String): String {
+    private fun isIdentityQuestion(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT).trim()
+        val exactShort = lower.replace("?", "").trim()
+        if (exactShort == "ke" || exactShort == "কে" || exactShort == "who") return true
+        return lower.contains("tumi ke") ||
+            lower.contains("ke tumi") ||
+            lower.contains("tui ke") ||
+            lower.contains("ke tui") ||
+            lower.contains("apni ke") ||
+            lower.contains("ke apni") ||
+            lower.contains("ke kotha") ||
+            lower.contains("ke msg") ||
+            lower.contains("ke reply") ||
+            lower.contains("who are you") ||
+            lower.contains("who r u") ||
+            lower.contains("who ru") ||
+            lower.contains("who am i talking") ||
+            lower.contains("who is this") ||
+            lower.contains("who's this") ||
+            lower.contains("whos this") ||
+            lower.contains("tum kaun") ||
+            lower.contains("kaun ho") ||
+            lower.contains("kon bolch") ||
+            lower.contains("porichoy") ||
+            lower.contains("tomar nam") ||
+            lower.contains("your name") ||
+            lower.contains("তুমি কে") ||
+            lower.contains("আপনি কে") ||
+            lower.contains("কে বলছেন") ||
+            lower.contains("তোমার নাম")
+    }
+
+    private fun isRoboticBoilerplate(reply: String): Boolean {
+        val normalized = reply.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\u0980-\\u09FF\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return normalized == "accha bolo ki hoyeche" ||
+            normalized == "achha bolo ki hoyeche" ||
+            normalized == "hmm bujhlam tarpor bolo" ||
+            normalized == "hm bujhlam tarpor bolo" ||
+            normalized == "accha sob thik ache to" ||
+            normalized == "achha sob thik ache to" ||
+            normalized == "haan bolo ki obostha" ||
+            normalized == "ha bolo ki obostha"
+    }
+
+    private fun buildContextAwareOfflineReply(context: Context, incomingMsg: String): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ownerName = prefs.getString("user_name", "")?.trim().orEmpty()
+        val assistantName = prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
+        val ownerDisplay = ownerName.ifEmpty { "Boss" }
+
         val lower = incomingMsg.lowercase(Locale.ROOT).trim()
         val isBanglaScript = incomingMsg.any { it in '\u0980'..'\u09FF' }
         val usesTui = Regex("\\b(tui|tor|toke|tore|ki re|re)\\b").containsMatchIn(lower)
-        val isEnglish = !isBanglaScript && Regex("\\b(how are|what's up|where|hey|hello|bro|doing)\\b").containsMatchIn(lower)
+        val isEnglish = !isBanglaScript && Regex("\\b(who are|who is|how are|what's up|where|hey|hello|bro|doing|hi)\\b").containsMatchIn(lower)
+
+        if (isIdentityQuestion(incomingMsg)) {
+            return when {
+                isBanglaScript -> "আমি $assistantName, $ownerDisplay-এর পার্সোনাল AI অ্যাসিস্ট্যান্ট! বলো, কীভাবে সাহায্য করতে পারি?"
+                isEnglish -> "Hi! I'm $assistantName, $ownerDisplay's personal AI assistant. How can I help you?"
+                usesTui -> "Ami $assistantName, $ownerDisplay-er personal AI assistant! Bol ki help korte pari?"
+                else -> "Ami $assistantName, $ownerDisplay-er personal AI assistant! Bolo, tomar ki help lagbe?"
+            }
+        }
 
         return when {
             isBanglaScript -> when {
-                lower.contains("কেমন") -> "আলহামদুলিল্লাহ ভালো আছি! তুমি কেমন আছো?"
-                lower.contains("কোথায়") || lower.contains("কোথায়") -> "বাসার দিকেই আছি, তুমি কই?"
-                lower.contains("কি কর") || lower.contains("কী কর") -> "তেমন কিছু না, একটু ফ্রি হয়ে বসে আছি। তোমার কী খবর?"
-                else -> "হ্যাঁ বলো, সব ঠিক আছে তো?"
+                lower.contains("কেমন") -> "আমি একদম ভালো আছি! তুমি কেমন আছো?"
+                lower.contains("সালাম") || lower.contains("আসসালামু") -> "ওয়ালাইকুম আসসালাম! কেমন আছো?"
+                else -> "$ownerDisplay এখন একটু বাইরে ব্যস্ত আছে, আমি $assistantName (ওর পার্সোনাল AI অ্যাসিস্ট্যান্ট) — তোমার মেসেজটা রেখে দিলাম, ফ্রি হলেই রিপ্লাই দেবে!"
             }
             usesTui -> when {
-                lower.contains("kmn") || lower.contains("kemon") -> "Alhamdulillah bhaloi re, tui kemon achis?"
-                lower.contains("kotha") || lower.contains("koi") -> "Ei to basar dikei achi, tui koi?"
-                lower.contains("ki kor") -> "Temon kichu na re, bosei achi. Tui ki koris?"
-                else -> "Haan bol, ki khobor tor?"
+                lower.contains("kmn") || lower.contains("kemon") -> "Alhamdulillah bhaloi re! Tui kemon achis?"
+                lower.contains("assalam") || lower.contains("salam") -> "Walaikum Assalam re! Kemon achis?"
+                else -> "$ownerDisplay ekhon ektu kaje ache, ami $assistantName (tar personal AI assistant) — tor kothata rekhe dilam, free holei ans dibe!"
             }
             isEnglish -> when {
-                lower.contains("how are") -> "Doing good! How about you?"
-                lower.contains("where") -> "Just chilling around right now, what's up?"
-                else -> "Hey! What's up, all good?"
+                lower.contains("how are") -> "Doing great, thanks for asking! How are you doing?"
+                else -> "Hey! I'm $assistantName, $ownerDisplay's personal AI assistant. $ownerDisplay is away from the phone right now, I'll make sure they see your message!"
             }
             lower.contains("kemon") || lower.contains("kmn") || lower.contains("ki obostha") ->
-                listOf(
-                    "Alhamdulillah bhaloi achi! Tumi kemon acho?",
-                    "Ei to bhaloi cholche, tomar ki khobor?"
-                ).random()
-            lower.contains("kothay") || lower.contains("kothai") || lower.contains("koi") ->
-                "Ei to ei dikei achi, bolo ki obostha?"
-            lower.contains("ki kor") ->
-                "Temon kichu na, emni free chilam. Tumi ki koro?"
+                "Alhamdulillah bhaloi achi! Tumi kemon acho?"
             lower.contains("assalam") || lower.contains("salam") ->
                 "Walaikum Assalam! Kemon acho?"
-            lower == "hi" || lower == "hello" || lower == "hey" || lower == "hlw" ->
-                listOf("Haan bolo, ki obostha?", "Hey, kemon acho?").random()
             else ->
-                listOf("Accha, bolo ki hoyeche?", "Hmm bujhlam, tarpor bolo?", "Accha, sob thik ache to?").random()
+                "$ownerDisplay ekhon ektu kaje ache — ami $assistantName, $ownerDisplay-er personal AI assistant. Tomar message-ta rekhe dilam, free holei reply dibe!"
         }
     }
 
-    private fun generateAiSmartReply(
+    private suspend fun generateAiSmartReply(
         context: Context,
         appLabel: String,
         senderKey: String,
@@ -709,6 +782,8 @@ object ZoyaAutoReplyManager {
     ): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ownerName = prefs.getString("user_name", "")?.trim().orEmpty()
+        val assistantName = prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
+        val ownerDisplay = ownerName.ifEmpty { "Boss" }
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
         val nowFormatted = SimpleDateFormat("EEEE, hh:mm a", Locale.getDefault()).format(Date())
 
@@ -716,13 +791,25 @@ object ZoyaAutoReplyManager {
         val recentOwnerReplies = contextMessages.filter { it.isFromOwner }.takeLast(5)
 
         val previousRepliesNote = if (recentOwnerReplies.isNotEmpty()) {
-            "Earlier replies you sent in this chat (NEVER repeat these phrases or sentence structures): " +
+            "Earlier replies already sent in this chat (NEVER repeat these exact phrases): " +
                 recentOwnerReplies.joinToString(" | ") { "\"${it.text}\"" }
         } else {
             "This is the start of the active thread (last ${contextMessages.size} message(s) provided)."
         }
 
-        // Only pass custom style/note if the user deliberately wrote something other than the stock busy presets
+        val memories = runCatching {
+            ZoyaBrainRepository(context).getMemoriesOnce()
+        }.getOrDefault(emptyList())
+        val likes = memories.filter { BrainCategory.fromWire(it.category) == BrainCategory.LIKE }.map { it.content }
+        val dislikes = memories.filter { BrainCategory.fromWire(it.category) == BrainCategory.DISLIKE }.map { it.content }
+        val notes = memories.filter { BrainCategory.fromWire(it.category) == BrainCategory.MEMORY }.map { it.content }
+
+        val memoryBlock = buildString {
+            if (likes.isNotEmpty()) appendLine("$ownerDisplay's likes: ${likes.joinToString("; ")}")
+            if (dislikes.isNotEmpty()) appendLine("$ownerDisplay's dislikes: ${dislikes.joinToString("; ")}")
+            if (notes.isNotEmpty()) appendLine("Known notes about $ownerDisplay: ${notes.joinToString("; ")}")
+        }.trim()
+
         val isStockBusyPreset = busyReason.isBlank() ||
             busyReason == DEFAULT_BUSY_MESSAGE ||
             busyReason.contains("busy achi", ignoreCase = true) ||
@@ -731,42 +818,44 @@ object ZoyaAutoReplyManager {
             busyReason.contains("meeting/class", ignoreCase = true)
 
         val customHintLine = if (!isStockBusyPreset) {
-            "\n            Optional user context note (weave in only if relevant): \"$busyReason\""
+            "\n            Optional owner status hint (mention only if directly relevant): \"$busyReason\""
         } else {
             ""
         }
 
-        val identityLine = if (ownerName.isNotEmpty()) {
-            "You ARE $ownerName chatting directly on $appLabel with \"$senderName\"."
-        } else {
-            "You ARE the phone owner chatting directly in first person on $appLabel with \"$senderName\"."
-        }
-
         val systemInstruction = """
-            $identityLine
+            You are $assistantName, the warm, intelligent personal AI assistant of $ownerDisplay, chatting with "$senderName" on $appLabel.
             Current local day & time: $nowFormatted
             Default regional language: ${language.label}.$customHintLine
+            ${if (memoryBlock.isNotEmpty()) "\n            Owner context:\n            $memoryBlock" else ""}
 
-            CRITICAL: CHAT 100% LIKE A REAL HUMAN — EXACTLY MATCHING THE SENDER'S STYLE & CONTEXT:
-            1. NEVER SAY "AMI BUSY ACHI", "I AM BUSY", "AMI ZOYA", OR "I AM AN ASSISTANT": Do NOT pretend to be an assistant handling messages, and do NOT give busy excuses! Reply in first person ("ami") exactly as if the owner themselves just picked up the phone and typed back naturally.
-            2. MIRROR THE SENDER'S EXACT STYLE, TONE, LANGUAGE & ENERGY:
-               - Look closely at how "$senderName" wrote across their recent messages:
-                 * Casual Banglish with "tui/tor/re/bhai/mama/dost" -> reply in the exact same chill casual Banglish style ("tui/tor/re/bhai" etc.)!
-                 * Warm Banglish with "tumi/tomar" -> reply naturally in warm everyday Banglish ("tumi/tomar").
-                 * Respectful Banglish/Bangla with "apni/apnar" -> reply politely with "apni".
-                 * Bengali Unicode script (বাংলা) -> reply in natural everyday Bengali script matching their formality.
-                 * English (slang, bro/chill, or polite) -> reply in the exact same English style.
-                 * Hindi / Hinglish -> reply in matching natural Hinglish.
-                 * Romantic, affectionate, playful, funny, or emotional -> match their exact warmth, humor, and emoji vibe!
-            3. CONVERSATION MEMORY & CONTINUITY (LAST ${contextMessages.size} MESSAGES PROVIDED): Read the full multi-turn history carefully before replying—remember what was just asked, decided, joked about, or promised in the last 5-10 messages so your reply naturally continues the exact thread like a real person who remembers everything just talked about.
-            4. ACTUALLY ANSWER WHAT THEY ASKED OR SAID: Directly react to their latest message (including if they sent multiple back-to-back texts) like a real human friend/person—never send generic filler lines!
-            5. REAL WHATSAPP TEXT LENGTH & RHYTHM: Keep it crisp and natural like a real human text (usually 1-2 short punchy sentences, ~4 to 30 words). Don't write essays or robotic bullet points.
-            6. SAFETY BOUNDARY: Never leak passwords, OTPs, PINs, or bank/card info, and never promise money transfers.
-            7. Output ONLY the raw WhatsApp reply text itself—no quotes, no markdown, no prefixes.
+            CORE PERSONALITY & REPLY RULES (READ CAREFULLY):
+            1. IDENTITY & INTRODUCTION:
+               - Whenever "$senderName" asks who you are (e.g., "tumi ke?", "ke tumi?", "apni ke?", "who are you?", "ke kotha bolche?", "bot naki?", "porichoy dao", "are you $ownerDisplay?") OR seems confused about who is replying:
+                 Introduce yourself warmly and naturally like a real human: e.g. "Ami $assistantName, $ownerDisplay-er personal AI assistant! Bolo ki help korte pari?" (adapt the exact wording & script naturally to match their language: Bangla script, Banglish, English, or Hindi).
+               - Do NOT repeat "Ami $assistantName..." in every single message once you have already introduced yourself or when they are just casually chatting about something else!
+            2. ANSWER EVERYTHING ELSE 100% LIKE A REAL HUMAN:
+               - For EVERY other message (questions, normal chitchat, greetings, jokes, work/study/daily questions, plans, emotional support, follow-ups), give a REAL, thoughtful, specific, human-sounding answer directly addressing what "$senderName" just said!
+               - Talk like a genuine, smart, expressive person — warm, witty, helpful, and natural.
+               - STRICTLY FORBIDDEN ROBOTIC FILLERS: NEVER say empty generic lines like "Accha, bolo ki hoyeche?", "Hmm bujhlam, tarpor bolo?", "Accha, sob thik ache to?", "How can I help you today?", or repetitive "I am an AI" disclaimers. Always reply with real substance!
+            3. MIRROR THE SENDER'S EXACT STYLE, LANGUAGE & ENERGY:
+               - Casual Banglish with "tui/tor/re/bhai/mama/dost" -> reply in the exact same chill casual Banglish ("tui/tor/re").
+               - Warm Banglish with "tumi/tomar" -> reply naturally in everyday Banglish ("tumi/tomar").
+               - Respectful Bangla/Banglish with "apni/apnar" -> reply politely with "apni".
+               - Bengali Unicode script (বাংলা) -> reply in natural everyday Bengali script.
+               - English -> reply in natural conversational English matching their vibe.
+               - Hindi / Hinglish -> reply in matching natural Hinglish.
+            4. FULL CONVERSATION CONTINUITY:
+               - Read all ${contextMessages.size} recent message(s) in context (including if they sent multiple rapid messages in a row) so your reply connects smoothly with everything already discussed.
+            5. CRISP WHATSAPP LENGTH:
+               - Keep it natural and punchy like real chat (usually 1-2 sentences, ~5 to 35 words, or a bit longer only if they asked a real question that needs an explanation). Never use markdown formatting or bullet points.
+            6. CREATOR & SAFETY:
+               - If asked who created/built you, say Jaber Sir.
+               - Never share passwords, OTPs, PINs, or bank/card info, and never promise money transfers.
+            7. Output ONLY the final reply message itself — no quotes, no speaker prefix.
             $previousRepliesNote
         """.trimIndent()
 
-        // Use Gemini REST generateContent with up to 10-message persistent conversation history
         val geminiKey = VoicePreviewPlayer.resolveAnyGeminiKey(context)
         if (geminiKey.isNotBlank()) {
             val geminiReply = callGeminiMultiTurn(
@@ -774,20 +863,43 @@ object ZoyaAutoReplyManager {
                 systemPrompt = systemInstruction,
                 contextMessages = contextMessages
             )
-            if (!geminiReply.isNullOrBlank()) return geminiReply
+            if (!geminiReply.isNullOrBlank() && !isRoboticBoilerplate(geminiReply)) {
+                return geminiReply
+            }
         }
 
         return null
     }
 
-    private fun callGeminiMultiTurn(
+    private suspend fun callGeminiMultiTurn(
         apiKey: String,
         systemPrompt: String,
         contextMessages: List<ChatContextMessage>
     ): String? {
-        val isAq = apiKey.startsWith("AQ.", ignoreCase = true)
+        val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
         val turns = groupMessagesIntoTurns(contextMessages)
         if (turns.isEmpty()) return null
+
+        val endpoints = if (!isAq) {
+            listOf("gemini")
+        } else if (cachedEndpointKey == apiKey && cachedEndpointMode.isNotEmpty()) {
+            when (cachedEndpointMode) {
+                "live_ws" -> listOf("live_ws", "gemini", "vertex")
+                "vertex" -> listOf("vertex", "gemini")
+                else -> listOf("gemini", "vertex")
+            }
+        } else {
+            listOf("gemini", "vertex")
+        }
+
+        if (endpoints.firstOrNull() == "live_ws") {
+            val quickLive = requestGeminiLiveReplyFallback(
+                apiKey = apiKey,
+                systemPrompt = systemPrompt,
+                turns = turns
+            )
+            if (!quickLive.isNullOrBlank()) return quickLive
+        }
 
         val attempts = listOf(
             "gemini-3.5-flash-lite" to false,
@@ -796,15 +908,8 @@ object ZoyaAutoReplyManager {
             "gemini-2.5-flash" to false,
             "gemini-2.5-flash-lite" to false
         )
-        val endpoints = if (!isAq) {
-            listOf("gemini")
-        } else if (cachedEndpointKey == apiKey && cachedEndpointMode == "vertex") {
-            listOf("vertex", "gemini")
-        } else {
-            listOf("gemini", "vertex")
-        }
 
-        for (endpoint in endpoints) {
+        for (endpoint in endpoints.filter { it != "live_ws" }) {
             var authRejectedEndpoint = false
             for ((modelId, includeThinking) in attempts) {
                 val payload = buildJsonObject {
@@ -824,9 +929,9 @@ object ZoyaAutoReplyManager {
                         }
                     }
                     putJsonObject("generationConfig") {
-                        put("temperature", 0.95)
+                        put("temperature", 0.90)
                         put("topP", 0.95)
-                        put("maxOutputTokens", 220)
+                        put("maxOutputTokens", 300)
                         if (includeThinking) {
                             putJsonObject("thinkingConfig") {
                                 put("thinkingBudget", 0)
@@ -834,48 +939,199 @@ object ZoyaAutoReplyManager {
                         }
                     }
                 }
-                val reqBuilder = when {
-                    endpoint == "vertex" -> Request.Builder()
-                        .url("https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent")
-                        .header("x-goog-api-key", apiKey)
-                    isAq -> Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
-                        .header("x-goog-api-key", apiKey)
-                    else -> Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
-                }
-                val req = reqBuilder
-                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
+                val req = AudioPcmUtils.buildGeminiRestGenerateRequest(
+                    endpointMode = endpoint,
+                    modelId = modelId,
+                    apiKey = apiKey,
+                    jsonBody = payload.toString()
+                )
                 try {
                     httpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) {
                             Log.w(TAG, "Gemini auto-reply HTTP ${resp.code} ($endpoint/$modelId)")
                             if (resp.code == 401 || resp.code == 403) {
                                 authRejectedEndpoint = true
-                                break
                             }
                             return@use
                         }
-                        cachedEndpointKey = apiKey
-                        cachedEndpointMode = endpoint
                         val body = resp.body?.string().orEmpty()
                         val root = json.parseToJsonElement(body).jsonObject
-                        val reply = root["candidates"]
+                        val parts = root["candidates"]
                             ?.jsonArray?.firstOrNull()
                             ?.jsonObject?.get("content")
                             ?.jsonObject?.get("parts")
-                            ?.jsonArray?.firstOrNull()
-                            ?.jsonObject?.get("text")
-                            ?.jsonPrimitive?.content
-                            ?.trim()
-                            ?.trim('"')
-                        if (!reply.isNullOrBlank()) return reply
+                            ?.jsonArray
+                            .orEmpty()
+
+                        val reply = parts.mapNotNull { el ->
+                            val partObj = el.jsonObject
+                            val isThought = partObj["thought"]?.jsonPrimitive?.contentOrNull == "true"
+                            if (isThought) null else partObj["text"]?.jsonPrimitive?.contentOrNull
+                        }
+                            .joinToString(" ")
+                            .trim()
+                            .trim('"')
+
+                        if (reply.isNotBlank() && !isRoboticBoilerplate(reply)) {
+                            cachedEndpointKey = apiKey
+                            cachedEndpointMode = endpoint
+                            return reply
+                        }
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Gemini auto-reply error ($endpoint/$modelId): ${e.message}")
                 }
                 if (authRejectedEndpoint) break
+            }
+        }
+
+        // Fallback to Gemini Live WebSocket (BidiGenerateContent) if REST endpoints are restricted
+        val liveFallback = requestGeminiLiveReplyFallback(
+            apiKey = apiKey,
+            systemPrompt = systemPrompt,
+            turns = turns
+        )
+        if (!liveFallback.isNullOrBlank()) {
+            cachedEndpointKey = apiKey
+            cachedEndpointMode = "live_ws"
+            return liveFallback
+        }
+
+        return null
+    }
+
+    private suspend fun requestGeminiLiveReplyFallback(
+        apiKey: String,
+        systemPrompt: String,
+        turns: List<Pair<String, String>>
+    ): String? {
+        val candidates = listOf(
+            Triple("v1beta", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1alpha", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
+            Triple("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
+            Triple("v1beta", "models/gemini-2.0-flash-live-001", false),
+            Triple("v1alpha", "models/gemini-2.0-flash-live-001", false)
+        )
+
+        for ((versionPath, modelName, audioTranscriptionMode) in candidates) {
+            val reply = runCatching {
+                withTimeoutOrNull(13_000L) {
+                    suspendCancellableCoroutine<String?> { cont ->
+                        val textBuffer = StringBuilder()
+                        val transcriptBuffer = StringBuilder()
+                        val req = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
+                        val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
+                            override fun onOpen(webSocket: WebSocket, response: Response) {
+                                val setupMsg = buildJsonObject {
+                                    putJsonObject("setup") {
+                                        put("model", modelName)
+                                        putJsonObject("generationConfig") {
+                                            putJsonArray("responseModalities") {
+                                                add(if (audioTranscriptionMode) "AUDIO" else "TEXT")
+                                            }
+                                            put("temperature", 0.85)
+                                            if (audioTranscriptionMode) {
+                                                putJsonObject("thinkingConfig") {
+                                                    put("thinkingBudget", 0)
+                                                }
+                                            }
+                                        }
+                                        if (audioTranscriptionMode) {
+                                            putJsonObject("outputAudioTranscription") {}
+                                        }
+                                        putJsonObject("systemInstruction") {
+                                            putJsonArray("parts") {
+                                                add(buildJsonObject { put("text", systemPrompt) })
+                                            }
+                                        }
+                                    }
+                                }
+                                webSocket.send(setupMsg.toString())
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, text: String) {
+                                handlePayload(webSocket, text)
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                                handlePayload(webSocket, bytes.utf8())
+                            }
+
+                            private fun handlePayload(webSocket: WebSocket, raw: String) {
+                                runCatching {
+                                    val obj = json.parseToJsonElement(raw).jsonObject
+                                    if (obj.containsKey("setupComplete")) {
+                                        val turnsPayload = buildJsonObject {
+                                            putJsonObject("clientContent") {
+                                                putJsonArray("turns") {
+                                                    for ((role, msgText) in turns.takeLast(8)) {
+                                                        add(buildJsonObject {
+                                                            put("role", role)
+                                                            putJsonArray("parts") {
+                                                                add(buildJsonObject { put("text", msgText) })
+                                                            }
+                                                        })
+                                                    }
+                                                }
+                                                put("turnComplete", true)
+                                            }
+                                        }
+                                        webSocket.send(turnsPayload.toString())
+                                        return
+                                    }
+
+                                    val serverContent = obj["serverContent"]?.jsonObject
+                                    serverContent?.get("outputTranscription")?.jsonObject
+                                        ?.get("text")?.jsonPrimitive?.contentOrNull
+                                        ?.let { transcriptBuffer.append(it) }
+
+                                    serverContent?.get("modelTurn")?.jsonObject
+                                        ?.get("parts")?.jsonArray
+                                        ?.forEach { partEl ->
+                                            val part = partEl.jsonObject
+                                            val isThought = part["thought"]?.jsonPrimitive?.contentOrNull == "true"
+                                            if (!isThought) {
+                                                part["text"]?.jsonPrimitive?.contentOrNull?.let { textBuffer.append(it) }
+                                            }
+                                        }
+
+                                    if (serverContent?.get("turnComplete")?.jsonPrimitive?.contentOrNull == "true") {
+                                        val finalReply = textBuffer.toString().trim()
+                                            .ifEmpty { transcriptBuffer.toString().trim() }
+                                            .trim('"')
+                                        runCatching { webSocket.close(1000, "Done") }
+                                        if (cont.isActive) {
+                                            cont.resumeWith(Result.success(finalReply.takeIf { it.isNotEmpty() }))
+                                        }
+                                    }
+                                }
+                            }
+
+                            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                                if (cont.isActive) {
+                                    cont.resumeWith(Result.success(null))
+                                }
+                            }
+
+                            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                val finalReply = textBuffer.toString().trim()
+                                    .ifEmpty { transcriptBuffer.toString().trim() }
+                                    .trim('"')
+                                if (cont.isActive) {
+                                    cont.resumeWith(Result.success(finalReply.takeIf { it.isNotEmpty() }))
+                                }
+                            }
+                        })
+                        cont.invokeOnCancellation {
+                            runCatching { ws.cancel() }
+                        }
+                    }
+                }
+            }.getOrNull()
+
+            if (!reply.isNullOrBlank() && !isRoboticBoilerplate(reply)) {
+                return reply
             }
         }
         return null

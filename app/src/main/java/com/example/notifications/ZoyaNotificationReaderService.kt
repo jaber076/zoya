@@ -23,9 +23,14 @@ class ZoyaNotificationReaderService : NotificationListenerService() {
             val selfDisplayName = extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)
                 ?.toString()?.trim().orEmpty()
 
-            var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            var title = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+                ?.toString()?.trim()?.takeIf { it.isNotEmpty() && !isGroupConversation }
+                ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
                 ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
                 ?: ""
+            title = title
+                .replace(Regex("\\s*\\(\\d+\\s+(?:new\\s+)?messages?\\)$", RegexOption.IGNORE_CASE), "")
+                .trim()
             var text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
                 ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
                 ?: ""
@@ -55,7 +60,9 @@ class ZoyaNotificationReaderService : NotificationListenerService() {
                 var latestNonOwnerSender = ""
                 for ((msgSender, msgText, msgTime) in parsedRaw.takeLast(10)) {
                     val isOwner = msgSender.equals("You", ignoreCase = true) ||
+                        msgSender.equals("Me", ignoreCase = true) ||
                         msgSender.equals("Ami", ignoreCase = true) ||
+                        msgSender == "আমি" ||
                         (selfDisplayName.isNotEmpty() && msgSender.equals(selfDisplayName, ignoreCase = true)) ||
                         (msgSender.isEmpty() && hasExplicitNamedSender)
                     if (!isOwner && msgSender.isNotEmpty()) {

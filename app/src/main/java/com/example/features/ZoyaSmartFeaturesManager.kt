@@ -164,6 +164,9 @@ object ZoyaSmartFeaturesManager {
         }
 
         if (isLatestFromOwner) {
+            if (cleanTitle.isNotEmpty()) {
+                ZoyaAutoReplyManager.cancelPendingAutoReply(appLabel, cleanTitle)
+            }
             return
         }
 

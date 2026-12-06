@@ -88,7 +88,9 @@ class ZoyaForegroundService : Service() {
 
     private val audioProcessor = MicrophoneAudioProcessor(
         sampleRate = 16000,
-        frameSize = 320
+        frameSize = 320,
+        speechHangoverMs = 320L,
+        turnEndSilenceMs = 680L
     )
 
     @Volatile
@@ -280,7 +282,7 @@ class ZoyaForegroundService : Service() {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
         val now = System.currentTimeMillis()
         val elapsedSinceWrite = if (lastPlaybackActivityMs > 0L) now - lastPlaybackActivityMs else Long.MAX_VALUE
-        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 450L) {
+        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 140L) {
             return true
         }
         return elapsedSinceWrite < 75L

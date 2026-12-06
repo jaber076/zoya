@@ -20,8 +20,9 @@ class MicrophoneAudioProcessor(
     private val sampleRate: Int = 16000,
     private val frameSize: Int = 320,
     private val preRollFramesCount: Int = 10,
-    private val speechHangoverMs: Long = 140L,
-    private val minOnsetFrames: Int = 2
+    private val speechHangoverMs: Long = 320L,
+    private val minOnsetFrames: Int = 2,
+    private val turnEndSilenceMs: Long = 680L
 ) {
     data class FrameOutput(
         val framesToSend: List<ShortArray>,
@@ -42,6 +43,7 @@ class MicrophoneAudioProcessor(
     private var consecutiveVoiceFrames = 0
     private var speechFramesInCurrentBurst = 0
     private var lastSpeechActiveMs = 0L
+    private var hasPendingTurnEndNotice = false
 
     // Balanced software AGC state (avoids boosting faint noise into speech)
     private var currentGain = 1.15f
@@ -62,6 +64,7 @@ class MicrophoneAudioProcessor(
         consecutiveVoiceFrames = 0
         speechFramesInCurrentBurst = 0
         lastSpeechActiveMs = 0L
+        hasPendingTurnEndNotice = false
         currentGain = 1.15f
         smoothedUiLevel = 0f
         lastKeepaliveSilenceSentMs = 0L
@@ -77,6 +80,7 @@ class MicrophoneAudioProcessor(
         consecutiveVoiceFrames = 0
         speechFramesInCurrentBurst = 0
         lastSpeechActiveMs = 0L
+        hasPendingTurnEndNotice = false
         smoothedUiLevel = 0f
         if (clearPreRoll) {
             preRollQueue.clear()
@@ -116,8 +120,9 @@ class MicrophoneAudioProcessor(
         val isPlausibleVoiceBand = zcrRatio in 0.014..0.46 || rms > maxOf(340.0, noiseFloorRms * 2.8)
 
         // Adaptive thresholds so breathing, fan hum, and faint room noise stay gated out
-        val openThreshold = maxOf(135.0, noiseFloorRms * 2.00)
-        val holdThreshold = maxOf(88.0, noiseFloorRms * 1.40)
+        // while keeping soft trailing syllables inside a sentence open
+        val openThreshold = maxOf(130.0, noiseFloorRms * 1.95)
+        val holdThreshold = maxOf(74.0, noiseFloorRms * 1.30)
 
         val wasGateOpen = speechGateOpen
         val isFrameVoiceCandidate = isPlausibleVoiceBand && (
@@ -131,7 +136,7 @@ class MicrophoneAudioProcessor(
         }
 
         // Instant 1-frame (20ms) onset for clear voice; 2-frame (40ms) onset for softer speech
-        val requiredOnset = if (rms >= 280.0) 1 else minOnsetFrames
+        val requiredOnset = if (rms >= 260.0) 1 else minOnsetFrames
         val confirmedSpeechNow = speechGateOpen || consecutiveVoiceFrames >= requiredOnset
         val framesToSend = ArrayList<ShortArray>(preRollFramesCount + 1)
         var justClosedSpeech = false
@@ -140,6 +145,9 @@ class MicrophoneAudioProcessor(
             speechGateOpen = true
             lastSpeechActiveMs = nowMs
             speechFramesInCurrentBurst++
+            if (speechFramesInCurrentBurst >= 6) {
+                hasPendingTurnEndNotice = true
+            }
 
             // Flush pre-roll frames first so the very first consonant/syllable is NEVER clipped
             if (!wasGateOpen && preRollQueue.isNotEmpty()) {
@@ -160,22 +168,26 @@ class MicrophoneAudioProcessor(
             }
 
             if (speechGateOpen && (nowMs - lastSpeechActiveMs) <= speechHangoverMs) {
-                // Short hangover prevents clipping micro-dips between consonants, then tapers fast
+                // Keep gate open across natural word boundaries without premature attenuation
                 val elapsed = nowMs - lastSpeechActiveMs
-                val tailScale = if (elapsed > speechHangoverMs - 50L) {
-                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / 50f).coerceIn(0.10f, 1f)
+                val tailWindow = 70L
+                val tailScale = if (elapsed > speechHangoverMs - tailWindow) {
+                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / tailWindow.toFloat()).coerceIn(0.20f, 1f)
                 } else {
                     1f
                 }
                 framesToSend.add(applySmoothGain(cleaned, rms, extraScale = tailScale))
             } else {
-                if (speechGateOpen && speechFramesInCurrentBurst >= 3) {
-                    justClosedSpeech = true
-                }
                 speechGateOpen = false
                 speechFramesInCurrentBurst = 0
                 if (!isFrameVoiceCandidate) {
                     consecutiveVoiceFrames = 0
+                }
+                // Only signal full utterance end (to transition UI to THINKING) after turnEndSilenceMs
+                // of continuous silence so mid-sentence word pauses NEVER jump to THINKING early.
+                if (hasPendingTurnEndNotice && lastSpeechActiveMs > 0L && (nowMs - lastSpeechActiveMs) >= turnEndSilenceMs) {
+                    justClosedSpeech = true
+                    hasPendingTurnEndNotice = false
                 }
                 // Store cleaned audio into pre-roll ring buffer for the next confirmed onset
                 if (preRollQueue.size >= preRollFramesCount) {
@@ -186,11 +198,11 @@ class MicrophoneAudioProcessor(
                 // Gently relax AGC gain back toward 1.15 during silence
                 currentGain = currentGain * 0.92f + 1.15f * 0.08f
 
-                // Keep streaming 20ms digital zeros continuously for 2200ms after last voice frame
+                // Keep streaming 20ms digital zeros continuously for 2400ms after last voice frame
                 // so Gemini Live VAD always completes its silenceDurationMs clock without any frame gaps,
                 // then drop to 2Hz keepalive silence.
                 val msSinceSpeech = if (lastSpeechActiveMs > 0L) nowMs - lastSpeechActiveMs else Long.MAX_VALUE
-                val shouldSendSilenceNow = msSinceSpeech <= 2200L || (nowMs - lastKeepaliveSilenceSentMs) >= 500L
+                val shouldSendSilenceNow = msSinceSpeech <= 2400L || (nowMs - lastKeepaliveSilenceSentMs) >= 500L
                 if (shouldSendSilenceNow) {
                     lastKeepaliveSilenceSentMs = nowMs
                     if (length == silentFrame.size) {
