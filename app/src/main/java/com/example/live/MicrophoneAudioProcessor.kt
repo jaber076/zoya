@@ -19,7 +19,7 @@ import kotlin.math.sqrt
 class MicrophoneAudioProcessor(
     private val sampleRate: Int = 16000,
     private val frameSize: Int = 320,
-    private val preRollFramesCount: Int = 8,
+    private val preRollFramesCount: Int = 10,
     private val speechHangoverMs: Long = 140L,
     private val minOnsetFrames: Int = 2
 ) {

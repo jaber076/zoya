@@ -617,7 +617,7 @@ object VoicePreviewPlayer {
     }
 
     private fun testVertexExpressEndpoint(cleanedKey: String): Result<String> {
-        val modelsToTry = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val modelsToTry = listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")
         var lastResult: Result<String>? = null
         val bodyJson = buildJsonObject {
             putJsonArray("contents") {

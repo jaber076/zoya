@@ -13,8 +13,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -23,8 +26,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,23 +46,28 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -61,6 +75,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
@@ -71,6 +87,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -114,12 +131,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -133,13 +152,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -598,6 +625,8 @@ fun ZoyaScreen(
         }
     }
 
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     Box(modifier = Modifier.fillMaxSize()) {
         ObsidianAuroraBackdrop(state = zoyaState)
 
@@ -605,8 +634,7 @@ fun ZoyaScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
@@ -977,6 +1005,7 @@ fun ZoyaScreen(
                         ZoyaTab.CHAT -> ChatTabContent(
                             promptDraft = promptDraft,
                             onPromptChange = { promptDraft = it },
+                            isImeVisible = isImeVisible,
                             onSendPrompt = {
                                 val text = promptDraft.trim()
                                 if (text.isNotEmpty()) {
@@ -997,31 +1026,34 @@ fun ZoyaScreen(
                                         }
                                     }
                                 }
-                            },
-                            onOpenChatGptSettings = {
-                                showApiKeyDialog = true
                             }
                         )
                     }
                 }
 
-                // Signature Floating Bottom Curved Dock with Protruding Center Mic FAB
-                BottomFloatingDock(
-                    currentTab = currentTab,
-                    zoyaState = zoyaState,
-                    serviceStarted = serviceStarted,
-                    apiKeyMissing = apiKey.isEmpty(),
-                    isFreeTrialLocked = false,
-                    onSelectTab = { tab -> currentTab = tab },
-                    onCenterMicClick = {
-                        if (isBossWelcomeSpeaking) {
-                            VoicePreviewPlayer.stopPreview()
-                            bossWelcomeAudioLevel = 0f
-                            isBossWelcomeSpeaking = false
+                // Signature Floating Bottom Curved Dock — collapses while typing so chat stays fully visible
+                AnimatedVisibility(
+                    visible = !isImeVisible,
+                    enter = fadeIn(tween(150)) + expandVertically(expandFrom = Alignment.Bottom),
+                    exit = fadeOut(tween(90)) + shrinkVertically(shrinkTowards = Alignment.Bottom)
+                ) {
+                    BottomFloatingDock(
+                        currentTab = currentTab,
+                        zoyaState = zoyaState,
+                        serviceStarted = serviceStarted,
+                        apiKeyMissing = apiKey.isEmpty(),
+                        isFreeTrialLocked = false,
+                        onSelectTab = { tab -> currentTab = tab },
+                        onCenterMicClick = {
+                            if (isBossWelcomeSpeaking) {
+                                VoicePreviewPlayer.stopPreview()
+                                bossWelcomeAudioLevel = 0f
+                                isBossWelcomeSpeaking = false
+                            }
+                            handleCenterMicTap()
                         }
-                        handleCenterMicTap()
-                    }
-                )
+                    )
+                }
             }
         }
 
@@ -1049,157 +1081,186 @@ fun ZoyaScreen(
             onOpenAbout = { showAboutDialog = true }
         )
 
-        when (activeSubScreen) {
-            ZoyaSubScreen.ALL_FEATURES_GUIDE -> ZoyaAllFeaturesGuideScreen(
-                isFreeTrial = isFreeTrial,
-                onRunCommand = { cmd ->
-                    if (isFreeTrial && !isFreeConversationCommand(cmd)) {
-                        lockedFeaturePrompt = "Zoya Pro Features (Kotha bola chara baki sob feature)"
-                    } else {
-                        activeSubScreen = ZoyaSubScreen.NONE
-                        sendCommandOrWake(cmd)
-                    }
-                },
-                onUnlockPro = {
-                    ZoyaLicenseController.openLicenseActivation(
-                        context,
-                        reason = "Kotha bola chara Zoya-r baki sob Romantic, Cyber o Control feature use korte Pro License Key activate korun."
-                    )
-                },
-                onBack = { activeSubScreen = ZoyaSubScreen.NONE }
-            )
-            ZoyaSubScreen.VOICE_ENGINE -> VoiceEngineScreen(
-                onBack = { activeSubScreen = ZoyaSubScreen.NONE }
-            )
-            ZoyaSubScreen.PERSONAL -> PersonalSettingsScreen(
-                initialApiKey = apiKey,
-                onApiKeySaved = { saved ->
-                    apiKey = saved.ifEmpty { buildConfigKey }
-                },
-                onBack = { activeSubScreen = ZoyaSubScreen.NONE }
-            )
-            ZoyaSubScreen.SETTINGS -> ZoyaSettingsScreen(
-                floatingOrbEnabled = floatingOrbEnabled,
-                hasOverlayPermission = hasOverlayPermission,
-                permissionsSummary = permissionsSummary,
-                isFreeTrial = isFreeTrial,
-                initialDetailPage = pendingSettingsDetailPage,
-                onUnlockPro = { featureName ->
-                    lockedFeaturePrompt = featureName
-                },
-                onToggleFloatingOrb = { next ->
-                    floatingOrbEnabled = next
-                    ZoyaOverlayManager.setFloatingOrbEnabled(context, next)
-                },
-                onRequestOverlayPermission = {
-                    ZoyaOverlayManager.openOverlayPermissionSettings(context)
-                },
-                onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
-                onOpenVoiceEngine = { activeSubScreen = ZoyaSubScreen.VOICE_ENGINE },
-                onOpenAllPermissions = { activeSubScreen = ZoyaSubScreen.ALL_PERMISSIONS },
-                onOpenAllFeaturesGuide = { activeSubScreen = ZoyaSubScreen.ALL_FEATURES_GUIDE },
-                onOpenApiKey = { showApiKeyDialog = true },
-                onOpenAppUpdate = {
-                    if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
-                        triggerUpdateCheck()
-                    } else {
-                        showUpdateDialog = true
-                    }
-                },
-                onOpenNotifications = { activeSubScreen = ZoyaSubScreen.NOTIFICATIONS },
-                onOpenBrain = {
-                    activeSubScreen = ZoyaSubScreen.NONE
-                    currentTab = ZoyaTab.PERSONA
-                },
-                onBack = {
-                    pendingSettingsDetailPage = SettingsDetailPage.HUB
-                    activeSubScreen = ZoyaSubScreen.NONE
+        AnimatedContent(
+            targetState = activeSubScreen,
+            transitionSpec = {
+                if (targetState != ZoyaSubScreen.NONE && initialState == ZoyaSubScreen.NONE) {
+                    (slideInHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        initialOffsetX = { it / 4 }
+                    ) + fadeIn(tween(180)) + scaleIn(
+                        initialScale = 0.97f,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                    )) togetherWith fadeOut(tween(130))
+                } else if (targetState == ZoyaSubScreen.NONE && initialState != ZoyaSubScreen.NONE) {
+                    fadeIn(tween(150)) togetherWith (slideOutHorizontally(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        targetOffsetX = { it / 4 }
+                    ) + fadeOut(tween(170)) + scaleOut(
+                        targetScale = 0.97f,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing)
+                    ))
+                } else {
+                    (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 5 } +
+                        fadeIn(tween(170))) togetherWith
+                        (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 6 } +
+                            fadeOut(tween(130)))
                 }
-            )
-            ZoyaSubScreen.ALL_PERMISSIONS -> AllPermissionsScreen(
-                onBack = {
-                    permissionsSummary = countGrantedPermissions(context)
-                    hasOverlayPermission = ZoyaOverlayManager.canDrawOverlays(context)
-                    activeSubScreen = ZoyaSubScreen.SETTINGS
-                }
-            )
-            ZoyaSubScreen.TOOLS -> ToolsSubScreen(
-                isFreeTrial = isFreeTrial,
-                onRunCommand = { cmd -> sendCommandOrWake(cmd) },
-                onOpenAccessibility = {
-                    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    context.startActivity(intent)
-                },
-                onOpenApiKey = { showApiKeyDialog = true },
-                onCheckUpdates = { triggerUpdateCheck() },
-                onBack = { activeSubScreen = ZoyaSubScreen.NONE }
-            )
-            ZoyaSubScreen.NOTIFICATIONS -> {
-                val displayLicenseState = fullLicenseState ?: ZoyaLicenseGateState.Unlocked(
-                    userEmail = "Free 10-Min Trial (${ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)} left)",
-                    subscription = com.example.license.ZoyaSubscriptionInfo(
-                        planName = "Free Trial (Mobile Control Locked)",
-                        status = "trial"
-                    ),
-                    remoteConfig = com.example.license.ZoyaRemoteConfig(aiServiceEnabled = true),
-                    announcements = emptyList(),
-                    lastVerifiedAtMs = System.currentTimeMillis()
-                )
-                ZoyaNotificationsScreen(
-                    licenseState = displayLicenseState,
-                    isZoyaRunning = serviceStarted || ZoyaForegroundService.activeService != null,
-                    isZoyaPaused = isZoyaPaused,
-                    availableUpdateTag = availableUpdateTag,
-                    onToggleBackgroundZoya = { turnOn ->
-                        if (turnOn) {
-                            if (!aiEnabledByOwner) {
-                                Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
-                            } else if (apiKey.isEmpty()) {
-                                showApiKeyDialog = true
-                            } else {
-                                val active = ZoyaForegroundService.activeService
-                                if (active != null) {
-                                    active.resumeZoyaInBackground()
-                                } else {
-                                    launchZoyaService()
-                                }
-                            }
+            },
+            label = "subScreen120fpsTransition"
+        ) { screen ->
+            when (screen) {
+                ZoyaSubScreen.ALL_FEATURES_GUIDE -> ZoyaAllFeaturesGuideScreen(
+                    isFreeTrial = isFreeTrial,
+                    onRunCommand = { cmd ->
+                        if (isFreeTrial && !isFreeConversationCommand(cmd)) {
+                            lockedFeaturePrompt = "Zoya Pro Features (Kotha bola chara baki sob feature)"
                         } else {
-                            val active = ZoyaForegroundService.activeService
-                            if (active != null) {
-                                active.pauseZoyaInBackground()
-                            } else {
-                                serviceStarted = false
-                            }
+                            activeSubScreen = ZoyaSubScreen.NONE
+                            sendCommandOrWake(cmd)
                         }
                     },
-                    onCheckAppUpdates = {
+                    onUnlockPro = {
+                        ZoyaLicenseController.openLicenseActivation(
+                            context,
+                            reason = "Kotha bola chara Zoya-r baki sob Romantic, Cyber o Control feature use korte Pro License Key activate korun."
+                        )
+                    },
+                    onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+                )
+                ZoyaSubScreen.VOICE_ENGINE -> VoiceEngineScreen(
+                    onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+                )
+                ZoyaSubScreen.PERSONAL -> PersonalSettingsScreen(
+                    initialApiKey = apiKey,
+                    onApiKeySaved = { saved ->
+                        apiKey = saved.ifEmpty { buildConfigKey }
+                    },
+                    onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+                )
+                ZoyaSubScreen.SETTINGS -> ZoyaSettingsScreen(
+                    floatingOrbEnabled = floatingOrbEnabled,
+                    hasOverlayPermission = hasOverlayPermission,
+                    permissionsSummary = permissionsSummary,
+                    isFreeTrial = isFreeTrial,
+                    initialDetailPage = pendingSettingsDetailPage,
+                    onUnlockPro = { featureName ->
+                        lockedFeaturePrompt = featureName
+                    },
+                    onToggleFloatingOrb = { next ->
+                        floatingOrbEnabled = next
+                        ZoyaOverlayManager.setFloatingOrbEnabled(context, next)
+                    },
+                    onRequestOverlayPermission = {
+                        ZoyaOverlayManager.openOverlayPermissionSettings(context)
+                    },
+                    onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
+                    onOpenVoiceEngine = { activeSubScreen = ZoyaSubScreen.VOICE_ENGINE },
+                    onOpenAllPermissions = { activeSubScreen = ZoyaSubScreen.ALL_PERMISSIONS },
+                    onOpenAllFeaturesGuide = { activeSubScreen = ZoyaSubScreen.ALL_FEATURES_GUIDE },
+                    onOpenApiKey = { showApiKeyDialog = true },
+                    onOpenAppUpdate = {
                         if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
                             triggerUpdateCheck()
                         } else {
                             showUpdateDialog = true
                         }
                     },
-                    onRefreshServer = {
-                        if (isFreeTrial) {
-                            ZoyaLicenseController.openLicenseActivation(context)
-                        } else {
-                            ZoyaLicenseController.refreshLiveStatus(context, force = true)
-                            Toast.makeText(context, "Syncing with Zoya Server...", Toast.LENGTH_SHORT).show()
-                        }
+                    onOpenNotifications = { activeSubScreen = ZoyaSubScreen.NOTIFICATIONS },
+                    onOpenBrain = {
+                        activeSubScreen = ZoyaSubScreen.NONE
+                        currentTab = ZoyaTab.PERSONA
                     },
-                    onLogoutLicense = {
-                        if (isFreeTrial) {
-                            ZoyaLicenseController.openLicenseActivation(context)
-                        } else {
-                            ZoyaLicenseController.logout(context)
-                        }
+                    onBack = {
+                        pendingSettingsDetailPage = SettingsDetailPage.HUB
+                        activeSubScreen = ZoyaSubScreen.NONE
+                    }
+                )
+                ZoyaSubScreen.ALL_PERMISSIONS -> AllPermissionsScreen(
+                    onBack = {
+                        permissionsSummary = countGrantedPermissions(context)
+                        hasOverlayPermission = ZoyaOverlayManager.canDrawOverlays(context)
+                        activeSubScreen = ZoyaSubScreen.SETTINGS
+                    }
+                )
+                ZoyaSubScreen.TOOLS -> ToolsSubScreen(
+                    isFreeTrial = isFreeTrial,
+                    onRunCommand = { cmd -> sendCommandOrWake(cmd) },
+                    onOpenAccessibility = {
+                        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        context.startActivity(intent)
                     },
+                    onOpenApiKey = { showApiKeyDialog = true },
+                    onCheckUpdates = { triggerUpdateCheck() },
                     onBack = { activeSubScreen = ZoyaSubScreen.NONE }
                 )
+                ZoyaSubScreen.NOTIFICATIONS -> {
+                    val displayLicenseState = fullLicenseState ?: ZoyaLicenseGateState.Unlocked(
+                        userEmail = "Free 10-Min Trial (${ZoyaFreeTrialManager.formatCountdown(freeTrialRemainingMs)} left)",
+                        subscription = com.example.license.ZoyaSubscriptionInfo(
+                            planName = "Free Trial (Mobile Control Locked)",
+                            status = "trial"
+                        ),
+                        remoteConfig = com.example.license.ZoyaRemoteConfig(aiServiceEnabled = true),
+                        announcements = emptyList(),
+                        lastVerifiedAtMs = System.currentTimeMillis()
+                    )
+                    ZoyaNotificationsScreen(
+                        licenseState = displayLicenseState,
+                        isZoyaRunning = serviceStarted || ZoyaForegroundService.activeService != null,
+                        isZoyaPaused = isZoyaPaused,
+                        availableUpdateTag = availableUpdateTag,
+                        onToggleBackgroundZoya = { turnOn ->
+                            if (turnOn) {
+                                if (!aiEnabledByOwner) {
+                                    Toast.makeText(context, "Owner ne AI service abhi OFF kar rakha hai", Toast.LENGTH_SHORT).show()
+                                } else if (apiKey.isEmpty()) {
+                                    showApiKeyDialog = true
+                                } else {
+                                    val active = ZoyaForegroundService.activeService
+                                    if (active != null) {
+                                        active.resumeZoyaInBackground()
+                                    } else {
+                                        launchZoyaService()
+                                    }
+                                }
+                            } else {
+                                val active = ZoyaForegroundService.activeService
+                                if (active != null) {
+                                    active.pauseZoyaInBackground()
+                                } else {
+                                    serviceStarted = false
+                                }
+                            }
+                        },
+                        onCheckAppUpdates = {
+                            if (updateResult is UpdateCheckResult.Idle || updateResult is UpdateCheckResult.Error) {
+                                triggerUpdateCheck()
+                            } else {
+                                showUpdateDialog = true
+                            }
+                        },
+                        onRefreshServer = {
+                            if (isFreeTrial) {
+                                ZoyaLicenseController.openLicenseActivation(context)
+                            } else {
+                                ZoyaLicenseController.refreshLiveStatus(context, force = true)
+                                Toast.makeText(context, "Syncing with Zoya Server...", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onLogoutLicense = {
+                            if (isFreeTrial) {
+                                ZoyaLicenseController.openLicenseActivation(context)
+                            } else {
+                                ZoyaLicenseController.logout(context)
+                            }
+                        },
+                        onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+                    )
+                }
+                ZoyaSubScreen.NONE -> {}
             }
-            ZoyaSubScreen.NONE -> {}
         }
     }
 
@@ -1666,7 +1727,16 @@ private fun HomeTabContent(
                     }
                 }
 
+                val menuButtonInteraction = remember { MutableInteractionSource() }
+                val isMenuBtnPressed by menuButtonInteraction.collectIsPressedAsState()
+                val menuBtnScale by animateFloatAsState(
+                    targetValue = if (isMenuBtnPressed) 0.90f else 1f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 850f),
+                    label = "menuBtnScale"
+                )
                 Surface(
+                    onClick = onOpenMenu,
+                    interactionSource = menuButtonInteraction,
                     color = ObsidianSurfaceVariant.copy(alpha = 0.68f),
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(
@@ -1675,23 +1745,21 @@ private fun HomeTabContent(
                     ),
                     modifier = Modifier
                         .size(52.dp)
+                        .minimumInteractiveComponentSize()
+                        .graphicsLayer {
+                            scaleX = menuBtnScale
+                            scaleY = menuBtnScale
+                        }
                         .clip(RoundedCornerShape(16.dp))
+                        .testTag("settings_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        IconButton(
-                            onClick = onOpenMenu,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "Settings",
-                                tint = PearlWhite,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Settings",
+                            tint = PearlWhite,
+                            modifier = Modifier.size(24.dp)
+                        )
                         if (hasUnreadNotifications || availableUpdateTag != null) {
                             Box(
                                 modifier = Modifier
@@ -2380,6 +2448,8 @@ private fun PromptCapsuleBar(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = PearlWhite),
                     cursorBrush = SolidColor(SkyGlowLight),
                     modifier = Modifier.fillMaxWidth()
@@ -2986,8 +3056,8 @@ private fun ToolsTabContent(
 private fun ChatTabContent(
     promptDraft: String,
     onPromptChange: (String) -> Unit,
-    onSendPrompt: () -> Unit,
-    onOpenChatGptSettings: () -> Unit
+    isImeVisible: Boolean,
+    onSendPrompt: () -> Unit
 ) {
     val context = LocalContext.current
     val messages by ZoyaChatGptManager.messages.collectAsStateWithLifecycle()
@@ -2999,53 +3069,102 @@ private fun ChatTabContent(
         ZoyaChatGptManager.syncKeyState(context)
     }
 
-    LaunchedEffect(messages.size, isSending) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    val coroutineScope = rememberCoroutineScope()
+    var showClearChatDialog by remember { mutableStateOf(false) }
+    val isWaitingForReply = isSending && messages.lastOrNull()?.isTyping != true
+    val isActivelyTyping = messages.lastOrNull()?.isTyping == true
+
+    LaunchedEffect(messages.size, isWaitingForReply, isImeVisible) {
+        val totalItems = messages.size + if (isWaitingForReply) 1 else 0
+        if (totalItems > 0) {
+            listState.animateScrollToItem(totalItems - 1)
         }
     }
 
     val hasChatGptKey = configuredKey.isNotEmpty()
+    val chatTransition = rememberInfiniteTransition(label = "zoyaChat120fps")
+    val cursorAlpha by chatTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(460, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cursorAlpha"
+    )
+    val dotPhase by chatTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * kotlin.math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dotPhase"
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = "Zoya Chat",
                     style = MaterialTheme.typography.headlineMedium,
                     color = PearlWhite
                 )
-                Text(
-                    text = when {
-                        isSending -> "Zoya typing..."
-                        hasChatGptKey -> "Gemini Chat Ready"
-                        else -> "Gemini API Key required"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when {
-                        isSending -> AmberWarm
-                        hasChatGptKey -> EmeraldGlow
-                        else -> CrimsonSoft
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    isWaitingForReply || isActivelyTyping -> AmberWarm
+                                    hasChatGptKey -> AuroraTeal
+                                    else -> CrimsonSoft
+                                }
+                            )
+                    )
+                    Text(
+                        text = when {
+                            isWaitingForReply || isActivelyTyping -> "Tomar jonno likhchi..."
+                            hasChatGptKey -> "Always here for you ♡"
+                            else -> "Key add korlei kotha hobe ♡"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = when {
+                            isWaitingForReply || isActivelyTyping -> AmberWarm
+                            hasChatGptKey -> AuroraTeal
+                            else -> CrimsonSoft
+                        }
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = messages.isNotEmpty() || isSending,
+                enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.88f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
+                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.88f)
+            ) {
+                ZoyaClearChatPill(
+                    onClick = { showClearChatDialog = true }
                 )
             }
-            SoftClayPillButton(
-                label = if (hasChatGptKey) "Gemini Key" else "Add Key",
-                icon = Icons.Rounded.Key,
-                modifier = Modifier.width(142.dp),
-                onClick = onOpenChatGptSettings
-            )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         if (messages.isEmpty()) {
             Box(
@@ -3065,15 +3184,15 @@ private fun ChatTabContent(
                         modifier = Modifier.size(34.dp)
                     )
                     Text(
-                        text = if (hasChatGptKey) "Start chatting with Zoya" else "Gemini API Key Set Koro",
+                        text = if (hasChatGptKey) "Kotha bolba naki? ♡" else "API Key Set Koro",
                         style = MaterialTheme.typography.titleMedium,
                         color = PearlWhite
                     )
                     Text(
                         text = if (hasChatGptKey) {
-                            "Niche message likhe Zoya-er sathe Gemini diye chat koro."
+                            "Mon ja chay niche likhe pathao, ami pashei achi."
                         } else {
-                            "Voice ar Chat duitar jonnoi apnar Gemini API Key save koro."
+                            "Voice ar Chat duitar jonnoi apnar API Key save koro."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = SilverMuted
@@ -3081,45 +3200,45 @@ private fun ChatTabContent(
                 }
             }
         } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                items(messages, key = { it.id }) { message ->
-                    val isUser = message.role == "user"
-                    val isZoya = message.role == "assistant"
-                    val isError = message.role == "error"
-                    val displayLabel = when {
-                        isUser -> "You: ${message.text}"
-                        isZoya -> "Zoya: ${message.text}"
-                        else -> message.text
-                    }
-                    Surface(
-                        color = when {
-                            isUser -> SkyGlowPrimary.copy(alpha = 0.18f)
-                            isZoya -> AuroraTeal.copy(alpha = 0.14f)
-                            isError -> CrimsonSoft.copy(alpha = 0.16f)
-                            else -> ObsidianSurfaceVariant.copy(alpha = 0.78f)
-                        },
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                isUser -> SkyGlowLight.copy(alpha = 0.35f)
-                                isZoya -> AuroraTeal.copy(alpha = 0.30f)
-                                isError -> CrimsonSoft.copy(alpha = 0.45f)
-                                else -> HairlineBorder
+                val maxBubbleWidth = (maxWidth * 0.82f).coerceAtMost(420.dp)
+                val totalListItems = messages.size + if (isWaitingForReply) 1 else 0
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        ZoyaDynamicChatBubble(
+                            message = message,
+                            maxBubbleWidth = maxBubbleWidth,
+                            cursorAlpha = cursorAlpha,
+                            onTypingProgress = {
+                                if (totalListItems > 0) {
+                                    coroutineScope.launch {
+                                        listState.scrollToItem(totalListItems - 1, 100_000)
+                                    }
+                                }
+                            },
+                            onTypingFinished = { msgId ->
+                                ZoyaChatGptManager.markMessageTyped(msgId)
                             }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = displayLabel,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isError) CrimsonSoft else PearlWhite.copy(alpha = 0.94f),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
+                    }
+
+                    if (isWaitingForReply) {
+                        item(key = "zoya_typing_indicator") {
+                            ZoyaTypingDotsBubble(
+                                maxBubbleWidth = maxBubbleWidth,
+                                dotPhase = dotPhase
+                            )
+                        }
                     }
                 }
             }
@@ -3132,6 +3251,420 @@ private fun ChatTabContent(
             onValueChange = onPromptChange,
             onSend = onSendPrompt
         )
+    }
+
+    if (showClearChatDialog) {
+        ZoyaClearChatDialog(
+            onDismiss = { showClearChatDialog = false },
+            onConfirmClear = {
+                ZoyaChatGptManager.clearChatHistory()
+                showClearChatDialog = false
+                Toast.makeText(context, "Chat clear kora hoyeche ✨", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun ZoyaClearChatPill(
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "clearPillScale"
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(50),
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    RoseSilk.copy(alpha = 0.55f),
+                    AuroraViolet.copy(alpha = 0.35f)
+                )
+            )
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .testTag("clear_chat_button")
+    ) {
+        Row(
+            modifier = Modifier
+                .background(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            ObsidianElevated.copy(alpha = 0.88f),
+                            RoseSilk.copy(alpha = 0.16f)
+                        )
+                    )
+                )
+                .padding(horizontal = 13.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteSweep,
+                contentDescription = "Clear chat history",
+                tint = RoseSilk,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.3.sp
+                ),
+                color = PearlWhite
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZoyaClearChatDialog(
+    onDismiss: () -> Unit,
+    onConfirmClear: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = ObsidianSurface.copy(alpha = 0.96f),
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        RoseSilk.copy(alpha = 0.45f),
+                        SkyGlowLight.copy(alpha = 0.25f),
+                        HairlineBorder
+                    )
+                )
+            ),
+            shadowElevation = 18.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .background(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                RoseSilk.copy(alpha = 0.09f),
+                                Color.Transparent,
+                                ObsidianDeep.copy(alpha = 0.55f)
+                            )
+                        )
+                    )
+                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(
+                            brush = Brush.radialGradient(
+                                listOf(
+                                    RoseSilk.copy(alpha = 0.28f),
+                                    CrimsonSoft.copy(alpha = 0.10f)
+                                )
+                            )
+                        )
+                        .border(1.dp, RoseSilk.copy(alpha = 0.48f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = RoseSilk,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Chat Clear Korba?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = PearlWhite,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = "Shob purono kotha muche giye Zoya-er sathe notun kore chat shuru hobe.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SilverMuted,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(50),
+                        color = ObsidianElevated.copy(alpha = 0.8f),
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("cancel_clear_chat_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Thak",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PearlWhite.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onConfirmClear,
+                        shape = RoundedCornerShape(50),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, RoseSilk.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("confirm_clear_chat_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    brush = Brush.horizontalGradient(
+                                        listOf(
+                                            RoseSilk.copy(alpha = 0.85f),
+                                            CrimsonSoft.copy(alpha = 0.9f)
+                                        )
+                                    )
+                                )
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Clear Chat",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoyaDynamicChatBubble(
+    message: com.example.chat.ChatGptMessage,
+    maxBubbleWidth: Dp,
+    cursorAlpha: Float,
+    onTypingProgress: () -> Unit,
+    onTypingFinished: (String) -> Unit
+) {
+    val isUser = message.role == "user"
+    val isZoya = message.role == "assistant"
+    val isError = message.role == "error"
+
+    var visibleProgress by remember(message.id) {
+        mutableFloatStateOf(if (isZoya && message.isTyping) 0f else message.text.length.toFloat())
+    }
+    var lastReportedChars by remember(message.id) {
+        mutableIntStateOf(if (isZoya && message.isTyping) 0 else message.text.length)
+    }
+
+    LaunchedEffect(message.id, message.isTyping, message.text) {
+        val fullText = message.text
+        if (!isZoya || !message.isTyping) {
+            visibleProgress = fullText.length.toFloat()
+            return@LaunchedEffect
+        }
+        if (fullText.isEmpty()) {
+            onTypingFinished(message.id)
+            return@LaunchedEffect
+        }
+        var startNanos = 0L
+        // Slow, natural, effortless pace driven on every native 120Hz display frame
+        val charsPerSecond = when {
+            fullText.length <= 70 -> 17f
+            fullText.length <= 200 -> 23f
+            else -> 32f
+        }
+        while (visibleProgress < fullText.length.toFloat()) {
+            withFrameNanos { frameNanos ->
+                if (startNanos == 0L) startNanos = frameNanos
+                val elapsedSec = ((frameNanos - startNanos) / 1_000_000_000f).coerceAtLeast(0f)
+                val target = (elapsedSec * charsPerSecond).coerceIn(0f, fullText.length.toFloat())
+                visibleProgress = target
+                val currentInt = target.toInt()
+                if (currentInt >= lastReportedChars + 8 || (currentInt == fullText.length && currentInt != lastReportedChars)) {
+                    lastReportedChars = currentInt
+                    onTypingProgress()
+                }
+            }
+        }
+        visibleProgress = fullText.length.toFloat()
+        onTypingFinished(message.id)
+    }
+
+    val bubbleShape = when {
+        isUser -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+        isZoya -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
+        else -> RoundedCornerShape(18.dp)
+    }
+    val textColor = if (isError) CrimsonSoft else PearlWhite.copy(alpha = 0.95f)
+    val fullLen = message.text.length
+    val solidChars = visibleProgress.toInt().coerceIn(0, fullLen)
+    val nextCharFraction = (visibleProgress - solidChars).coerceIn(0f, 1f)
+    val stillTyping = isZoya && message.isTyping && solidChars < fullLen
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Surface(
+            color = when {
+                isUser -> SkyGlowPrimary.copy(alpha = 0.22f)
+                isZoya -> AuroraTeal.copy(alpha = 0.14f)
+                isError -> CrimsonSoft.copy(alpha = 0.16f)
+                else -> ObsidianSurfaceVariant.copy(alpha = 0.78f)
+            },
+            shape = bubbleShape,
+            border = BorderStroke(
+                1.dp,
+                when {
+                    isUser -> SkyGlowLight.copy(alpha = 0.42f)
+                    isZoya -> AuroraTeal.copy(alpha = 0.34f)
+                    isError -> CrimsonSoft.copy(alpha = 0.48f)
+                    else -> HairlineBorder
+                }
+            ),
+            modifier = Modifier
+                .widthIn(min = 52.dp, max = maxBubbleWidth)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (isZoya) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (stillTyping) AmberWarm else AuroraTeal)
+                        )
+                        Text(
+                            text = "Zoya",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = AuroraTeal
+                        )
+                    }
+                }
+
+                val renderedText = if (!isZoya || !message.isTyping) {
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = textColor)) {
+                            append(message.text)
+                        }
+                    }
+                } else {
+                    buildAnnotatedString {
+                        if (solidChars > 0) {
+                            withStyle(SpanStyle(color = textColor)) {
+                                append(message.text.substring(0, solidChars))
+                            }
+                        }
+                        if (solidChars < fullLen && nextCharFraction > 0.04f) {
+                            withStyle(SpanStyle(color = textColor.copy(alpha = 0.25f + 0.75f * nextCharFraction))) {
+                                append(message.text[solidChars])
+                            }
+                        }
+                        if (stillTyping) {
+                            withStyle(SpanStyle(color = SkyGlowLight.copy(alpha = cursorAlpha))) {
+                                append(" ▌")
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = renderedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoyaTypingDotsBubble(
+    maxBubbleWidth: Dp,
+    dotPhase: Float
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Surface(
+            color = AuroraTeal.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
+            border = BorderStroke(1.dp, AuroraTeal.copy(alpha = 0.34f)),
+            modifier = Modifier.widthIn(min = 76.dp, max = maxBubbleWidth)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (i in 0 until 3) {
+                    val wave = kotlin.math.sin((dotPhase - i * 0.85f).toDouble()).toFloat()
+                    val yOffsetPx = -wave.coerceAtLeast(0f) * 6f
+                    val dotAlpha = 0.38f + 0.62f * ((wave + 1f) * 0.5f)
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .graphicsLayer {
+                                translationY = yOffsetPx
+                                alpha = dotAlpha
+                            }
+                            .clip(CircleShape)
+                            .background(SkyGlowLight)
+                    )
+                }
+            }
+        }
     }
 }
 

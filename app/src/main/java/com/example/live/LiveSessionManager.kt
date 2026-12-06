@@ -63,7 +63,7 @@ class LiveSessionManager(
     companion object {
         private const val TAG = "GeminiLiveSession"
         private const val PRIMARY_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
-        private const val FALLBACK_LIVE_MODEL = "models/gemini-2.0-flash-live-001"
+        private const val FALLBACK_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
     }
 
     private val _zoyaState = MutableStateFlow(ZoyaState.IDLE)
@@ -674,7 +674,8 @@ class LiveSessionManager(
             "$userProfileNote" +
             "${language.promptInstruction} Also seamlessly adapt if the user switches between Bangla, Banglish, English, or Hindi. " +
             "$paceNote Keep voice replies natural, expressive, and concise (1-2 short sentences) so conversation feels instant and alive. " +
-            "For ANY device/phone/app/WhatsApp/messaging/alarm/flashlight/settings/memory/cyber/romantic task, call `openApp`, `closeApp`, `goToSleepMode`, `openZoyaWebsite`, or `delegatePhoneTask` immediately and confirm briefly after it runs." +
+            "For ANY device/phone/app/WhatsApp/messaging/alarm/flashlight/settings/memory/cyber/romantic task, call `openApp`, `closeApp`, `goToSleepMode`, `openZoyaWebsite`, or `delegatePhoneTask` immediately and confirm briefly after it runs. " +
+            "STRICT CONTACT RULE: Never guess, invent, or swap a spoken contact name (like Arohi) with another person from history or notifications. Always pass the exact spoken name; if the tool says the name was not found ('Ami ... paini'), tell the user clearly 'Ami ei name paini'." +
             memoriesSection
     }
 

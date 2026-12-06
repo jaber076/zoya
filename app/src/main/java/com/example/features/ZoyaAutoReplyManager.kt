@@ -790,9 +790,10 @@ object ZoyaAutoReplyManager {
         if (turns.isEmpty()) return null
 
         val attempts = listOf(
+            "gemini-3.5-flash-lite" to false,
+            "gemini-3-flash-preview" to false,
             "gemini-2.5-flash" to true,
             "gemini-2.5-flash" to false,
-            "gemini-2.0-flash" to false,
             "gemini-2.5-flash-lite" to false
         )
         val endpoints = if (!isAq) {

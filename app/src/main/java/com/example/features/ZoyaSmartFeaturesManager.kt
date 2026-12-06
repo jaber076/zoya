@@ -212,6 +212,57 @@ object ZoyaSmartFeaturesManager {
         }
     }
 
+    private fun filterDirectReplyActionsByPlatform(preferredPlatform: String): List<CachedDirectReplyAction> {
+        val platformLower = preferredPlatform.trim().lowercase()
+        if (platformLower.isEmpty() || platformLower == "auto") {
+            return directReplyActions.toList()
+        }
+        return directReplyActions.filter { cached ->
+            when {
+                platformLower.contains("whatsapp") -> cached.appLabel.equals("WhatsApp", ignoreCase = true)
+                platformLower.contains("messenger") || platformLower.contains("fb") -> cached.appLabel.equals("Messenger", ignoreCase = true)
+                platformLower.contains("telegram") -> cached.appLabel.equals("Telegram", ignoreCase = true)
+                platformLower.contains("instagram") -> cached.appLabel.equals("Instagram", ignoreCase = true)
+                platformLower.contains("sms") -> cached.appLabel.equals("SMS", ignoreCase = true)
+                else -> true
+            }
+        }
+    }
+
+    private fun findMatchingDirectReplyAction(
+        recipientQuery: String,
+        preferredPlatform: String
+    ): CachedDirectReplyAction? {
+        if (directReplyActions.isEmpty()) return null
+        val cleanRecipient = recipientQuery.trim().lowercase()
+        val platformFiltered = filterDirectReplyActionsByPlatform(preferredPlatform)
+        if (platformFiltered.isEmpty()) return null
+
+        if (cleanRecipient.isEmpty() ||
+            cleanRecipient in setOf("last", "reply", "him", "her", "odom", "take", "oke", "tare")
+        ) {
+            return platformFiltered.firstOrNull()
+        }
+
+        // Phase 1: English match first
+        val englishMatch = platformFiltered.firstOrNull {
+            com.example.tools.ContactNameMatcher.matchesNotificationEnglish(it.senderName, recipientQuery)
+        }
+        if (englishMatch != null) return englishMatch
+
+        // Phase 2: Bengali fallback match
+        return platformFiltered.firstOrNull {
+            com.example.tools.ContactNameMatcher.matchesNotificationBengali(it.senderName, recipientQuery)
+        }
+    }
+
+    fun hasBackgroundDirectReplyMatch(
+        recipientQuery: String,
+        preferredPlatform: String = ""
+    ): String? {
+        return findMatchingDirectReplyAction(recipientQuery, preferredPlatform)?.senderName
+    }
+
     /**
      * Attempts to send a 100% background reply via Notification RemoteInput (without opening WhatsApp/Messenger/Telegram).
      * Returns a non-null confirmation message if sent in the background, or null if no active reply action is cached.
@@ -223,35 +274,8 @@ object ZoyaSmartFeaturesManager {
         preferredPlatform: String = ""
     ): String? {
         if (messageText.isBlank() || directReplyActions.isEmpty()) return null
-        val cleanRecipient = recipientQuery.trim().lowercase()
-        val platformLower = preferredPlatform.trim().lowercase()
 
-        val platformFiltered = if (platformLower.isEmpty() || platformLower == "auto") {
-            directReplyActions.toList()
-        } else {
-            directReplyActions.filter { cached ->
-                when {
-                    platformLower.contains("whatsapp") -> cached.appLabel.equals("WhatsApp", ignoreCase = true)
-                    platformLower.contains("messenger") || platformLower.contains("fb") -> cached.appLabel.equals("Messenger", ignoreCase = true)
-                    platformLower.contains("telegram") -> cached.appLabel.equals("Telegram", ignoreCase = true)
-                    platformLower.contains("instagram") -> cached.appLabel.equals("Instagram", ignoreCase = true)
-                    platformLower.contains("sms") -> cached.appLabel.equals("SMS", ignoreCase = true)
-                    else -> true
-                }
-            }.ifEmpty { directReplyActions.toList() }
-        }
-
-        val target = if (cleanRecipient.isEmpty() ||
-            cleanRecipient in setOf("last", "reply", "him", "her", "odom", "take", "oke", "tare")
-        ) {
-            platformFiltered.firstOrNull()
-        } else {
-            platformFiltered.firstOrNull { it.senderName.lowercase() == cleanRecipient }
-                ?: platformFiltered.firstOrNull {
-                    it.senderName.lowercase().contains(cleanRecipient) ||
-                        cleanRecipient.contains(it.senderName.lowercase())
-                }
-        } ?: return null
+        val target = findMatchingDirectReplyAction(recipientQuery, preferredPlatform) ?: return null
 
         val remoteInputs = target.action.remoteInputs ?: return null
         val pendingIntent = target.action.actionIntent ?: return null

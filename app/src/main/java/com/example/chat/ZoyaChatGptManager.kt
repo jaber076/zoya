@@ -37,6 +37,7 @@ data class ChatGptMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String, // "user", "assistant", or "error"
     val text: String,
+    val isTyping: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -47,7 +48,7 @@ data class ChatGptMessage(
 object ZoyaChatGptManager {
     const val PREFS_NAME = "ZoyaPrefs"
     const val KEY_GEMINI_API_KEY = "api_key"
-    const val DEFAULT_MODEL = "gemini-2.5-flash"
+    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
@@ -65,6 +66,9 @@ object ZoyaChatGptManager {
 
     @Volatile
     private var cachedEndpointMode: String = ""
+
+    @Volatile
+    private var chatEpoch: Long = 0L
 
     private val _messages = MutableStateFlow<List<ChatGptMessage>>(emptyList())
     val messages: StateFlow<List<ChatGptMessage>> = _messages.asStateFlow()
@@ -105,7 +109,9 @@ object ZoyaChatGptManager {
     }
 
     fun clearChatHistory() {
+        chatEpoch++
         _messages.value = emptyList()
+        _isSending.value = false
     }
 
     fun sendUserMessage(
@@ -123,6 +129,7 @@ object ZoyaChatGptManager {
         }
 
         val appContext = context.applicationContext
+        val epochAtSend = chatEpoch
         val userMsg = ChatGptMessage(role = "user", text = trimmed)
         _messages.value = _messages.value + userMsg
         _isSending.value = true
@@ -134,12 +141,17 @@ object ZoyaChatGptManager {
                     apiKey = apiKey,
                     conversation = _messages.value
                 )
+                if (epochAtSend != chatEpoch) return@launch
                 replyResult.fold(
                     onSuccess = { replyText ->
-                        _messages.value = _messages.value + ChatGptMessage(
-                            role = "assistant",
-                            text = replyText
-                        )
+                        val clean = replyText.trim()
+                        if (clean.isNotEmpty()) {
+                            _messages.value = _messages.value + ChatGptMessage(
+                                role = "assistant",
+                                text = clean,
+                                isTyping = true
+                            )
+                        }
                     },
                     onFailure = { err ->
                         _messages.value = _messages.value + ChatGptMessage(
@@ -149,8 +161,18 @@ object ZoyaChatGptManager {
                     }
                 )
             } finally {
-                _isSending.value = false
+                if (epochAtSend == chatEpoch) {
+                    _isSending.value = false
+                }
             }
+        }
+    }
+
+    fun markMessageTyped(messageId: String) {
+        val current = _messages.value
+        if (current.none { it.id == messageId && it.isTyping }) return
+        _messages.value = current.map { item ->
+            if (item.id == messageId) item.copy(isTyping = false) else item
         }
     }
 
@@ -188,23 +210,43 @@ object ZoyaChatGptManager {
             val endpoints = if (!isAq) {
                 listOf("gemini")
             } else if (cachedEndpointKey == apiKey && cachedEndpointMode.isNotEmpty()) {
-                if (cachedEndpointMode == "vertex") listOf("vertex", "gemini") else listOf("gemini", "vertex")
+                when (cachedEndpointMode) {
+                    "live_ws" -> listOf("live_ws", "gemini", "vertex")
+                    "vertex" -> listOf("vertex", "gemini")
+                    else -> listOf("gemini", "vertex")
+                }
             } else {
                 listOf("gemini", "vertex")
             }
 
-            val modelAttempts = listOf(
-                "gemini-2.5-flash" to true,
-                "gemini-2.5-flash" to false,
-                "gemini-2.0-flash" to false,
-                "gemini-2.5-flash-lite" to false
+            if (endpoints.firstOrNull() == "live_ws") {
+                val liveQuick = requestGeminiLiveChatFallback(
+                    context = context,
+                    apiKey = apiKey,
+                    systemPrompt = systemPrompt,
+                    mergedTurns = mergedTurns
+                )
+                if (liveQuick.isSuccess) return@withContext liveQuick
+            }
+
+            // Try gemini-3.5-flash-lite first (with tools, then plain text), with older fallbacks
+            val restAttempts = listOf(
+                Triple("gemini-3.5-flash-lite", false, true),
+                Triple("gemini-3.5-flash-lite", false, false),
+                Triple("gemini-3.5-flash-lite", true, false),
+                Triple("gemini-3-flash-preview", false, true),
+                Triple("gemini-3-flash-preview", false, false),
+                Triple("gemini-2.5-flash-lite", false, false),
+                Triple("gemini-2.5-flash", true, true),
+                Triple("gemini-2.5-flash", false, false)
             )
 
-            var lastErrorMsg = "Gemini Error. Please check your internet connection or API Key."
+            var geminiErrorMsg: String? = null
+            var vertexErrorMsg: String? = null
 
-            for (endpoint in endpoints) {
+            for (endpoint in endpoints.filter { it != "live_ws" }) {
                 var endpointAuthRejected = false
-                for ((modelId, includeThinking) in modelAttempts) {
+                for ((modelId, includeThinking, includeTools) in restAttempts) {
                     val payload = buildJsonObject {
                         putJsonObject("systemInstruction") {
                             putJsonArray("parts") {
@@ -221,8 +263,10 @@ object ZoyaChatGptManager {
                                 }
                             }
                         }
-                        putJsonArray("tools") {
-                            add(DualModelRouter.talkRouterToolsJson)
+                        if (includeTools) {
+                            putJsonArray("tools") {
+                                add(DualModelRouter.talkRouterToolsJson)
+                            }
                         }
                         putJsonObject("generationConfig") {
                             put("temperature", 0.8)
@@ -254,10 +298,15 @@ object ZoyaChatGptManager {
                                         ?.takeIf { it.isNotBlank() }
                                 }.getOrNull()
 
-                                lastErrorMsg = when (response.code) {
-                                    400, 401, 403 -> apiErr ?: "Invalid Gemini API key (${response.code}). Settings me jaakar sahi Gemini API key save karo."
+                                val formattedErr = when (response.code) {
+                                    400, 401, 403 -> apiErr ?: "Invalid Gemini API key (${response.code})."
                                     429 -> apiErr ?: "Gemini API quota/rate limit reached (429). Ektu por abar try koro."
                                     else -> apiErr ?: "Gemini Error (${response.code}). Please try again."
+                                }
+                                if (endpoint == "gemini") {
+                                    if (geminiErrorMsg == null) geminiErrorMsg = formattedErr
+                                } else {
+                                    vertexErrorMsg = formattedErr
                                 }
                                 if (response.code == 401 || response.code == 403) {
                                     endpointAuthRejected = true
@@ -326,7 +375,23 @@ object ZoyaChatGptManager {
                 }
             }
 
-            Result.failure(IllegalStateException(lastErrorMsg))
+            // Fallback: use Gemini Live WebSocket (BidiGenerateContent) if REST endpoints are restricted
+            val liveFallback = requestGeminiLiveChatFallback(
+                context = context,
+                apiKey = apiKey,
+                systemPrompt = systemPrompt,
+                mergedTurns = mergedTurns
+            )
+            if (liveFallback.isSuccess) {
+                cachedEndpointKey = apiKey
+                cachedEndpointMode = "live_ws"
+                return@withContext liveFallback
+            }
+
+            val bestError = geminiErrorMsg
+                ?: vertexErrorMsg?.takeUnless { it.contains("aiplatform.googleapis.com", ignoreCase = true) }
+                ?: "Gemini Chat connect korte parche na. Settings -> API Key e valid Gemini key check koro."
+            Result.failure(IllegalStateException(bestError))
         } catch (e: Exception) {
             Result.failure(
                 IllegalStateException(
@@ -334,6 +399,153 @@ object ZoyaChatGptManager {
                 )
             )
         }
+    }
+
+    private suspend fun requestGeminiLiveChatFallback(
+        context: Context,
+        apiKey: String,
+        systemPrompt: String,
+        mergedTurns: List<Pair<String, String>>
+    ): Result<String> {
+        val candidates = listOf(
+            Triple("v1beta", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1alpha", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
+            Triple("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
+            Triple("v1beta", "models/gemini-2.0-flash-live-001", false),
+            Triple("v1alpha", "models/gemini-2.0-flash-live-001", false)
+        )
+
+        var lastErr = "Live WebSocket chat fallback failed."
+        for ((versionPath, modelName, audioTranscriptionMode) in candidates) {
+            val attemptResult = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(14_000L) {
+                    kotlinx.coroutines.suspendCancellableCoroutine<Result<String>> { cont ->
+                        val textBuffer = StringBuilder()
+                        val transcriptBuffer = StringBuilder()
+                        val req = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
+                        val ws = httpClient.newWebSocket(req, object : okhttp3.WebSocketListener() {
+                            override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+                                val setupMsg = buildJsonObject {
+                                    putJsonObject("setup") {
+                                        put("model", modelName)
+                                        putJsonObject("generationConfig") {
+                                            putJsonArray("responseModalities") {
+                                                add(if (audioTranscriptionMode) "AUDIO" else "TEXT")
+                                            }
+                                            put("temperature", 0.75)
+                                            if (audioTranscriptionMode) {
+                                                putJsonObject("thinkingConfig") {
+                                                    put("thinkingBudget", 0)
+                                                }
+                                            }
+                                        }
+                                        if (audioTranscriptionMode) {
+                                            putJsonObject("outputAudioTranscription") {}
+                                        }
+                                        putJsonObject("systemInstruction") {
+                                            putJsonArray("parts") {
+                                                add(buildJsonObject { put("text", systemPrompt) })
+                                            }
+                                        }
+                                    }
+                                }
+                                webSocket.send(setupMsg.toString())
+                            }
+
+                            override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                                handlePayload(webSocket, text)
+                            }
+
+                            override fun onMessage(webSocket: okhttp3.WebSocket, bytes: okio.ByteString) {
+                                handlePayload(webSocket, bytes.utf8())
+                            }
+
+                            private fun handlePayload(webSocket: okhttp3.WebSocket, raw: String) {
+                                runCatching {
+                                    val obj = json.parseToJsonElement(raw).jsonObject
+                                    if (obj.containsKey("setupComplete")) {
+                                        val turnsPayload = buildJsonObject {
+                                            putJsonObject("clientContent") {
+                                                putJsonArray("turns") {
+                                                    for ((role, msgText) in mergedTurns.takeLast(8)) {
+                                                        add(buildJsonObject {
+                                                            put("role", role)
+                                                            putJsonArray("parts") {
+                                                                add(buildJsonObject { put("text", msgText) })
+                                                            }
+                                                        })
+                                                    }
+                                                }
+                                                put("turnComplete", true)
+                                            }
+                                        }
+                                        webSocket.send(turnsPayload.toString())
+                                        return
+                                    }
+
+                                    val serverContent = obj["serverContent"]?.jsonObject
+                                    serverContent?.get("outputTranscription")?.jsonObject
+                                        ?.get("text")?.jsonPrimitive?.content
+                                        ?.let { transcriptBuffer.append(it) }
+
+                                    serverContent?.get("modelTurn")?.jsonObject
+                                        ?.get("parts")?.jsonArray
+                                        ?.forEach { partEl ->
+                                            val part = partEl.jsonObject
+                                            val isThought = part["thought"]?.jsonPrimitive?.content == "true"
+                                            if (!isThought) {
+                                                part["text"]?.jsonPrimitive?.content?.let { textBuffer.append(it) }
+                                            }
+                                        }
+
+                                    val turnDone = serverContent?.get("turnComplete")?.jsonPrimitive?.content == "true"
+                                    if (turnDone) {
+                                        val finalReply = textBuffer.toString().trim()
+                                            .ifEmpty { transcriptBuffer.toString().trim() }
+                                        runCatching { webSocket.close(1000, "Done") }
+                                        if (cont.isActive) {
+                                            if (finalReply.isNotEmpty()) {
+                                                cont.resumeWith(Result.success(Result.success(finalReply)))
+                                            } else {
+                                                cont.resumeWith(Result.success(Result.failure(IllegalStateException("Empty reply"))))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) {
+                                if (cont.isActive) {
+                                    cont.resumeWith(Result.success(Result.failure(IllegalStateException(t.message ?: "WS failure"))))
+                                }
+                            }
+
+                            override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
+                                val finalReply = textBuffer.toString().trim()
+                                    .ifEmpty { transcriptBuffer.toString().trim() }
+                                if (cont.isActive) {
+                                    if (finalReply.isNotEmpty()) {
+                                        cont.resumeWith(Result.success(Result.success(finalReply)))
+                                    } else {
+                                        cont.resumeWith(Result.success(Result.failure(IllegalStateException(reason.ifBlank { "Closed ($code)" }))))
+                                    }
+                                }
+                            }
+                        })
+                        cont.invokeOnCancellation {
+                            runCatching { ws.cancel() }
+                        }
+                    }
+                } ?: Result.failure(IllegalStateException("Timed out"))
+            }.getOrElse { Result.failure(it) }
+
+            if (attemptResult.isSuccess) {
+                return attemptResult
+            }
+            lastErr = attemptResult.exceptionOrNull()?.message ?: lastErr
+        }
+        return Result.failure(IllegalStateException(lastErr))
     }
 
     private suspend fun buildZoyaSystemPrompt(context: Context): String {

@@ -707,17 +707,20 @@ class ToolExecutionEngine(private val context: Context) {
     }
 
     private fun callContact(nameOrNumber: String, useDialer: Boolean = false, simSlot: Int? = null): String {
-        if (nameOrNumber == "121" || nameOrNumber == "*121#") {
-            return "ERROR: You tried to call 121 instead of using the contact name. DO NOT invent numbers. Use the contact name provided by the user (e.g. 'Rohit')."
+        val cleanTarget = nameOrNumber.trim()
+        if (cleanTarget == "121" || cleanTarget == "*121#") {
+            return "ERROR: You tried to call 121 instead of using the contact name. DO NOT invent numbers. Use the contact name provided by the user."
         }
 
-        val isNumber = nameOrNumber.count { it.isDigit() } >= 7 || nameOrNumber.matches(Regex("^[0-9+\\-*#]+$"))
-        
+        val isNumber = cleanTarget.count { it.isDigit() } >= 7 || cleanTarget.matches(Regex("^[0-9+\\-*#]+$"))
+
         val number = if (isNumber) {
-            nameOrNumber.replace(Regex("[^0-9+*#]"), "")
+            cleanTarget.replace(Regex("[^0-9+*#]"), "")
         } else {
-            val matches = findContacts(nameOrNumber)
-            if (matches.isEmpty()) return "Could not find a phone number for '$nameOrNumber'. Please ask the user for the correct name."
+            val matches = findContactsWithAliases(cleanTarget)
+            if (matches.isEmpty()) {
+                return "Ami '$cleanTarget' name paini. English o Bangla dui bhabei khujechi, ei name kono contact pawa jayni."
+            }
             matches.first().second
         }
 
@@ -725,7 +728,7 @@ class ToolExecutionEngine(private val context: Context) {
         val callIntent = Intent(action)
         callIntent.data = Uri.parse("tel:$number")
         callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        
+
         if (!useDialer && simSlot != null) {
             try {
                 // Common extras for sim selection
@@ -733,7 +736,7 @@ class ToolExecutionEngine(private val context: Context) {
                 callIntent.putExtra("com.android.phone.force.slot", true)
                 callIntent.putExtra("com.android.phone.extra.slot", slotIndex)
                 callIntent.putExtra("simSlot", slotIndex) // For some samsung / older models
-                
+
                 // For modern android versions, use TelecomManager
                 if (context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
@@ -746,10 +749,10 @@ class ToolExecutionEngine(private val context: Context) {
                 // Ignore exceptions with telecom manager
             }
         }
-        
+
         try {
             context.startActivity(callIntent)
-            return if (useDialer) "Opened dialer for $nameOrNumber ($number)" else "Calling $nameOrNumber ($number) via SIM $simSlot..."
+            return if (useDialer) "Opened dialer for $cleanTarget ($number)" else "Calling $cleanTarget ($number) via SIM $simSlot..."
         } catch (e: SecurityException) {
             return "Missing CALL_PHONE permission."
         }
@@ -760,20 +763,40 @@ class ToolExecutionEngine(private val context: Context) {
         message: String,
         platformRaw: String = "whatsapp"
     ): String {
-        val cleanMsg = message.trim()
-        if (cleanMsg.isEmpty()) {
-            return "Please tell me what message you want to send."
-        }
-        if (nameOrNumber == "121" || nameOrNumber == "*121#") {
+        val cleanRecipient = nameOrNumber.trim()
+        if (cleanRecipient == "121" || cleanRecipient == "*121#") {
             return "ERROR: You tried to use 121 instead of the contact name. DO NOT invent numbers. Use the exact contact name provided by the user."
         }
 
+        val cleanMsg = message.trim()
         val platform = platformRaw.trim().lowercase().ifEmpty { "whatsapp" }
+        val isPronounOrLast = cleanRecipient.isEmpty() ||
+            cleanRecipient.lowercase() in setOf("last", "reply", "him", "her", "odom", "take", "oke", "tare")
+        val isNumber = cleanRecipient.count { it.isDigit() } >= 7 || cleanRecipient.matches(Regex("^[0-9+\\-*#]+$"))
+
+        if (cleanMsg.isEmpty()) {
+            if (!isPronounOrLast && !isNumber &&
+                !platform.contains("messenger") && !platform.contains("facebook") &&
+                !platform.contains("fb") && !platform.contains("telegram")
+            ) {
+                val notifMatch = com.example.features.ZoyaSmartFeaturesManager.hasBackgroundDirectReplyMatch(
+                    recipientQuery = cleanRecipient,
+                    preferredPlatform = platform
+                )
+                val contactMatches = if (notifMatch == null) findContactsWithAliases(cleanRecipient) else emptyList()
+                val resolvedName = notifMatch ?: contactMatches.firstOrNull()?.first
+                if (resolvedName == null) {
+                    return "Ami '$cleanRecipient' name paini. English o Bangla dui bhabei khujechi, ei name kono contact ba notification pawa jayni."
+                }
+                return "Contact '$resolvedName' peyechi, kintu ki message pathabo ta ekhono boloni. User ke jiggesh koro ki message likhte hobe."
+            }
+            return "Please tell me what message you want to send."
+        }
 
         // 1. Zero-App-Open Background Direct Reply (via Notification RemoteInput for WhatsApp, Messenger, Telegram, Instagram, SMS)
         val backgroundReplyResult = com.example.features.ZoyaSmartFeaturesManager.trySendBackgroundDirectReply(
             context = context,
-            recipientQuery = nameOrNumber,
+            recipientQuery = cleanRecipient,
             messageText = cleanMsg,
             preferredPlatform = platform
         )
@@ -784,27 +807,26 @@ class ToolExecutionEngine(private val context: Context) {
         // 2. If user asked for Messenger or Telegram specifically (and no active notification reply was cached)
         if (platform.contains("messenger") || platform.contains("facebook") || platform.contains("fb")) {
             return sendMessengerOrTelegramAutoPilot(
-                contactName = nameOrNumber,
+                contactName = cleanRecipient,
                 message = cleanMsg,
                 isMessenger = true
             )
         }
         if (platform.contains("telegram")) {
             return sendMessengerOrTelegramAutoPilot(
-                contactName = nameOrNumber,
+                contactName = cleanRecipient,
                 message = cleanMsg,
                 isMessenger = false
             )
         }
 
-        // 3. Resolve phone number from contacts (with Bangla/English family relation aliases)
-        val isNumber = nameOrNumber.count { it.isDigit() } >= 7 || nameOrNumber.matches(Regex("^[0-9+\\-*#]+$"))
+        // 3. Resolve phone number from contacts (Phase 1 English first -> Phase 2 Bengali fallback)
         val number = if (isNumber) {
-            nameOrNumber
+            cleanRecipient
         } else {
-            val matches = findContactsWithAliases(nameOrNumber)
+            val matches = findContactsWithAliases(cleanRecipient)
             if (matches.isEmpty()) {
-                return "Could not find '$nameOrNumber' in contacts or recent notifications. Please check the contact name or number."
+                return "Ami '$cleanRecipient' name paini. English o Bangla dui bhabei khujechi, ei name kono contact ba notification pawa jayni."
             }
             matches.first().second
         }
@@ -885,26 +907,39 @@ class ToolExecutionEngine(private val context: Context) {
     }
 
     private fun findContactsWithAliases(query: String): List<Pair<String, String>> {
-        val primary = findContacts(query)
+        val allContacts = loadAllPhoneContacts()
+        if (allContacts.isEmpty()) return emptyList()
+
+        // Step 1: Try exact spoken query (English first -> Bengali fallback)
+        val primary = findContacts(query, allContacts)
         if (primary.isNotEmpty()) return primary
 
-        val lower = query.trim().lowercase()
-        val aliases = when {
-            lower in setOf("ammu", "amma", "maa", "ma", "mom", "mother", "আম্মু", "মা", "আম্মা") ->
-                listOf("Ammu", "Amma", "Maa", "Ma", "Mom", "Mother")
-            lower in setOf("abbu", "abba", "baba", "dad", "father", "আব্বু", "বাবা", "আব্বা") ->
-                listOf("Abbu", "Abba", "Baba", "Dad", "Father")
-            lower in setOf("bhai", "bhaiya", "vai", "vaiya", "brother", "ভাই", "ভাইয়া") ->
-                listOf("Bhai", "Bhaiya", "Vai", "Vaiya", "Brother")
-            lower in setOf("apu", "apa", "didi", "sister", "আপু", "আপা") ->
-                listOf("Apu", "Apa", "Didi", "Sister")
-            lower in setOf("jaan", "jan", "baby", "babu", "shona", "bou", "wife", "gf", "জান", "বাবু", "সোনা") ->
-                listOf("Jaan", "Baby", "Babu", "Shona", "Wife", "Love")
-            else -> emptyList()
+        val cleanLower = ContactNameMatcher.cleanPreservingScripts(query)
+        val aliasGroup: Pair<List<String>, List<String>>? = when (cleanLower) {
+            "ammu", "amma", "maa", "ma", "mom", "mother", "আম্মু", "মা", "আম্মা" ->
+                listOf("Ammu", "Amma", "Maa", "Ma", "Mom", "Mother") to listOf("আম্মু", "আম্মা", "মা")
+            "abbu", "abba", "baba", "dad", "father", "আব্বু", "বাবা", "আব্বা" ->
+                listOf("Abbu", "Abba", "Baba", "Dad", "Father") to listOf("আব্বু", "আব্বা", "বাবা")
+            "bhai", "bhaiya", "vai", "vaiya", "brother", "ভাই", "ভাইয়া", "ভাইয়া" ->
+                listOf("Bhai", "Bhaiya", "Vai", "Vaiya", "Brother") to listOf("ভাই", "ভাইয়া", "ভাইয়া")
+            "apu", "apa", "didi", "sister", "আপু", "আপা", "দিদি" ->
+                listOf("Apu", "Apa", "Didi", "Sister") to listOf("আপু", "আপা", "দিদি")
+            "jaan", "jan", "baby", "babu", "shona", "bou", "wife", "gf", "জান", "বাবু", "সোনা", "বউ" ->
+                listOf("Jaan", "Baby", "Babu", "Shona", "Wife", "Love") to listOf("জান", "জানু", "বাবু", "সোনা", "বউ")
+            else -> null
         }
-        for (alias in aliases) {
-            val found = findContacts(alias)
-            if (found.isNotEmpty()) return found
+
+        if (aliasGroup != null) {
+            // Phase 1: English aliases first
+            for (alias in aliasGroup.first) {
+                val found = findContactsInEnglishPhase(alias, allContacts)
+                if (found.isNotEmpty()) return found
+            }
+            // Phase 2: Bengali aliases fallback
+            for (alias in aliasGroup.second) {
+                val found = findContactsInBengaliPhase(alias, allContacts)
+                if (found.isNotEmpty()) return found
+            }
         }
         return emptyList()
     }
@@ -1010,68 +1045,188 @@ class ToolExecutionEngine(private val context: Context) {
         return cost[lhsLength]
     }
 
-    private fun findContacts(namePattern: String): List<Pair<String, String>> {
+    private fun loadAllPhoneContacts(): List<Pair<String, String>> {
         if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             return emptyList()
         }
-        
+        val results = ArrayList<Pair<String, String>>(64)
         try {
-            val fallbackUri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
-            val fbProjection = arrayOf(
-                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
             )
-            context.contentResolver.query(fallbackUri, fbProjection, null, null, null)?.use { cursor ->
-                val nameIdx = cursor.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                val numIdx = cursor.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
-                
-                val exactMatches = mutableListOf<Pair<String, String>>()
-                val startsWithMatches = mutableListOf<Pair<String, String>>()
-                val containsMatches = mutableListOf<Pair<String, String>>()
-                val fuzzyMatches = mutableListOf<Pair<Int, Pair<String, String>>>()
-                
-                val cleanPattern = namePattern.lowercase().replace(Regex("[^a-z0-9 ]"), "").trim()
-                val searchWords = cleanPattern.split(" ").filter { it.isNotEmpty() }
-
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                if (nameIdx < 0 || numIdx < 0) return emptyList()
                 while (cursor.moveToNext()) {
-                    val contactName = cursor.getString(nameIdx) ?: continue
-                    val contactNum = cursor.getString(numIdx) ?: continue
-                    
-                    val cleanContactName = contactName.lowercase().replace(Regex("[^a-z0-9 ]"), "").trim()
-                    
-                    if (cleanContactName.isEmpty()) continue
-
-                    val contactNameNoSpace = cleanContactName.replace(" ", "")
-                    val patternNoSpace = cleanPattern.replace(" ", "")
-
-                    if (contactNameNoSpace == patternNoSpace || cleanContactName == cleanPattern) {
-                        exactMatches.add(Pair(contactName, contactNum))
-                    } else if (contactNameNoSpace.startsWith(patternNoSpace) || cleanContactName.startsWith(cleanPattern)) {
-                        startsWithMatches.add(Pair(contactName, contactNum))
-                    } else if (searchWords.isNotEmpty() && searchWords.all { cleanContactName.contains(it) }) {
-                        containsMatches.add(Pair(contactName, contactNum))
-                    } else if (contactNameNoSpace.contains(patternNoSpace) && patternNoSpace.length > 2) {
-                        containsMatches.add(Pair(contactName, contactNum))
+                    val contactName = cursor.getString(nameIdx)?.trim().orEmpty()
+                    val contactNum = cursor.getString(numIdx)?.trim().orEmpty()
+                    if (contactName.isNotEmpty() && contactNum.isNotEmpty()) {
+                        results.add(contactName to contactNum)
                     }
-                    
-                    val distance = levenshtein(contactNameNoSpace, patternNoSpace)
-                    // If within reasonable error margin (e.g. 2 typos)
-                    if (distance <= 2 && patternNoSpace.length > 3) {
-                        fuzzyMatches.add(Pair(distance, Pair(contactName, contactNum)))
-                    }
-                }
-                
-                if (exactMatches.isNotEmpty()) return exactMatches.distinctBy { it.second }
-                if (startsWithMatches.isNotEmpty()) return startsWithMatches.distinctBy { it.second }
-                if (containsMatches.isNotEmpty()) return containsMatches.distinctBy { it.second }
-                if (fuzzyMatches.isNotEmpty()) {
-                    return fuzzyMatches.sortedBy { it.first }.map { it.second }.distinctBy { it.second }
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.e("ZoyaTools", "Error finding contact", e)
+            android.util.Log.e("ZoyaTools", "Error loading contacts", e)
         }
+        return results
+    }
+
+    /**
+     * Phase 1: Search contacts saved in English / Latin script first.
+     */
+    private fun findContactsInEnglishPhase(
+        namePattern: String,
+        allContacts: List<Pair<String, String>>
+    ): List<Pair<String, String>> {
+        val englishQueries = ContactNameMatcher.toEnglishQueryVariants(namePattern)
+        if (englishQueries.isEmpty()) return emptyList()
+
+        val exactMatches = mutableListOf<Pair<String, String>>()
+        val startsWithMatches = mutableListOf<Pair<String, String>>()
+        val containsMatches = mutableListOf<Pair<String, String>>()
+        val phoneticExactMatches = mutableListOf<Pair<String, String>>()
+        val strictFuzzyMatches = mutableListOf<Pair<String, String>>()
+
+        for ((contactName, contactNum) in allContacts) {
+            if (!ContactNameMatcher.containsLatin(contactName)) continue
+            val cleanContactName = contactName.lowercase()
+                .replace(Regex("[^a-z0-9 ]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleanContactName.isEmpty()) continue
+            val contactNameNoSpace = cleanContactName.replace(" ", "")
+            val contactWords = cleanContactName.split(' ').filter { it.isNotEmpty() }
+            val contactPhonetic = ContactNameMatcher.normalizePhoneticLatin(cleanContactName).replace(" ", "")
+
+            for (q in englishQueries) {
+                val qNoSpace = q.replace(" ", "")
+                if (qNoSpace.isEmpty()) continue
+                val searchWords = q.split(' ').filter { it.isNotEmpty() }
+
+                if (contactNameNoSpace == qNoSpace || cleanContactName == q) {
+                    exactMatches.add(contactName to contactNum)
+                } else if (cleanContactName.startsWith("$q ") ||
+                    (qNoSpace.length >= 3 && contactNameNoSpace.startsWith(qNoSpace))
+                ) {
+                    startsWithMatches.add(contactName to contactNum)
+                } else if (searchWords.isNotEmpty() && searchWords.all { sw ->
+                        contactWords.any { it == sw || (sw.length >= 3 && it.startsWith(sw)) }
+                    }
+                ) {
+                    containsMatches.add(contactName to contactNum)
+                } else if (qNoSpace.length >= 4 && contactNameNoSpace.contains(qNoSpace)) {
+                    containsMatches.add(contactName to contactNum)
+                } else {
+                    val qPhonetic = ContactNameMatcher.normalizePhoneticLatin(q).replace(" ", "")
+                    if (qPhonetic.length >= 4 && contactPhonetic == qPhonetic) {
+                        phoneticExactMatches.add(contactName to contactNum)
+                    } else if (qNoSpace.length >= 5 &&
+                        contactNameNoSpace.firstOrNull() == qNoSpace.firstOrNull() &&
+                        kotlin.math.abs(contactNameNoSpace.length - qNoSpace.length) <= 1 &&
+                        levenshtein(contactNameNoSpace, qNoSpace) == 1
+                    ) {
+                        // Strict 1-typo same-initial fallback (e.g., Arohi <-> Aarohi, never Arohi -> Rakib)
+                        strictFuzzyMatches.add(contactName to contactNum)
+                    }
+                }
+            }
+        }
+
+        if (exactMatches.isNotEmpty()) return exactMatches.distinctBy { it.second }
+        if (startsWithMatches.isNotEmpty()) return startsWithMatches.distinctBy { it.second }
+        if (containsMatches.isNotEmpty()) return containsMatches.distinctBy { it.second }
+        if (phoneticExactMatches.isNotEmpty()) return phoneticExactMatches.distinctBy { it.second }
+        if (strictFuzzyMatches.isNotEmpty()) return strictFuzzyMatches.distinctBy { it.second }
         return emptyList()
+    }
+
+    /**
+     * Phase 2: Search contacts saved in Bengali Unicode script if Phase 1 found nothing.
+     */
+    private fun findContactsInBengaliPhase(
+        namePattern: String,
+        allContacts: List<Pair<String, String>>
+    ): List<Pair<String, String>> {
+        val bnVariants = ContactNameMatcher.toBengaliQueryVariants(namePattern)
+            .map { ContactNameMatcher.normalizeBengali(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val phoneticVariants = ContactNameMatcher.toEnglishQueryVariants(namePattern)
+            .map { ContactNameMatcher.normalizePhoneticLatin(it).replace(" ", "") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+        if (bnVariants.isEmpty() && phoneticVariants.isEmpty()) return emptyList()
+
+        val exactBnMatches = mutableListOf<Pair<String, String>>()
+        val startsWithBnMatches = mutableListOf<Pair<String, String>>()
+        val containsBnMatches = mutableListOf<Pair<String, String>>()
+        val phoneticExactBnMatches = mutableListOf<Pair<String, String>>()
+        val phoneticStartsWithBnMatches = mutableListOf<Pair<String, String>>()
+
+        for ((contactName, contactNum) in allContacts) {
+            if (!ContactNameMatcher.containsBengali(contactName)) continue
+            val normContactBn = ContactNameMatcher.normalizeBengali(contactName)
+            val normContactBnNoSpace = normContactBn.replace(" ", "")
+            if (normContactBnNoSpace.isEmpty()) continue
+
+            var matchedDirect = false
+            for (bn in bnVariants) {
+                val bnNoSpace = bn.replace(" ", "")
+                if (bnNoSpace.isEmpty()) continue
+                if (normContactBn == bn || normContactBnNoSpace == bnNoSpace) {
+                    exactBnMatches.add(contactName to contactNum)
+                    matchedDirect = true
+                    break
+                } else if (normContactBn.startsWith("$bn ") || normContactBnNoSpace.startsWith(bnNoSpace)) {
+                    startsWithBnMatches.add(contactName to contactNum)
+                    matchedDirect = true
+                    break
+                } else if (bnNoSpace.length >= 2 && normContactBnNoSpace.contains(bnNoSpace)) {
+                    containsBnMatches.add(contactName to contactNum)
+                    matchedDirect = true
+                    break
+                }
+            }
+            if (matchedDirect) continue
+
+            val contactPhonetic = ContactNameMatcher.bengaliToPhoneticLatin(contactName).replace(" ", "")
+            if (contactPhonetic.isEmpty()) continue
+            for (pq in phoneticVariants) {
+                if (contactPhonetic == pq) {
+                    phoneticExactBnMatches.add(contactName to contactNum)
+                    break
+                } else if (pq.length >= 3 && contactPhonetic.startsWith(pq)) {
+                    phoneticStartsWithBnMatches.add(contactName to contactNum)
+                    break
+                }
+            }
+        }
+
+        if (exactBnMatches.isNotEmpty()) return exactBnMatches.distinctBy { it.second }
+        if (startsWithBnMatches.isNotEmpty()) return startsWithBnMatches.distinctBy { it.second }
+        if (containsBnMatches.isNotEmpty()) return containsBnMatches.distinctBy { it.second }
+        if (phoneticExactBnMatches.isNotEmpty()) return phoneticExactBnMatches.distinctBy { it.second }
+        if (phoneticStartsWithBnMatches.isNotEmpty()) return phoneticStartsWithBnMatches.distinctBy { it.second }
+        return emptyList()
+    }
+
+    private fun findContacts(
+        namePattern: String,
+        preloadedContacts: List<Pair<String, String>>? = null
+    ): List<Pair<String, String>> {
+        val allContacts = preloadedContacts ?: loadAllPhoneContacts()
+        if (allContacts.isEmpty()) return emptyList()
+
+        // Phase 1: Always search English-saved contacts first
+        val englishMatches = findContactsInEnglishPhase(namePattern, allContacts)
+        if (englishMatches.isNotEmpty()) return englishMatches
+
+        // Phase 2: If not found in English, search Bengali-saved contacts
+        return findContactsInBengaliPhase(namePattern, allContacts)
     }
 
     private fun adjustSystemVolume(direction: String): String {

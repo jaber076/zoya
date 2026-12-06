@@ -144,10 +144,6 @@ object DualModelRouter {
                     "description",
                     "Open the official Zoya website (https://zoyaowner.ai.studio) in the browser when user asks for Zoya's website, Jaber Sir's website, or buying a license key."
                 )
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "goToSleepMode")
@@ -224,24 +220,24 @@ object DualModelRouter {
             })
             add(buildJsonObject {
                 put("name", "sendWhatsAppMessage")
-                put("description", "Send a WhatsApp, Messenger, Telegram, or SMS message to a contact or 'last' incoming chat. Automatically replies silently or opens WhatsApp and auto-clicks Send.")
+                put("description", "Send a WhatsApp, Messenger, Telegram, or SMS message to a contact or 'last' incoming chat. If the user named a contact (e.g. 'Arohi') without giving the message text yet, call this with message='' so the tool checks English then Bengali contacts first.")
                 putJsonObject("parameters") {
                     put("type", "OBJECT")
                     putJsonObject("properties") {
                         putJsonObject("contactName") {
                             put("type", "STRING")
-                            put("description", "Recipient contact name (e.g. 'Ammu', 'Rahim') or 'last'")
+                            put("description", "Exact recipient contact name spoken by the user (e.g. 'Arohi', 'Ammu', 'Rahim') or 'last'")
                         }
                         putJsonObject("message") {
                             put("type", "STRING")
-                            put("description", "The message text to send")
+                            put("description", "The message text to send, or empty string '' if not spoken yet so contact lookup runs first")
                         }
                         putJsonObject("platform") {
                             put("type", "STRING")
                             put("description", "'whatsapp' (default), 'messenger', 'telegram', 'sms', or 'auto'")
                         }
                     }
-                    putJsonArray("required") { add("contactName"); add("message") }
+                    putJsonArray("required") { add("contactName") }
                 }
             })
             add(buildJsonObject {
@@ -319,18 +315,10 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "getSimCardInfo")
                 put("description", "Check active SIM cards on device.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "openQuickSettings")
                 put("description", "Open Quick Settings panel.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "clickTextOnScreen")
@@ -344,10 +332,6 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "openNotificationPanel")
                 put("description", "Pull down notification shade.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "toggleTorch")
@@ -400,26 +384,14 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "openZoyaWebsite")
                 put("description", "Open official Zoya website (https://zoyaowner.ai.studio).")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "startScreenShare")
                 put("description", "Start live Screen Share.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "stopScreenShare")
                 put("description", "Stop live Screen Share.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "readAndTranslateScreen")
@@ -432,10 +404,6 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "readLatestNotifications")
                 put("description", "Read recent WhatsApp, SMS, Messenger, or caller notifications.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "setVoiceReminder")
@@ -473,10 +441,6 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "getBatteryStatus")
                 put("description", "Check battery percentage, charging state, and temperature.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "runSmartRoutine")
@@ -528,18 +492,10 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "triggerFindMyPhone")
                 put("description", "Ring Find My Phone siren and strobe flashlight.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "stopFindMyPhone")
                 put("description", "Stop Find My Phone siren and strobe.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "getLiveWeather")
@@ -673,10 +629,6 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "saveScreenHighlight")
                 put("description", "Extract and save visible text from current screen into Zoya Brain.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "clipboardGenie")
@@ -693,10 +645,6 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "runZoyaBossBriefing")
                 put("description", "Generate Zoya VIP Boss Welcome Briefing.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
             add(buildJsonObject {
                 put("name", "controlBluetoothDevice")
@@ -769,10 +717,6 @@ object DualModelRouter {
             add(buildJsonObject {
                 put("name", "showChargingAnimation")
                 put("description", "Display glowing charging animation.")
-                putJsonObject("parameters") {
-                    put("type", "OBJECT")
-                    putJsonObject("properties") {}
-                }
             })
         }
     }
@@ -789,13 +733,14 @@ object DualModelRouter {
             1. Execute the requested action immediately via the right tool(s):
                - Opening apps: use openApp(packageName=...).
                - Closing apps: use closeApp(appName=...) for named apps or 'current' for the active app on screen.
-               - WhatsApp / Messenger / Telegram / SMS sending: use sendWhatsAppMessage or sendDirectChatMessage.
+               - WhatsApp / Messenger / Telegram / SMS sending: use sendWhatsAppMessage or sendDirectChatMessage. Even if the user said e.g. "WhatsApp khole Arohi ke message pathao" without saying the message body, ALWAYS call sendWhatsAppMessage(contactName="Arohi", message="") so the engine searches English then Bengali contacts first!
                - Typing in any open box / WhatsApp input / social comment: use typeTextOnScreen(text=..., autoSend=..., isComment=...).
                - Phone calls: check getSimCardInfo if needed, call searchAndCallContact(contactName=..., useDialer=true) first unless SIM slot already confirmed, and NEVER invent numbers or 121.
                - Music without named song: play "$favoriteSong" on $preferredMusicApp via playMedia.
                - Reminders/Alarms/Weather/Namaz/Battery/Bluetooth/Light/Screen Share/Scroll/Lock/Auto-Reply: call the matching tool directly.
-            2. Multi-step tasks (e.g., "WhatsApp kholo ar Rahim-ke message pathao", or "YouTube khole gaan search koro"): chain tools up to 4 steps cleanly.
-            3. NEVER invent fake successes—report the exact tool result concisely (1-2 sentences max, plain text).
+            2. Multi-step tasks (e.g., "WhatsApp kholo ar Arohi-ke message pathao", or "YouTube khole gaan search koro"): chain tools up to 4 steps cleanly.
+            3. STRICT ANTI-SUBSTITUTION RULE: NEVER replace a contact name spoken in the current task with a different name from recentContext or recent notifications! ONLY use recentContext if the task uses a pronoun (like 'him', 'her', 'oke', 'tare', 'take', 'last') with NO contact name. If the tool returns "Ami '...' name paini...", NEVER retry with another person's name — immediately report "Ami '<name>' name paini".
+            4. NEVER invent fake successes—report the exact tool result concisely (1-2 sentences max, plain text).
         """.trimIndent()
     }
 
@@ -870,10 +815,13 @@ object DualModelRouter {
         }
 
         val actionPrompt = buildActionSystemPrompt(context)
+        val hasPronounRef = Regex("\\b(him|her|his|that|them|oke|take|tare|tar|odom|last|again|abar)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(cleanTask) ||
+            cleanTask.contains("ওকে") || cleanTask.contains("তাকে") || cleanTask.contains("তার") || cleanTask.contains("আগের")
         val userText = buildString {
-            if (recentContext.isNotEmpty()) {
-                appendLine("Recent conversation context (for pronoun/contact resolution only):")
-                appendLine(recentContext.takeLast(4).joinToString(" | "))
+            if (recentContext.isNotEmpty() && hasPronounRef) {
+                appendLine("Recent conversation context (use ONLY if the task lacks a proper name and refers to a pronoun/last chat; NEVER swap a named contact):")
+                appendLine(recentContext.takeLast(3).joinToString(" | "))
                 appendLine()
             }
             append("Execute this user task now: ")
@@ -981,15 +929,18 @@ object DualModelRouter {
         val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
         val defaults = buildList {
             if (isAq) {
+                add(ActionAttempt("gemini", "gemini-3.5-flash-lite", includeThinking = false))
+                add(ActionAttempt("vertex", "gemini-3.5-flash-lite", includeThinking = false))
+                add(ActionAttempt("gemini", "gemini-3-flash-preview", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = true))
                 add(ActionAttempt("vertex", "gemini-2.5-flash", includeThinking = true))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = false))
                 add(ActionAttempt("vertex", "gemini-2.5-flash", includeThinking = false))
-                add(ActionAttempt("vertex", "gemini-2.0-flash", includeThinking = false))
             } else {
+                add(ActionAttempt("gemini", "gemini-3.5-flash-lite", includeThinking = false))
+                add(ActionAttempt("gemini", "gemini-3-flash-preview", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = true))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = false))
-                add(ActionAttempt("gemini", "gemini-2.0-flash", includeThinking = false))
             }
         }
         val cached = cachedActionAttempt

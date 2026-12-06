@@ -135,8 +135,9 @@ jobs:
           generate_release_notes: false
           body: |
             Zoya ${{ steps.app_version.outputs.tag }} Update
-            • Zoya Vision: Live AI Camera scanner & vision talk
-            • Yaadein (Zoya Brain): Fast private on-device memory & background controls
-            • Floating Siri-style 120 FPS orb, Settings & All Permission manager
-            • Clean voice-turn detection, noise suppression & UI polish
+            • Faster Voice Engine & Smart Contact Lookup: Quicker voice responses with English-first & Bengali fallback contact/notification matching (no wrong name substitutions)
+            • Upgraded Zoya Chat (Gemini 3.5 & Live Fallback): Slower 120 FPS character fade-in typewriter, dynamic content-sized chat bubbles, cute status header & stylish Clear Chat option
+            • 120 FPS 3-Dot Atelier Drawer: Butter-smooth GPU open/close, swipe-to-dismiss, spring-press tiles & smooth sub-screen transitions
+            • Redesigned Zoya Update & Atelier Popups: Animated orbital update card, frosted status panel & gradient action pills
+            • Zoya Vision, Yaadein Brain, 120 FPS Floating Orb, Security Guard & All Permission Manager
           files: release-assets/Zoya-${{ steps.app_version.outputs.tag }}.apk
