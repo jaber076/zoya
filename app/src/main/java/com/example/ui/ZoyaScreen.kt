@@ -166,7 +166,6 @@ import com.example.features.ZoyaRomanticFeaturesManager
 import com.example.overlay.ZoyaChargingAnimationManager
 import com.example.overlay.ZoyaOverlayManager
 import com.example.screenshare.ZoyaScreenShareManager
-import com.example.update.GitHubUpdateChecker
 import com.example.update.UpdateCheckResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -380,13 +379,37 @@ fun ZoyaScreen(
             updateResult = UpdateCheckResult.Loading
         }
         coroutineScope.launch {
-            val res = GitHubUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+            val res = ZoyaLicenseController.checkPublishedUpdate(context)
             updateResult = res
             if (res is UpdateCheckResult.Success && res.release.isUpdateAvailable) {
                 availableUpdateTag = res.release.tagName
                 showUpdateDialog = true
-            } else if (res is UpdateCheckResult.Success) {
+            } else {
                 availableUpdateTag = null
+            }
+        }
+    }
+
+    LaunchedEffect(
+        fullLicenseState?.remoteConfig?.updatePublished,
+        fullLicenseState?.remoteConfig?.latestAppVersion,
+        fullLicenseState?.remoteConfig?.latestAppVersionCode,
+        fullLicenseState?.remoteConfig?.updateNotes,
+        fullLicenseState?.remoteConfig?.updateUrl
+    ) {
+        val rc = fullLicenseState?.remoteConfig
+        if (rc != null) {
+            val evaluated = ZoyaLicenseController.evaluateRemoteUpdate(rc)
+            if (evaluated is UpdateCheckResult.Success && evaluated.release.isUpdateAvailable) {
+                if (rc.updateUrl.isNullOrBlank()) {
+                    triggerUpdateCheck(autoShowOnlyIfAvailable = true)
+                } else {
+                    updateResult = evaluated
+                    availableUpdateTag = evaluated.release.tagName
+                }
+            } else if (updateResult !is UpdateCheckResult.Loading) {
+                availableUpdateTag = null
+                updateResult = evaluated
             }
         }
     }

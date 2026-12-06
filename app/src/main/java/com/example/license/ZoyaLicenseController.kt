@@ -5,6 +5,9 @@ import android.content.Intent
 import com.example.BuildConfig
 import com.example.ZoyaForegroundService
 import com.example.live.ZoyaState
+import com.example.update.GitHubReleaseInfo
+import com.example.update.GitHubUpdateChecker
+import com.example.update.UpdateCheckResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Central server-authoritative controller for Zoya license verification, first-time
@@ -418,6 +422,69 @@ object ZoyaLicenseController {
         if (!initialized) return emptySet()
         val prefs = appContext.getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getStringSet(KEY_DISMISSED_IDS, emptySet())?.toSet() ?: emptySet()
+    }
+
+    suspend fun checkPublishedUpdate(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
+        ensureInitialized(context)
+        val cachedUnlockedConfig = (_gateState.value as? ZoyaLicenseGateState.Unlocked)?.remoteConfig
+        val fetchedResult = apiClient.fetchRemoteConfigResult()
+        val remoteConfig = fetchedResult.getOrNull() ?: cachedUnlockedConfig
+
+        if (remoteConfig == null) {
+            return@withContext UpdateCheckResult.Error(
+                message = "Owner panel server se connect nahi ho paya. Thodi der baad try karo.",
+                repoUrl = ZoyaLicenseApiClient.DEFAULT_BASE_URL
+            )
+        }
+
+        val initialEval = evaluateRemoteUpdate(remoteConfig)
+        if (initialEval is UpdateCheckResult.Success && initialEval.release.isUpdateAvailable) {
+            val resolvedApkUrl = remoteConfig.updateUrl
+                ?: GitHubUpdateChecker.findApkDownloadUrlForTag(initialEval.release.tagName)
+            return@withContext UpdateCheckResult.Success(
+                initialEval.release.copy(
+                    apkDownloadUrl = resolvedApkUrl,
+                    htmlUrl = resolvedApkUrl ?: ZoyaLicenseApiClient.DEFAULT_BASE_URL
+                )
+            )
+        }
+        initialEval
+    }
+
+    fun evaluateRemoteUpdate(remoteConfig: ZoyaRemoteConfig): UpdateCheckResult {
+        if (!remoteConfig.updatePublished) {
+            return UpdateCheckResult.NoReleases(ZoyaLicenseApiClient.DEFAULT_BASE_URL)
+        }
+
+        val rawVersion = remoteConfig.latestAppVersion?.trim().orEmpty()
+        val hasNewerCode = (remoteConfig.latestAppVersionCode ?: 0) > BuildConfig.VERSION_CODE
+        val hasNewerName = rawVersion.isNotBlank() &&
+            GitHubUpdateChecker.isNewerVersion(remote = rawVersion, current = BuildConfig.VERSION_NAME)
+
+        if (!hasNewerCode && !hasNewerName) {
+            return UpdateCheckResult.NoReleases(ZoyaLicenseApiClient.DEFAULT_BASE_URL)
+        }
+
+        val displayTag = when {
+            rawVersion.isBlank() -> "v${BuildConfig.VERSION_NAME}"
+            rawVersion.startsWith("v", ignoreCase = true) -> rawVersion
+            else -> "v$rawVersion"
+        }
+        val title = remoteConfig.updateTitle?.takeIf { it.isNotBlank() } ?: "Zoya $displayTag"
+        val notes = remoteConfig.updateNotes?.takeIf { it.isNotBlank() }
+            ?: "Owner panel theke notun update publish kora hoyeche."
+
+        return UpdateCheckResult.Success(
+            GitHubReleaseInfo(
+                tagName = displayTag,
+                title = title,
+                releaseNotes = notes,
+                htmlUrl = remoteConfig.updateUrl ?: ZoyaLicenseApiClient.DEFAULT_BASE_URL,
+                apkDownloadUrl = remoteConfig.updateUrl,
+                publishedDate = remoteConfig.updatePublishedAt?.take(10),
+                isUpdateAvailable = true
+            )
+        )
     }
 
     private fun stopZoyaServiceSafely() {

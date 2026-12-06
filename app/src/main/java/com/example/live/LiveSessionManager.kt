@@ -139,6 +139,15 @@ class LiveSessionManager(
     private var activeUserTranscriptIndex: Int = -1
     private var activeAssistantTranscriptIndex: Int = -1
 
+    init {
+        scope.launch {
+            val preloaded = runCatching { brainRepository.getMemoriesOnce() }.getOrNull()
+            if (preloaded != null) {
+                cachedSessionMemories = preloaded
+            }
+        }
+    }
+
     fun isServerTurnStreaming(): Boolean = isServerTurnStreamingFlag
 
     fun isConnectionWarmAndReady(): Boolean = webSocket != null && isSetupComplete
@@ -192,11 +201,13 @@ class LiveSessionManager(
         reconnectJob?.cancel()
         connectJob?.cancel()
         connectJob = scope.launch {
-            val loadedMemories = runCatching {
-                withTimeoutOrNull(400L) { brainRepository.getMemoriesOnce() }
-            }.getOrNull()
-            if (loadedMemories != null) {
-                cachedSessionMemories = loadedMemories
+            if (cachedSessionMemories.isEmpty()) {
+                val loadedMemories = runCatching {
+                    withTimeoutOrNull(120L) { brainRepository.getMemoriesOnce() }
+                }.getOrNull()
+                if (loadedMemories != null) {
+                    cachedSessionMemories = loadedMemories
+                }
             }
             if (!destroyed && shouldStayConnected && webSocket == null) {
                 openWebSocket(
@@ -258,6 +269,12 @@ class LiveSessionManager(
         }
     }
 
+    fun markListeningIfThinking() {
+        if (micStreamingActive && isSetupComplete && !isServerTurnStreamingFlag && _zoyaState.value == ZoyaState.THINKING) {
+            _zoyaState.value = ZoyaState.LISTENING
+        }
+    }
+
     fun interruptCurrentPlayback() {
         isServerTurnStreamingFlag = false
         onInterrupt()
@@ -288,9 +305,12 @@ class LiveSessionManager(
             Base64.encodeToString(pcmByteScratch, 0, byteLen, Base64.NO_WRAP)
         }
 
-        ws.send(
-            "{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$base64Audio\"}]}}"
-        )
+        val payload = StringBuilder(base64Audio.length + 76)
+            .append("{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"")
+            .append(base64Audio)
+            .append("\"}]}}")
+            .toString()
+        ws.send(payload)
     }
 
     fun sendVideoFrame(jpegBytes: ByteArray) {
@@ -530,7 +550,7 @@ class LiveSessionManager(
             ?: "Aoede"
         val isNativeAudio25 = modelName.contains("2.5")
 
-        val silenceMs = VoiceConfigManager.getSilenceWindowMs(context, personality).toInt().coerceIn(320, 900)
+        val silenceMs = VoiceConfigManager.getSilenceWindowMs(context, personality).toInt().coerceIn(180, 750)
         val endSensitivity = if (VoiceConfigManager.isEndOfSpeechLowSensitivity(context)) {
             "END_SENSITIVITY_LOW"
         } else {
@@ -546,7 +566,7 @@ class LiveSessionManager(
                     putJsonArray("responseModalities") {
                         add("AUDIO")
                     }
-                    put("temperature", 0.72)
+                    put("temperature", 0.68)
                     if (isNativeAudio25) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
@@ -565,7 +585,7 @@ class LiveSessionManager(
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                         put("endOfSpeechSensitivity", endSensitivity)
-                        put("prefixPaddingMs", 120)
+                        put("prefixPaddingMs", 60)
                         put("silenceDurationMs", silenceMs)
                     }
                 }

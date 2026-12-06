@@ -701,13 +701,21 @@ fun AppUpdateCardDialog(
                                 color = EmeraldGlow,
                                 textAlign = TextAlign.Center
                             )
+                            if (release.title.isNotBlank() && !release.title.equals("Zoya ${release.tagName}", ignoreCase = true)) {
+                                Text(
+                                    text = release.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = SkyGlowLight,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                             if (release.releaseNotes.isNotBlank()) {
                                 Text(
                                     text = release.releaseNotes,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = PearlWhite.copy(alpha = 0.88f),
+                                    color = PearlWhite.copy(alpha = 0.90f),
                                     textAlign = TextAlign.Center,
-                                    maxLines = 5,
+                                    maxLines = 10,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -745,7 +753,7 @@ fun AppUpdateCardDialog(
                 if (result is UpdateCheckResult.Success && result.release.isUpdateAvailable) {
                     val targetUrl = result.release.apkDownloadUrl ?: result.release.htmlUrl
                     SoftClayUpdateActionButton(
-                        label = "Update download karo",
+                        label = if (result.release.apkDownloadUrl != null) "Update download karo" else "Owner panel kholo",
                         onClick = { onOpenUrl(targetUrl) }
                     )
                 } else {

@@ -280,10 +280,10 @@ class ZoyaForegroundService : Service() {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
         val now = System.currentTimeMillis()
         val elapsedSinceWrite = if (lastPlaybackActivityMs > 0L) now - lastPlaybackActivityMs else Long.MAX_VALUE
-        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 900L) {
+        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 450L) {
             return true
         }
-        return elapsedSinceWrite < 180L
+        return elapsedSinceWrite < 75L
     }
 
     private fun triggerWakeHapticFeedback() {
@@ -396,7 +396,7 @@ class ZoyaForegroundService : Service() {
 
     private fun buildLowLatencyAudioTrack(): AudioTrack? {
         val minBuf = AudioTrack.getMinBufferSize(outputSampleRate, outChannelConfig, pcmEncoding)
-        val safeBuf = if (minBuf > 0) maxOf(minBuf, 4800) else 4800
+        val safeBuf = if (minBuf > 0) maxOf(minBuf, 2880) else 2880
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -443,7 +443,7 @@ class ZoyaForegroundService : Service() {
             while (isAudioPlaybackActive && !Thread.currentThread().isInterrupted) {
                 try {
                     val chunk = if (hadOutputChunks) {
-                        audioOutputQueue.poll(35, TimeUnit.MILLISECONDS)
+                        audioOutputQueue.poll(20, TimeUnit.MILLISECONDS)
                     } else {
                         audioOutputQueue.take()
                     }
@@ -555,7 +555,7 @@ class ZoyaForegroundService : Service() {
             try {
                 audioProcessor.reset()
                 val minBuf = AudioRecord.getMinBufferSize(inputSampleRate, inChannelConfig, pcmEncoding)
-                val bufferBytes = if (minBuf > 0) maxOf(minBuf * 2, captureChunkSamples * 8) else 4096
+                val bufferBytes = if (minBuf > 0) maxOf(minBuf, captureChunkSamples * 6) else 2560
 
                 val ctx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     createAttributionContext("zoya_audio")
@@ -707,8 +707,16 @@ class ZoyaForegroundService : Service() {
 
         consecutiveBargeInFrames = 0
         val processed = audioProcessor.process(chunk, length)
-        if (state == ZoyaState.LISTENING) {
+        if (processed.isSpeechActive) {
+            if (state == ZoyaState.THINKING) {
+                liveSessionManager.markListeningIfThinking()
+            }
             _audioLevelFlow.value = processed.normalizedLevel
+        } else if (state == ZoyaState.LISTENING) {
+            _audioLevelFlow.value = processed.normalizedLevel
+        }
+        if (processed.justClosedSpeech) {
+            liveSessionManager.markThinkingIfListening()
         }
         for (frame in processed.framesToSend) {
             liveSessionManager.sendPcm16Chunk(frame, frame.size)
@@ -977,8 +985,11 @@ class ZoyaForegroundService : Service() {
         if (wasSleeping || fromWakeWord) {
             playWakeUpChime()
         }
+        if (::liveSessionManager.isInitialized) {
+            liveSessionManager.warmUpSession()
+        }
         if (hadWakeEngine) {
-            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 180L)
+            serviceHandler.postDelayed(startLiveAudioAfterWakeRunnable, 30L)
         } else {
             startLiveAudioAfterWakeRunnable.run()
         }

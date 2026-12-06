@@ -232,27 +232,74 @@ class ZoyaLicenseApiClient(
         }
     }
 
-    suspend fun fetchRemoteConfig(): ZoyaRemoteConfig? = withContext(Dispatchers.IO) {
-        try {
-            val request = Request.Builder()
-                .url("$normalizedBaseUrl/api/v1/android/remote-config")
-                .get()
-                .build()
+    suspend fun fetchRemoteConfig(): ZoyaRemoteConfig? = fetchRemoteConfigResult().getOrNull()
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val obj = parseJsonObjectOrNull(response.body?.string().orEmpty()) ?: return@withContext null
-                val configObj = obj.objOrNull("remoteConfig", "remote_config", "config") ?: obj
-                val base = parseRemoteConfig(configObj)
-                val topAnnouncements = parseAnnouncements(obj.arrOrNull("announcements"))
-                if (topAnnouncements.isNotEmpty() && base.announcements.isEmpty()) {
-                    base.copy(announcements = topAnnouncements)
-                } else {
-                    base
+    suspend fun fetchRemoteConfigResult(): Result<ZoyaRemoteConfig> = withContext(Dispatchers.IO) {
+        val endpoints = listOf(
+            "$normalizedBaseUrl/api/v1/android/remote-config",
+            "$normalizedBaseUrl/api/v1/android/app-update"
+        )
+        var lastError: Exception? = null
+        var mergedConfig: ZoyaRemoteConfig? = null
+
+        for (url in endpoints) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .get()
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if (response.code != 404) {
+                            lastError = IllegalStateException("HTTP ${response.code}")
+                        }
+                        return@use
+                    }
+                    val obj = parseJsonObjectOrNull(response.body?.string().orEmpty()) ?: return@use
+                    val configObj = obj.objOrNull("remoteConfig", "remote_config", "config") ?: obj
+                    val parsed = parseRemoteConfig(configObj, parentObj = obj)
+                    val topAnnouncements = parseAnnouncements(obj.arrOrNull("announcements"))
+                    val resolved = if (topAnnouncements.isNotEmpty() && parsed.announcements.isEmpty()) {
+                        parsed.copy(announcements = topAnnouncements)
+                    } else {
+                        parsed
+                    }
+
+                    mergedConfig = if (mergedConfig == null) {
+                        resolved
+                    } else {
+                        val existing = mergedConfig!!
+                        existing.copy(
+                            latestAppVersion = existing.latestAppVersion ?: resolved.latestAppVersion,
+                            latestAppVersionCode = existing.latestAppVersionCode ?: resolved.latestAppVersionCode,
+                            updatePublished = existing.updatePublished || resolved.updatePublished,
+                            updateTitle = existing.updateTitle ?: resolved.updateTitle,
+                            updateNotes = existing.updateNotes ?: resolved.updateNotes,
+                            updateUrl = existing.updateUrl ?: resolved.updateUrl,
+                            updatePublishedAt = existing.updatePublishedAt ?: resolved.updatePublishedAt
+                        )
+                    }
+
+                    // If primary endpoint already includes a published update or explicit update status, stop early.
+                    val hasUpdateBlock = obj.objOrNull("appUpdate", "app_update", "update") != null ||
+                        configObj.objOrNull("appUpdate", "app_update", "update") != null ||
+                        resolved.updatePublished ||
+                        !resolved.latestAppVersion.isNullOrBlank()
+                    if (hasUpdateBlock) {
+                        return@withContext Result.success(mergedConfig!!)
+                    }
                 }
+            } catch (ex: Exception) {
+                lastError = ex
             }
-        } catch (_: Exception) {
-            null
+        }
+
+        val finalConfig = mergedConfig
+        if (finalConfig != null) {
+            Result.success(finalConfig)
+        } else {
+            Result.failure(lastError ?: IllegalStateException("Owner panel server se connect nahi ho paya."))
         }
     }
 
@@ -294,15 +341,54 @@ class ZoyaLicenseApiClient(
         )
     }
 
-    private fun parseRemoteConfig(obj: JsonObject?): ZoyaRemoteConfig {
+    private fun parseRemoteConfig(obj: JsonObject?, parentObj: JsonObject? = null): ZoyaRemoteConfig {
         if (obj == null) return ZoyaRemoteConfig()
         val aiEnabled = obj.boolOrNull("aiServiceEnabled", "ai_service_enabled", "aiEnabled", "ai_enabled") ?: true
         val maintenance = obj.boolOrNull("maintenanceMode", "maintenance_mode") ?: false
         val maintenanceMsg = obj.strOrNull("maintenanceMessage", "maintenance_message", "maintenanceReason")
         val minVersion = obj.intOrNull("minAppVersionCode", "min_app_version_code")
-        val latestVersion = obj.strOrNull("latestAppVersion", "latest_app_version")
-        val rawUpdateUrl = obj.strOrNull("updateUrl", "update_url", "apkUrl", "apk_url")
+
+        val updateObj = obj.objOrNull("appUpdate", "app_update", "update")
+            ?: parentObj?.objOrNull("appUpdate", "app_update", "update")
+
+        val latestVersion = updateObj?.strOrNull(
+            "version", "versionName", "version_name", "tagName", "tag_name", "latestAppVersion", "latest_app_version"
+        ) ?: obj.strOrNull("latestAppVersion", "latest_app_version", "updateVersion", "update_version")
+
+        val latestVersionCode = updateObj?.intOrNull(
+            "versionCode", "version_code", "latestAppVersionCode", "latest_app_version_code"
+        ) ?: obj.intOrNull("latestAppVersionCode", "latest_app_version_code", "updateVersionCode", "update_version_code")
+
+        val rawUpdateUrl = updateObj?.strOrNull(
+            "apkUrl", "apk_url", "apkDownloadUrl", "apk_download_url", "downloadUrl", "download_url", "updateUrl", "update_url"
+        ) ?: obj.strOrNull("updateUrl", "update_url", "apkUrl", "apk_url", "apkDownloadUrl", "apk_download_url")
         val safeUpdateUrl = rawUpdateUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+
+        val updateTitle = updateObj?.strOrNull("title", "updateTitle", "update_title")
+            ?: obj.strOrNull("updateTitle", "update_title")
+        val updateNotes = updateObj?.strOrNull(
+            "notes", "updateNotes", "update_notes", "releaseNotes", "release_notes", "changelog", "description", "message"
+        ) ?: obj.strOrNull("updateNotes", "update_notes", "releaseNotes", "release_notes", "changelog")
+        val updatePublishedAt = updateObj?.strOrNull("publishedAt", "published_at", "updatedAt", "updated_at")
+            ?: obj.strOrNull("updatePublishedAt", "update_published_at")
+
+        val explicitBoolPublish = updateObj?.boolOrNull("isPublished", "is_published", "published", "updatePublished", "update_published")
+            ?: obj.boolOrNull("updatePublished", "update_published", "isUpdatePublished", "is_update_published", "isPublished", "is_published")
+        val statusString = (
+            updateObj?.strOrNull("status", "state")
+                ?: obj.strOrNull("updateStatus", "update_status")
+            )?.lowercase()
+        val explicitStatusPublish = when (statusString) {
+            "published", "live", "active", "released" -> true
+            "draft", "pending", "unpublished", "hidden", "review" -> false
+            else -> null
+        }
+
+        val isUpdatePublished = when {
+            explicitBoolPublish != null -> explicitBoolPublish
+            explicitStatusPublish != null -> explicitStatusPublish
+            else -> !latestVersion.isNullOrBlank() && (!safeUpdateUrl.isNullOrBlank() || !updateNotes.isNullOrBlank())
+        }
 
         val flagsObj = obj.objOrNull("featureFlags", "feature_flags")
         val flags = buildMap {
@@ -319,7 +405,12 @@ class ZoyaLicenseApiClient(
             maintenanceMessage = maintenanceMsg,
             minAppVersionCode = minVersion,
             latestAppVersion = latestVersion,
+            latestAppVersionCode = latestVersionCode,
+            updatePublished = isUpdatePublished,
+            updateTitle = updateTitle,
+            updateNotes = updateNotes,
             updateUrl = safeUpdateUrl,
+            updatePublishedAt = updatePublishedAt,
             featureFlags = flags,
             announcements = announcements
         )

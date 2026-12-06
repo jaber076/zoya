@@ -19,15 +19,16 @@ import kotlin.math.sqrt
 class MicrophoneAudioProcessor(
     private val sampleRate: Int = 16000,
     private val frameSize: Int = 320,
-    private val preRollFramesCount: Int = 14,
-    private val speechHangoverMs: Long = 420L,
-    private val minOnsetFrames: Int = 3
+    private val preRollFramesCount: Int = 8,
+    private val speechHangoverMs: Long = 140L,
+    private val minOnsetFrames: Int = 2
 ) {
     data class FrameOutput(
         val framesToSend: List<ShortArray>,
         val isSpeechActive: Boolean,
         val normalizedLevel: Float,
-        val speechRms: Double
+        val speechRms: Double,
+        val justClosedSpeech: Boolean = false
     )
 
     // High-pass filter state (~90 Hz cutoff at 16 kHz -> alpha ~= 0.966)
@@ -39,6 +40,7 @@ class MicrophoneAudioProcessor(
     private var noiseFloorRms = 78.0
     private var speechGateOpen = false
     private var consecutiveVoiceFrames = 0
+    private var speechFramesInCurrentBurst = 0
     private var lastSpeechActiveMs = 0L
 
     // Balanced software AGC state (avoids boosting faint noise into speech)
@@ -58,6 +60,7 @@ class MicrophoneAudioProcessor(
         noiseFloorRms = 78.0
         speechGateOpen = false
         consecutiveVoiceFrames = 0
+        speechFramesInCurrentBurst = 0
         lastSpeechActiveMs = 0L
         currentGain = 1.15f
         smoothedUiLevel = 0f
@@ -72,6 +75,7 @@ class MicrophoneAudioProcessor(
     fun softResetGateOnly(clearPreRoll: Boolean = false) {
         speechGateOpen = false
         consecutiveVoiceFrames = 0
+        speechFramesInCurrentBurst = 0
         lastSpeechActiveMs = 0L
         smoothedUiLevel = 0f
         if (clearPreRoll) {
@@ -111,9 +115,9 @@ class MicrophoneAudioProcessor(
         // Human speech band at 16kHz: reject pure low-freq hum and high-freq static hiss
         val isPlausibleVoiceBand = zcrRatio in 0.014..0.46 || rms > maxOf(340.0, noiseFloorRms * 2.8)
 
-        // Strict adaptive thresholds so breathing, fan hum, and faint room noise stay gated out
-        val openThreshold = maxOf(145.0, noiseFloorRms * 2.10)
-        val holdThreshold = maxOf(95.0, noiseFloorRms * 1.48)
+        // Adaptive thresholds so breathing, fan hum, and faint room noise stay gated out
+        val openThreshold = maxOf(135.0, noiseFloorRms * 2.00)
+        val holdThreshold = maxOf(88.0, noiseFloorRms * 1.40)
 
         val wasGateOpen = speechGateOpen
         val isFrameVoiceCandidate = isPlausibleVoiceBand && (
@@ -126,14 +130,16 @@ class MicrophoneAudioProcessor(
             consecutiveVoiceFrames = 0
         }
 
-        // Fast 2-frame (40ms) onset for clear loud voice; 3-frame (60ms) onset for softer speech
-        val requiredOnset = if (rms >= 320.0) 2 else minOnsetFrames
+        // Instant 1-frame (20ms) onset for clear voice; 2-frame (40ms) onset for softer speech
+        val requiredOnset = if (rms >= 280.0) 1 else minOnsetFrames
         val confirmedSpeechNow = speechGateOpen || consecutiveVoiceFrames >= requiredOnset
         val framesToSend = ArrayList<ShortArray>(preRollFramesCount + 1)
+        var justClosedSpeech = false
 
         if (isFrameVoiceCandidate && confirmedSpeechNow) {
             speechGateOpen = true
             lastSpeechActiveMs = nowMs
+            speechFramesInCurrentBurst++
 
             // Flush pre-roll frames first so the very first consonant/syllable is NEVER clipped
             if (!wasGateOpen && preRollQueue.isNotEmpty()) {
@@ -154,16 +160,20 @@ class MicrophoneAudioProcessor(
             }
 
             if (speechGateOpen && (nowMs - lastSpeechActiveMs) <= speechHangoverMs) {
-                // Keep natural inter-word pauses smooth, then taper gently into clean silence
+                // Short hangover prevents clipping micro-dips between consonants, then tapers fast
                 val elapsed = nowMs - lastSpeechActiveMs
-                val tailScale = if (elapsed > speechHangoverMs - 100L) {
-                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / 100f).coerceIn(0.10f, 1f)
+                val tailScale = if (elapsed > speechHangoverMs - 50L) {
+                    ((speechHangoverMs - elapsed).coerceAtLeast(0L) / 50f).coerceIn(0.10f, 1f)
                 } else {
                     1f
                 }
                 framesToSend.add(applySmoothGain(cleaned, rms, extraScale = tailScale))
             } else {
+                if (speechGateOpen && speechFramesInCurrentBurst >= 3) {
+                    justClosedSpeech = true
+                }
                 speechGateOpen = false
+                speechFramesInCurrentBurst = 0
                 if (!isFrameVoiceCandidate) {
                     consecutiveVoiceFrames = 0
                 }
@@ -176,10 +186,11 @@ class MicrophoneAudioProcessor(
                 // Gently relax AGC gain back toward 1.15 during silence
                 currentGain = currentGain * 0.92f + 1.15f * 0.08f
 
-                // Send continuous digital silence for 950ms after speech closes so server VAD completes cleanly,
-                // then drop to a 1Hz lightweight keepalive packet so dead air never causes hallucinations.
+                // Keep streaming 20ms digital zeros continuously for 2200ms after last voice frame
+                // so Gemini Live VAD always completes its silenceDurationMs clock without any frame gaps,
+                // then drop to 2Hz keepalive silence.
                 val msSinceSpeech = if (lastSpeechActiveMs > 0L) nowMs - lastSpeechActiveMs else Long.MAX_VALUE
-                val shouldSendSilenceNow = msSinceSpeech <= 950L || (nowMs - lastKeepaliveSilenceSentMs) >= 850L
+                val shouldSendSilenceNow = msSinceSpeech <= 2200L || (nowMs - lastKeepaliveSilenceSentMs) >= 500L
                 if (shouldSendSilenceNow) {
                     lastKeepaliveSilenceSentMs = nowMs
                     if (length == silentFrame.size) {
@@ -207,7 +218,8 @@ class MicrophoneAudioProcessor(
             framesToSend = framesToSend,
             isSpeechActive = speechGateOpen,
             normalizedLevel = smoothedUiLevel,
-            speechRms = rms
+            speechRms = rms,
+            justClosedSpeech = justClosedSpeech
         )
     }
 

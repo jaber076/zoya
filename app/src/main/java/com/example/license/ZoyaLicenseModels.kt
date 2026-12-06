@@ -32,7 +32,12 @@ data class ZoyaRemoteConfig(
     val maintenanceMessage: String? = null,
     val minAppVersionCode: Int? = null,
     val latestAppVersion: String? = null,
+    val latestAppVersionCode: Int? = null,
+    val updatePublished: Boolean = false,
+    val updateTitle: String? = null,
+    val updateNotes: String? = null,
     val updateUrl: String? = null,
+    val updatePublishedAt: String? = null,
     val featureFlags: Map<String, Boolean> = emptyMap(),
     val announcements: List<ZoyaRemoteAnnouncement> = emptyList()
 )

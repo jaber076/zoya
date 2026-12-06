@@ -577,7 +577,7 @@ class ZoyaWakeWordEngine(
             sampleRate = SAMPLE_RATE,
             frameSize = FRAME_SAMPLES,
             preRollFramesCount = 22, // 440ms pre-roll keeps leading "Hey"/"Wake" crisp and unclipped
-            speechHangoverMs = 450L, // Keeps "Wake up ... Zoya" together even with a slight breath pause
+            speechHangoverMs = 300L, // Keeps "Wake up Zoya" together with faster end-of-phrase detection
             minOnsetFrames = 2
         )
 

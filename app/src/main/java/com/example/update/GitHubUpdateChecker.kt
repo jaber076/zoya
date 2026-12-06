@@ -48,7 +48,7 @@ object GitHubUpdateChecker {
     private const val TAGS_ATOM_URL = "$GITHUB_BASE/$REPO_OWNER/$REPO_NAME/tags.atom"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     private const val TAGS_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/tags?per_page=1"
-    private const val USER_AGENT = "Zoya-Assistant-Android/0.1"
+    private const val USER_AGENT = "Zoya-Assistant-Android/0.2"
 
     @Volatile
     private var apiRateLimitedUntilMs: Long = 0L
@@ -117,6 +117,45 @@ object GitHubUpdateChecker {
                 repoUrl = REPO_RELEASES_URL
             )
         }
+    }
+
+    suspend fun findApkDownloadUrlForTag(versionOrTag: String): String? = withContext(Dispatchers.IO) {
+        val raw = versionOrTag.trim()
+        if (raw.isBlank()) return@withContext null
+        val normalizedTag = if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
+        val candidates = listOf(normalizedTag, raw).distinct()
+
+        for (candidate in candidates) {
+            val encodedTag = encodeUrlComponent(candidate)
+            try {
+                val apiReq = Request.Builder()
+                    .url("https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/tags/$encodedTag")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("User-Agent", USER_AGENT)
+                    .build()
+                client.newCall(apiReq).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val obj = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
+                        val apkAsset = obj["assets"]?.jsonArray
+                            ?.mapNotNull { it.jsonObject }
+                            ?.firstOrNull { asset ->
+                                asset["name"]?.jsonPrimitive?.content?.endsWith(".apk", ignoreCase = true) == true
+                            }
+                            ?.get("browser_download_url")
+                            ?.jsonPrimitive
+                            ?.content
+                        if (!apkAsset.isNullOrBlank()) return@withContext apkAsset
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall back to expanded_assets HTML below
+            }
+
+            val fromExpanded = fetchApkFromExpandedAssets(encodedTag)
+            if (!fromExpanded.isNullOrBlank()) return@withContext fromExpanded
+        }
+        null
     }
 
     private fun recordRateLimit(resetHeaderSeconds: String?) {

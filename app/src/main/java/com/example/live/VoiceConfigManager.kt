@@ -9,9 +9,9 @@ enum class ListeningPatienceMode(
     val silenceMs: Long,
     val proSilenceMs: Long
 ) {
-    FULL_CONTEXT("full_context", "Full Context", 680L, 560L),
-    BALANCED("balanced", "Balanced", 540L, 460L),
-    FAST("fast", "Fast Reply", 440L, 380L);
+    FULL_CONTEXT("full_context", "Full Context", 520L, 440L),
+    BALANCED("balanced", "Balanced", 360L, 300L),
+    FAST("fast", "Fast Reply", 240L, 200L);
 
     companion object {
         fun fromKey(key: String?): ListeningPatienceMode {
@@ -129,7 +129,7 @@ object VoiceConfigManager {
     }
 
     fun isEndOfSpeechLowSensitivity(context: Context): Boolean {
-        return getListeningPatience(context) != ListeningPatienceMode.FAST
+        return getListeningPatience(context) == ListeningPatienceMode.FULL_CONTEXT
     }
 
     fun isAntiInterruptShieldEnabled(context: Context): Boolean {
