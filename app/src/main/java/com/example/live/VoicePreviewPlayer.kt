@@ -81,6 +81,8 @@ object VoicePreviewPlayer {
     private var activeSocket: WebSocket? = null
     private var activeTrack: AudioTrack? = null
     private var activeJob: Job? = null
+    private var fallbackTts: android.speech.tts.TextToSpeech? = null
+    private var warmupTts: android.speech.tts.TextToSpeech? = null
 
     private val guideAudioCache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean {
@@ -126,9 +128,17 @@ object VoicePreviewPlayer {
         return ""
     }
 
-    @Suppress("UNUSED_PARAMETER")
     fun warmUpTts(context: Context) {
-        // No-op: Android TextToSpeech has been completely removed in favor of Gemini Live Native Audio.
+        if (warmupTts != null) return
+        val appCtx = context.applicationContext
+        runCatching {
+            warmupTts = android.speech.tts.TextToSpeech(appCtx) { status ->
+                if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                    runCatching { warmupTts?.shutdown() }
+                    warmupTts = null
+                }
+            }
+        }
     }
 
     private fun releaseActiveTrackSafely() {
@@ -186,6 +196,9 @@ object VoicePreviewPlayer {
             activeSocket?.close(1000, "Stopped")
         } catch (_: Exception) {}
         activeSocket = null
+        runCatching { fallbackTts?.stop() }
+        runCatching { fallbackTts?.shutdown() }
+        fallbackTts = null
         releaseActiveTrackSafely()
         return newSession
     }
@@ -253,9 +266,29 @@ object VoicePreviewPlayer {
             return
         }
 
+        fun triggerFallbackTts() {
+            if (isStale()) return
+            fallbackTts = AudioPcmUtils.speakOneShotTts(
+                context = context,
+                text = spokenText,
+                bengaliText = bengaliText,
+                englishText = englishText,
+                onStarted = {
+                    if (!isStale()) {
+                        mainHandler.post {
+                            if (!isStale()) onStarted()
+                        }
+                    }
+                },
+                onFinished = {
+                    finishOnce()
+                }
+            )
+        }
+
         val apiKey = resolveAnyGeminiKey(context)
         if (apiKey.isBlank()) {
-            finishOnce()
+            triggerFallbackTts()
             return
         }
 
@@ -266,15 +299,17 @@ object VoicePreviewPlayer {
             createSpeechTrack()
         } catch (e: Exception) {
             Log.w("VoicePreviewPlayer", "AudioTrack init failed: ${e.message}")
-            finishOnce()
+            triggerFallbackTts()
             return
         }
         if (!setActiveTrackSafely(session, track)) return
 
         activeJob = playerScope.launch {
-            delay(8000L)
+            delay(5000L)
             if (!gotAudio.get() && !isStale()) {
-                finishOnce()
+                runCatching { activeSocket?.close(1000, "Fallback") }
+                activeSocket = null
+                mainHandler.post { triggerFallbackTts() }
             } else {
                 delay(18000L)
                 finishOnce()
@@ -485,7 +520,9 @@ object VoicePreviewPlayer {
             return
         }
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-        val voiceName = prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" } ?: "Aoede"
+        val voiceName = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
+            ?: prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" }
+            ?: "Aoede"
         val sampleLine = "Hi $target, I am Zoya. Nice to talk with you!"
         speakGuideText(
             context = context,

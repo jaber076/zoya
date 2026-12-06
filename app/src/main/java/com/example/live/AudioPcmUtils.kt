@@ -1,16 +1,23 @@
 package com.example.live
 
+import android.content.Context
+import android.media.AudioAttributes
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
+import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.sqrt
 
 /**
- * Shared zero-duplication PCM16 / WAV / Gemini WebSocket helpers for Zoya's voice pipeline.
+ * Shared zero-duplication PCM16 / WAV / Gemini WebSocket / TTS fallback helpers for Zoya's voice pipeline.
  */
 object AudioPcmUtils {
 
@@ -143,6 +150,141 @@ object AudioPcmUtils {
         if (samples == 0) return 0f
         val rms = sqrt(sumSq / samples)
         return ((ln(1.0 + rms / 100.0) / ln(1.0 + 5500.0 / 100.0)).toFloat()).coerceIn(0f, 1f)
+    }
+
+    /**
+     * One-shot device TextToSpeech helper used when offline or before a Gemini API key is saved
+     * (e.g., initial onboarding guidance, Touch Guard / Intruder offline alerts).
+     */
+    fun speakOneShotTts(
+        context: Context,
+        text: String,
+        bengaliText: String? = null,
+        englishText: String? = null,
+        onStarted: () -> Unit = {},
+        onFinished: () -> Unit = {}
+    ): TextToSpeech? {
+        val appCtx = context.applicationContext
+        val cleanDefault = VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, text.trim())
+        val cleanBengali = bengaliText?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, it)
+        }
+        val cleanEnglish = englishText?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, it)
+        }
+        if (cleanDefault.isEmpty() && cleanBengali.isNullOrEmpty() && cleanEnglish.isNullOrEmpty()) {
+            onFinished()
+            return null
+        }
+
+        var ttsRef: TextToSpeech? = null
+        val utteranceId = "zoya_tts_${UUID.randomUUID()}"
+
+        ttsRef = TextToSpeech(appCtx) { status ->
+            val tts = ttsRef
+            if (status != TextToSpeech.SUCCESS || tts == null) {
+                runCatching { tts?.shutdown() }
+                onFinished()
+                return@TextToSpeech
+            }
+            runCatching {
+                tts.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+                val langKey = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+                val chosenText: String
+                val chosenLocale: Locale
+                when (langKey) {
+                    ZoyaLanguage.BANGLA -> {
+                        val bnLocale = Locale("bn", "BD")
+                        val bnAvail = tts.isLanguageAvailable(bnLocale)
+                        if (bnAvail >= TextToSpeech.LANG_AVAILABLE && !cleanBengali.isNullOrEmpty()) {
+                            chosenLocale = bnLocale
+                            chosenText = cleanBengali
+                        } else {
+                            chosenLocale = Locale.US
+                            chosenText = cleanEnglish ?: cleanDefault
+                        }
+                    }
+                    ZoyaLanguage.HINDI -> {
+                        chosenLocale = Locale("hi", "IN")
+                        chosenText = cleanDefault
+                    }
+                    ZoyaLanguage.ENGLISH -> {
+                        chosenLocale = Locale.US
+                        chosenText = cleanEnglish ?: cleanDefault
+                    }
+                    ZoyaLanguage.BANGLISH -> {
+                        val bnLocale = Locale("bn", "BD")
+                        val bnAvail = tts.isLanguageAvailable(bnLocale)
+                        if (!cleanBengali.isNullOrEmpty() && bnAvail >= TextToSpeech.LANG_AVAILABLE) {
+                            chosenLocale = bnLocale
+                            chosenText = cleanBengali
+                        } else {
+                            chosenLocale = Locale.US
+                            chosenText = cleanEnglish ?: cleanDefault
+                        }
+                    }
+                }
+
+                tts.language = chosenLocale
+                tts.setPitch(1.06f)
+                tts.setSpeechRate(VoiceConfigManager.getTtsRateMultiplier(appCtx))
+                runCatching {
+                    val femaleVoice = tts.voices?.firstOrNull { v ->
+                        !v.isNetworkConnectionRequired &&
+                            v.locale.language == chosenLocale.language &&
+                            (v.name.contains("female", ignoreCase = true) ||
+                                v.name.contains("-f-", ignoreCase = true) ||
+                                v.name.endsWith("-f", ignoreCase = true) ||
+                                v.name.contains("sfg", ignoreCase = true) ||
+                                v.name.contains("iom", ignoreCase = true))
+                    }
+                    if (femaleVoice != null) {
+                        tts.voice = femaleVoice
+                    }
+                }
+
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {
+                        onStarted()
+                    }
+
+                    override fun onDone(id: String?) {
+                        runCatching { tts.shutdown() }
+                        onFinished()
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) {
+                        runCatching { tts.shutdown() }
+                        onFinished()
+                    }
+
+                    override fun onError(id: String?, errorCode: Int) {
+                        runCatching { tts.shutdown() }
+                        onFinished()
+                    }
+                })
+
+                val params = Bundle().apply {
+                    putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+                }
+                val res = tts.speak(chosenText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+                if (res != TextToSpeech.SUCCESS) {
+                    runCatching { tts.shutdown() }
+                    onFinished()
+                }
+            }.onFailure {
+                runCatching { tts.shutdown() }
+                onFinished()
+            }
+        }
+        return ttsRef
     }
 
     fun buildGeminiBidiWebSocketRequest(versionPath: String, apiKey: String): Request {
