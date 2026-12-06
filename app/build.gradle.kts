@@ -16,8 +16,8 @@ android {
     applicationId = "com.example.hvsfgc"
     minSdk = 24
     targetSdk = 36
-    versionCode = 13
-    versionName = "2.3"
+    versionCode = 1
+    versionName = "0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

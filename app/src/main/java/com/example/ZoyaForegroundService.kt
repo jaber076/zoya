@@ -624,8 +624,7 @@ class ZoyaForegroundService : Service() {
 
     private fun buildAudioRecordInstance(ctx: Context, source: Int, bufferBytes: Int): AudioRecord? {
         return try {
-            val record = AudioRecord.Builder()
-                .setContext(ctx)
+            val builder = AudioRecord.Builder()
                 .setAudioSource(source)
                 .setAudioFormat(
                     AudioFormat.Builder()
@@ -635,7 +634,10 @@ class ZoyaForegroundService : Service() {
                         .build()
                 )
                 .setBufferSizeInBytes(bufferBytes)
-                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setContext(ctx)
+            }
+            val record = builder.build()
             if (record.state == AudioRecord.STATE_INITIALIZED) {
                 record
             } else {

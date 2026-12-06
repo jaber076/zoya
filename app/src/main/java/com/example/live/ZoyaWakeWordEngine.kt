@@ -682,8 +682,7 @@ class ZoyaWakeWordEngine(
 
     private fun buildSilentAudioRecord(ctx: Context, source: Int, bufBytes: Int): AudioRecord? {
         return try {
-            val rec = AudioRecord.Builder()
-                .setContext(ctx)
+            val builder = AudioRecord.Builder()
                 .setAudioSource(source)
                 .setAudioFormat(
                     AudioFormat.Builder()
@@ -693,7 +692,10 @@ class ZoyaWakeWordEngine(
                         .build()
                 )
                 .setBufferSizeInBytes(bufBytes)
-                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setContext(ctx)
+            }
+            val rec = builder.build()
             if (rec.state == AudioRecord.STATE_INITIALIZED) {
                 rec
             } else {
