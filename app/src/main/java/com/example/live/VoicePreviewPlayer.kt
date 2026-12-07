@@ -108,6 +108,9 @@ object ZoyaVoices {
  * Uses exclusively Gemini Live BidiGenerateContent native 24 kHz PCM streaming (no Android TextToSpeech).
  */
 object VoicePreviewPlayer {
+    private const val TTS_LITE_MODEL = "gemini-3.8-flash-lite-tts"
+    private const val TTS_FLAGSHIP_MODEL = "gemini-3.8-flash-tts"
+    private const val LIVE_38_MODEL = "models/gemini-3.8-live"
     private const val PREVIEW_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
@@ -344,7 +347,56 @@ object VoicePreviewPlayer {
         }
         if (!setActiveTrackSafely(session, track)) return
 
+        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
         activeJob = playerScope.launch {
+            // Fast path: Dedicated Gemini 3.8 TTS REST call (returns studio-grade 24kHz PCM16 without WebSocket overhead)
+            val restPcm = synthesizeGemini38TtsPcm(
+                apiKey = apiKey,
+                text = spokenText,
+                voiceName = selectedOption.voiceName
+            )
+            if (restPcm != null && restPcm.isNotEmpty() && !isStale()) {
+                gotAudio.set(true)
+                synchronized(guideAudioCache) { guideAudioCache[cacheKey] = restPcm }
+                mainHandler.post {
+                    if (!isStale()) onStarted()
+                }
+                val chunkSize = 2400
+                var offset = 0
+                while (offset < restPcm.size && !isStale()) {
+                    val len = minOf(chunkSize, restPcm.size - offset)
+                    if (!writePcmSafely(session, restPcm, offset, len)) break
+                    val level = AudioPcmUtils.computePcm16BytesLevel(restPcm, offset, len)
+                    mainHandler.post {
+                        if (!isStale()) onAudioLevel(level)
+                    }
+                    offset += len
+                }
+                delay(320L)
+                finishOnce()
+                return@launch
+            }
+
+            if (isStale()) return@launch
+            mainHandler.post {
+                if (!isStale()) {
+                    // Fallback to Gemini Live WebSocket preview (3.8 Live -> 2.5 Native Audio)
+                    openGuideSocketWithFallback(
+                        session = session,
+                        cacheKey = cacheKey,
+                        apiKey = apiKey,
+                        spokenText = spokenText,
+                        selectedOption = selectedOption,
+                        gotAudio = gotAudio,
+                        pcmBuffer = pcmBuffer,
+                        isStale = ::isStale,
+                        onStarted = onStarted,
+                        onAudioLevel = onAudioLevel,
+                        finishOnce = ::finishOnce
+                    )
+                }
+            }
+
             delay(5000L)
             if (!gotAudio.get() && !isStale()) {
                 runCatching { activeSocket?.close(1000, "Fallback") }
@@ -355,10 +407,116 @@ object VoicePreviewPlayer {
                 finishOnce()
             }
         }
+    }
 
-        fun openGuideSocket(useV1Beta: Boolean) {
-            if (isStale()) return
-            val versionPath = if (useV1Beta) "v1beta" else "v1alpha"
+    private fun synthesizeGemini38TtsPcm(
+        apiKey: String,
+        text: String,
+        voiceName: String
+    ): ByteArray? {
+        val cleanedText = text.trim()
+        if (cleanedText.isEmpty()) return null
+        val isAq = isAqApiKey(apiKey)
+        val ttsAttempts = if (isAq) {
+            listOf(
+                "gemini" to TTS_FLAGSHIP_MODEL,
+                "vertex" to TTS_FLAGSHIP_MODEL,
+                "gemini" to TTS_LITE_MODEL,
+                "vertex" to TTS_LITE_MODEL
+            )
+        } else {
+            listOf(
+                "gemini" to TTS_FLAGSHIP_MODEL,
+                "gemini" to TTS_LITE_MODEL
+            )
+        }
+
+        val payload = buildJsonObject {
+            putJsonArray("contents") {
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") {
+                            add(buildJsonObject { put("text", cleanedText) })
+                        }
+                    }
+                )
+            }
+            putJsonObject("generationConfig") {
+                putJsonArray("responseModalities") { add("AUDIO") }
+                putJsonObject("speechConfig") {
+                    putJsonObject("voiceConfig") {
+                        putJsonObject("prebuiltVoiceConfig") {
+                            put("voiceName", voiceName)
+                        }
+                    }
+                }
+            }
+        }.toString()
+
+        for ((endpointMode, modelId) in ttsAttempts) {
+            try {
+                val req = AudioPcmUtils.buildGeminiRestGenerateRequest(
+                    endpointMode = endpointMode,
+                    modelId = modelId,
+                    apiKey = apiKey,
+                    jsonBody = payload
+                )
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val bodyStr = resp.body?.string().orEmpty()
+                    val obj = json.parseToJsonElement(bodyStr).jsonObject
+                    val parts = obj["candidates"]
+                        ?.jsonArray?.firstOrNull()
+                        ?.jsonObject?.get("content")
+                        ?.jsonObject?.get("parts")
+                        ?.jsonArray
+                        ?: return@use
+                    val out = ByteArrayOutputStream()
+                    for (partEl in parts) {
+                        val b64 = partEl.jsonObject["inlineData"]
+                            ?.jsonObject?.get("data")
+                            ?.jsonPrimitive?.content
+                        if (!b64.isNullOrEmpty()) {
+                            out.write(Base64.decode(b64, Base64.NO_WRAP))
+                        }
+                    }
+                    val bytes = out.toByteArray()
+                    if (bytes.isNotEmpty()) return bytes
+                }
+            } catch (e: Exception) {
+                Log.w("VoicePreviewPlayer", "Gemini 3.8 TTS ($endpointMode/$modelId) skipped: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    private fun openGuideSocketWithFallback(
+        session: Long,
+        cacheKey: String,
+        apiKey: String,
+        spokenText: String,
+        selectedOption: ZoyaVoiceOption,
+        gotAudio: AtomicBoolean,
+        pcmBuffer: ByteArrayOutputStream,
+        isStale: () -> Boolean,
+        onStarted: () -> Unit,
+        onAudioLevel: (Float) -> Unit,
+        finishOnce: () -> Unit
+    ) {
+        val candidates = listOf(
+            "v1beta" to LIVE_38_MODEL,
+            "v1alpha" to LIVE_38_MODEL,
+            "v1beta" to PREVIEW_MODEL,
+            "v1alpha" to PREVIEW_MODEL
+        )
+
+        fun tryIndex(index: Int) {
+            if (isStale() || index !in candidates.indices) {
+                finishOnce()
+                return
+            }
+            val (versionPath, modelName) = candidates[index]
             val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
 
             activeSocket = client.newWebSocket(request, object : WebSocketListener() {
@@ -367,15 +525,16 @@ object VoicePreviewPlayer {
                         runCatching { webSocket.close(1000, "Stale") }
                         return
                     }
-                    val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
                     val setupMsg = buildJsonObject {
                         putJsonObject("setup") {
-                            put("model", PREVIEW_MODEL)
+                            put("model", modelName)
                             putJsonObject("generationConfig") {
                                 putJsonArray("responseModalities") { add("AUDIO") }
-                                putJsonObject("thinkingConfig") {
-                                    put("thinkingBudget", 0)
-                                    put("includeThoughts", false)
+                                if (!modelName.contains("3.8-live")) {
+                                    putJsonObject("thinkingConfig") {
+                                        put("thinkingBudget", 0)
+                                        put("includeThoughts", false)
+                                    }
                                 }
                                 putJsonObject("speechConfig") {
                                     putJsonObject("voiceConfig") {
@@ -485,8 +644,8 @@ object VoicePreviewPlayer {
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (isStale() || activeSocket !== webSocket) return
-                    if (!gotAudio.get() && useV1Beta) {
-                        openGuideSocket(useV1Beta = false)
+                    if (!gotAudio.get() && index + 1 < candidates.size) {
+                        tryIndex(index + 1)
                     } else {
                         finishOnce()
                     }
@@ -494,8 +653,8 @@ object VoicePreviewPlayer {
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (isStale() || activeSocket !== webSocket) return
-                    if (!gotAudio.get() && code != 1000 && useV1Beta) {
-                        openGuideSocket(useV1Beta = false)
+                    if (!gotAudio.get() && code != 1000 && index + 1 < candidates.size) {
+                        tryIndex(index + 1)
                     } else {
                         finishOnce()
                     }
@@ -503,7 +662,7 @@ object VoicePreviewPlayer {
             })
         }
 
-        openGuideSocket(useV1Beta = true)
+        tryIndex(0)
     }
 
     private fun createSpeechTrack(): AudioTrack {
@@ -663,7 +822,7 @@ object VoicePreviewPlayer {
     }
 
     private fun testVertexExpressEndpoint(cleanedKey: String): Result<String> {
-        val modelsToTry = listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")
+        val modelsToTry = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")
         var lastResult: Result<String>? = null
         val bodyJson = buildJsonObject {
             putJsonArray("contents") {

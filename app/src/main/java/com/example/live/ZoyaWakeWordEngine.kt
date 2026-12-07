@@ -785,6 +785,7 @@ class ZoyaWakeWordEngine(
     private fun transcribeWakeClipSilently(apiKey: String, wavBytes: ByteArray): String? {
         val wavBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
         val attempts = listOf(
+            "gemini-3.8-flash" to false,
             "gemini-3.5-flash-lite" to false,
             "gemini-2.5-flash" to true,
             "gemini-2.5-flash" to false,

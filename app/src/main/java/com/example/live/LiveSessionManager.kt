@@ -66,9 +66,10 @@ class LiveSessionManager(
 ) {
     companion object {
         private const val TAG = "GeminiLiveSession"
-        private const val PRIMARY_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
-        private const val NON_THINKING_FLASH_LIVE_MODEL = "models/gemini-2.0-flash-live-001"
-        private const val FALLBACK_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
+        private const val PRIMARY_LIVE_MODEL = "models/gemini-3.8-live"
+        private const val SECONDARY_NATIVE_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
+        private const val TERTIARY_FLASH_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
+        private const val LEGACY_NON_THINKING_LIVE_MODEL = "models/gemini-2.0-flash-live-001"
 
         @Volatile
         private var cachedWorkingModelName: String = PRIMARY_LIVE_MODEL
@@ -513,10 +514,11 @@ class LiveSessionManager(
         val candidates = listOf(
             "v1beta" to PRIMARY_LIVE_MODEL,
             "v1alpha" to PRIMARY_LIVE_MODEL,
-            "v1beta" to NON_THINKING_FLASH_LIVE_MODEL,
-            "v1alpha" to NON_THINKING_FLASH_LIVE_MODEL,
-            "v1beta" to FALLBACK_LIVE_MODEL,
-            "v1alpha" to FALLBACK_LIVE_MODEL
+            "v1beta" to SECONDARY_NATIVE_LIVE_MODEL,
+            "v1alpha" to SECONDARY_NATIVE_LIVE_MODEL,
+            "v1beta" to TERTIARY_FLASH_LIVE_MODEL,
+            "v1alpha" to TERTIARY_FLASH_LIVE_MODEL,
+            "v1beta" to LEGACY_NON_THINKING_LIVE_MODEL
         )
         val currentIdx = candidates.indexOfFirst { it.first == failedVersion && it.second == failedModel }
         val nextIdx = currentIdx + 1
@@ -546,7 +548,7 @@ class LiveSessionManager(
     ) {
         setupWatchdogJob?.cancel()
         setupWatchdogJob = scope.launch {
-            delay(3500L)
+            delay(2400L)
             if (!destroyed && shouldStayConnected && !isSetupComplete && webSocket === expectedSocket) {
                 Log.w(TAG, "Setup timeout on $versionPath/$modelName — advancing fallback")
                 webSocket = null
@@ -590,7 +592,9 @@ class LiveSessionManager(
             ?: "Aoede"
         val voiceOption = ZoyaVoices.findByVoiceName(rawVoice)
         val selectedVoice = voiceOption.voiceName
-        val supportsThinkingConfig = !modelName.contains("2.0") && (
+        // gemini-3.8-live is natively zero-thinking; attach thinkingBudget=0 for 2.5/3.1 preview models
+        val supportsGenerationThinkingConfig = !modelName.contains("2.0") &&
+            !modelName.contains("3.8-live") && (
             modelName.contains("2.5") ||
                 modelName.contains("3.1") ||
                 modelName.contains("native-audio") ||
@@ -606,8 +610,8 @@ class LiveSessionManager(
                     putJsonArray("responseModalities") {
                         add("AUDIO")
                     }
-                    put("temperature", 0.65)
-                    if (supportsThinkingConfig) {
+                    put("temperature", 0.78)
+                    if (supportsGenerationThinkingConfig) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
                             put("includeThoughts", false)
@@ -732,7 +736,7 @@ class LiveSessionManager(
         return "$personalityDirective " +
             "You were created by Jaber Sir. Current time of day: $timeContext. " +
             "$userProfileNote" +
-            "VOICE CALL BOND: Talk like a real human on an intimate, natural 1-on-1 voice call—warm, attentive, expressive, and never robotic or stiff. " +
+            "VOICE CALL BOND: Talk like a real human on an intimate, natural 1-on-1 voice call—with a super cute, sweet, smiling, expressive voice cadence (never flat, stiff, or robotic). " +
             "Never speak bracketed labels, stage directions, or markdown aloud. " +
             "The user speaks Bangla and English. Understand both. Always reply in the exact language and vibe the user spoke. " +
             "${language.promptInstruction} Also seamlessly adapt if the user switches between Bangla, Banglish, English, or Hindi. " +
@@ -847,6 +851,14 @@ class LiveSessionManager(
                     finalizeOpenTranscripts()
                     _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
                     return
+                }
+
+                // Real-time interim STT preview as the user speaks (Gemini 3.8 Live)
+                serverContent["interimInputTranscription"]?.jsonObject?.let { interimTrans ->
+                    val partial = interimTrans["text"]?.jsonPrimitive?.content.orEmpty()
+                    if (partial.isNotEmpty()) {
+                        updateStreamingInterimUserTranscript(partial)
+                    }
                 }
 
                 serverContent["inputTranscription"]?.jsonObject?.let { inputTrans ->
@@ -991,10 +1003,39 @@ class LiveSessionManager(
         }
     }
 
+    private var hasReceivedFinalInputChunkForTurn = false
+
+    private fun updateStreamingInterimUserTranscript(partialText: String) {
+        val cleaned = partialText.trim()
+        if (cleaned.isEmpty()) return
+        synchronized(transcriptLock) {
+            if (hasReceivedFinalInputChunkForTurn) return
+            val currentList = _messages.value.toMutableList()
+            if (activeAssistantTranscriptIndex != -1) {
+                currentAssistantTranscript.clear()
+                activeAssistantTranscriptIndex = -1
+            }
+            val formatted = "You: $cleaned"
+            if (activeUserTranscriptIndex in currentList.indices) {
+                currentList[activeUserTranscriptIndex] = formatted
+            } else {
+                currentList.add(formatted)
+                activeUserTranscriptIndex = currentList.lastIndex
+                if (currentList.size > 80) {
+                    val dropCount = currentList.size - 80
+                    repeat(dropCount) { currentList.removeAt(0) }
+                    activeUserTranscriptIndex = (activeUserTranscriptIndex - dropCount).coerceAtLeast(-1)
+                }
+            }
+            _messages.value = currentList
+        }
+    }
+
     private fun appendStreamingTranscript(isUser: Boolean, delta: String) {
         synchronized(transcriptLock) {
             val currentList = _messages.value.toMutableList()
             if (isUser) {
+                hasReceivedFinalInputChunkForTurn = true
                 if (activeAssistantTranscriptIndex != -1) {
                     currentAssistantTranscript.clear()
                     activeAssistantTranscriptIndex = -1
@@ -1008,6 +1049,7 @@ class LiveSessionManager(
                     activeUserTranscriptIndex = currentList.lastIndex
                 }
             } else {
+                hasReceivedFinalInputChunkForTurn = false
                 if (activeUserTranscriptIndex != -1) {
                     currentUserTranscript.clear()
                     activeUserTranscriptIndex = -1
@@ -1037,6 +1079,7 @@ class LiveSessionManager(
 
     private fun finalizeOpenTranscripts() {
         synchronized(transcriptLock) {
+            hasReceivedFinalInputChunkForTurn = false
             currentUserTranscript.clear()
             currentAssistantTranscript.clear()
             activeUserTranscriptIndex = -1

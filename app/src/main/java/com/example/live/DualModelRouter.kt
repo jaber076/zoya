@@ -1258,6 +1258,8 @@ object DualModelRouter {
                 }
             }
             if (isAq) {
+                add(ActionAttempt("gemini", "gemini-3.8-flash", includeThinking = false))
+                add(ActionAttempt("vertex", "gemini-3.8-flash", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-3.5-flash-lite", includeThinking = false))
                 add(ActionAttempt("vertex", "gemini-3.5-flash-lite", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-3-flash-preview", includeThinking = false))
@@ -1270,6 +1272,7 @@ object DualModelRouter {
                     add(ActionAttempt("vertex", "gemini-2.5-pro", includeThinking = false))
                 }
             } else {
+                add(ActionAttempt("gemini", "gemini-3.8-flash", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-3.5-flash-lite", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-3-flash-preview", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = true))

@@ -902,6 +902,7 @@ object ZoyaAutoReplyManager {
         }
 
         val attempts = listOf(
+            "gemini-3.8-flash" to false,
             "gemini-3.5-flash-lite" to false,
             "gemini-3-flash-preview" to false,
             "gemini-2.5-flash" to true,
@@ -1006,12 +1007,12 @@ object ZoyaAutoReplyManager {
         turns: List<Pair<String, String>>
     ): String? {
         val candidates = listOf(
-            Triple("v1beta", "models/gemini-3.1-flash-live-preview", true),
-            Triple("v1alpha", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1beta", "models/gemini-3.8-live", true),
+            Triple("v1alpha", "models/gemini-3.8-live", true),
             Triple("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
             Triple("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
-            Triple("v1beta", "models/gemini-2.0-flash-live-001", false),
-            Triple("v1alpha", "models/gemini-2.0-flash-live-001", false)
+            Triple("v1beta", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1beta", "models/gemini-2.0-flash-live-001", false)
         )
 
         for ((versionPath, modelName, audioTranscriptionMode) in candidates) {
@@ -1031,7 +1032,7 @@ object ZoyaAutoReplyManager {
                                                 add(if (audioTranscriptionMode) "AUDIO" else "TEXT")
                                             }
                                             put("temperature", 0.85)
-                                            if (audioTranscriptionMode) {
+                                            if (audioTranscriptionMode && !modelName.contains("3.8-live")) {
                                                 putJsonObject("thinkingConfig") {
                                                     put("thinkingBudget", 0)
                                                 }

@@ -229,8 +229,10 @@ object ZoyaChatGptManager {
                 if (liveQuick.isSuccess) return@withContext liveQuick
             }
 
-            // Use Gemini 2.5 Pro for deep intelligence in chat, with fast Flash fallbacks
+            // Use Gemini 3.8 Flash (fast & smart) + Gemini 2.5 Pro with Flash fallbacks
             val restAttempts = listOf(
+                Triple("gemini-3.8-flash", false, true),
+                Triple("gemini-3.8-flash", false, false),
                 Triple("gemini-2.5-pro", false, true),
                 Triple("gemini-2.5-pro", false, false),
                 Triple("gemini-3.5-flash-lite", false, true),
@@ -410,12 +412,12 @@ object ZoyaChatGptManager {
         mergedTurns: List<Pair<String, String>>
     ): Result<String> {
         val candidates = listOf(
-            Triple("v1beta", "models/gemini-3.1-flash-live-preview", true),
-            Triple("v1alpha", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1beta", "models/gemini-3.8-live", true),
+            Triple("v1alpha", "models/gemini-3.8-live", true),
             Triple("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
             Triple("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
-            Triple("v1beta", "models/gemini-2.0-flash-live-001", false),
-            Triple("v1alpha", "models/gemini-2.0-flash-live-001", false)
+            Triple("v1beta", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1beta", "models/gemini-2.0-flash-live-001", false)
         )
 
         var lastErr = "Live WebSocket chat fallback failed."
@@ -436,7 +438,7 @@ object ZoyaChatGptManager {
                                                 add(if (audioTranscriptionMode) "AUDIO" else "TEXT")
                                             }
                                             put("temperature", 0.75)
-                                            if (audioTranscriptionMode) {
+                                            if (audioTranscriptionMode && !modelName.contains("3.8-live")) {
                                                 putJsonObject("thinkingConfig") {
                                                     put("thinkingBudget", 0)
                                                 }
