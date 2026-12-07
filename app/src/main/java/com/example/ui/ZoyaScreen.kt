@@ -313,7 +313,9 @@ fun ZoyaScreen(
     LaunchedEffect(Unit) {
         if (ZoyaOnboardingPrefs.consumePendingBossWelcome(context)) {
             kotlinx.coroutines.delay(320L)
-            val preferredVoice = prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
+            val preferredVoice = com.example.live.ZoyaVoices.normalizeVoiceName(
+                prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" }
+            )
             VoicePreviewPlayer.speakGuideText(
                 context = context,
                 cacheKey = "${preferredVoice}_home_boss_welcome",

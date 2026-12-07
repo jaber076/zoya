@@ -425,10 +425,14 @@ class ZoyaForegroundService : Service() {
 
     private fun buildLowLatencyAudioTrack(): AudioTrack? {
         val minBuf = AudioTrack.getMinBufferSize(outputSampleRate, outChannelConfig, pcmEncoding)
-        // Keep jitter buffer under 150ms (~120ms = 5760 bytes at 24kHz 16-bit mono, max 140ms = 6720 bytes)
+        // Keep jitter buffer under ~150ms whenever HAL allows, and never shrink below hardware minBuf
         val target120msBytes = 5760
         val maxSub150msBytes = 6720
-        val safeBuf = if (minBuf > 0) minBuf.coerceIn(target120msBytes, maxSub150msBytes) else target120msBytes
+        val safeBuf = if (minBuf > 0) {
+            maxOf(minBuf, target120msBytes).coerceAtMost(maxOf(minBuf, maxSub150msBytes))
+        } else {
+            target120msBytes
+        }
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -483,9 +487,15 @@ class ZoyaForegroundService : Service() {
 
                     if (chunk != null) {
                         val isFirstChunkOfTurn = !hadOutputChunks && totalPlaybackFramesWritten.get() == 0L
-                        val outBytes = if (isFirstChunkOfTurn) {
-                            chunk.copyOf().also {
-                                AudioPcmUtils.applyTurnStartSoftFadeIn(it, outputSampleRate)
+                        val boostForSpeaker = !isHeadsetConnected()
+                        val outBytes = if (isFirstChunkOfTurn || boostForSpeaker) {
+                            chunk.copyOf().also { buf ->
+                                if (boostForSpeaker) {
+                                    AudioPcmUtils.applySoftSpeakerBoost(buf, gain = 1.15f)
+                                }
+                                if (isFirstChunkOfTurn) {
+                                    AudioPcmUtils.applyTurnStartSoftFadeIn(buf, outputSampleRate)
+                                }
                             }
                         } else {
                             chunk
@@ -709,21 +719,32 @@ class ZoyaForegroundService : Service() {
 
         if (speakingOrPlaying) {
             var sumSq = 0.0
+            var zeroCrossings = 0
+            var prevSign = 0
             for (i in 0 until length) {
-                val s = chunk[i].toDouble()
+                val sample = chunk[i]
+                val s = sample.toDouble()
                 sumSq += s * s
+                val sign = if (sample >= 0) 1 else -1
+                if (prevSign != 0 && sign != prevSign) zeroCrossings++
+                prevSign = sign
             }
             val rms = sqrt(sumSq / length.coerceAtLeast(1))
+            val zcrRatio = zeroCrossings.toDouble() / length.coerceAtLeast(1)
+            val isHumanSpeechBand = zcrRatio in 0.015..0.46
             val headset = isHeadsetConnected()
+            val hasAec = echoCanceler?.enabled == true
             val antiInterruptShield = VoiceConfigManager.isAntiInterruptShieldEnabled(this)
-            val requiredFrames = if (headset) 2 else if (antiInterruptShield) 6 else 4
+            val requiredFrames = if (headset) 2 else if (antiInterruptShield) 4 else 3
             val bargeInThreshold = when {
-                headset -> 550.0
-                antiInterruptShield -> 3600.0
-                else -> 2500.0
+                headset -> 420.0
+                antiInterruptShield && hasAec -> 1650.0
+                antiInterruptShield -> 2100.0
+                hasAec -> 1250.0
+                else -> 1500.0
             }
 
-            if (rms >= bargeInThreshold) {
+            if (isHumanSpeechBand && rms >= bargeInThreshold) {
                 consecutiveBargeInFrames++
                 if (consecutiveBargeInFrames >= requiredFrames) {
                     consecutiveBargeInFrames = 0

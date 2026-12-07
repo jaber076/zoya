@@ -1167,7 +1167,8 @@ object DualModelRouter {
             val responseResult = callActionModelOnce(
                 apiKey = effectiveKey,
                 systemPrompt = actionPrompt,
-                contents = workingContents
+                contents = workingContents,
+                preferPro = allowMultiStep
             )
             val candidateParts = responseResult.getOrElse { err ->
                 Log.w(TAG, "Action model call failed: ${err.message}")
@@ -1245,10 +1246,17 @@ object DualModelRouter {
     private fun callActionModelOnce(
         apiKey: String,
         systemPrompt: String,
-        contents: List<JsonObject>
+        contents: List<JsonObject>,
+        preferPro: Boolean = false
     ): Result<List<JsonObject>> {
         val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
         val defaults = buildList {
+            if (preferPro) {
+                add(ActionAttempt("gemini", "gemini-2.5-pro", includeThinking = false))
+                if (isAq) {
+                    add(ActionAttempt("vertex", "gemini-2.5-pro", includeThinking = false))
+                }
+            }
             if (isAq) {
                 add(ActionAttempt("gemini", "gemini-3.5-flash-lite", includeThinking = false))
                 add(ActionAttempt("vertex", "gemini-3.5-flash-lite", includeThinking = false))
@@ -1257,14 +1265,21 @@ object DualModelRouter {
                 add(ActionAttempt("vertex", "gemini-2.5-flash", includeThinking = true))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = false))
                 add(ActionAttempt("vertex", "gemini-2.5-flash", includeThinking = false))
+                if (!preferPro) {
+                    add(ActionAttempt("gemini", "gemini-2.5-pro", includeThinking = false))
+                    add(ActionAttempt("vertex", "gemini-2.5-pro", includeThinking = false))
+                }
             } else {
                 add(ActionAttempt("gemini", "gemini-3.5-flash-lite", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-3-flash-preview", includeThinking = false))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = true))
                 add(ActionAttempt("gemini", "gemini-2.5-flash", includeThinking = false))
+                if (!preferPro) {
+                    add(ActionAttempt("gemini", "gemini-2.5-pro", includeThinking = false))
+                }
             }
         }
-        val cached = cachedActionAttempt
+        val cached = if (preferPro) null else cachedActionAttempt
         val attempts = if (cached != null) {
             listOf(cached) + defaults.filterNot { it == cached }
         } else {
@@ -1273,6 +1288,7 @@ object DualModelRouter {
 
         var lastError: Throwable? = null
         for (attempt in attempts) {
+            val isProModel = attempt.modelId.contains("pro")
             val payload = buildJsonObject {
                 putJsonObject("systemInstruction") {
                     putJsonArray("parts") { add(buildJsonObject { put("text", systemPrompt) }) }
@@ -1281,8 +1297,8 @@ object DualModelRouter {
                 putJsonArray("tools") { add(actionToolsJson) }
                 putJsonObject("generationConfig") {
                     put("temperature", 0.25)
-                    put("maxOutputTokens", 300)
-                    if (attempt.includeThinking) {
+                    put("maxOutputTokens", if (isProModel) 600 else 300)
+                    if (attempt.includeThinking && !isProModel) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
                         }

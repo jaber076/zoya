@@ -564,12 +564,15 @@ class LiveSessionManager(
         val attempt = reconnectAttemptCount.coerceAtMost(5)
         reconnectAttemptCount++
         val delayMs = when (attempt) {
-            0 -> 350L
-            1 -> 800L
-            2 -> 1600L
-            else -> 3000L
+            0 -> 250L
+            1 -> 650L
+            2 -> 1400L
+            else -> 2800L
         }
-        _zoyaState.value = ZoyaState.IDLE
+        // Keep LISTENING active visually on rapid 1st-attempt recovery so voice conversations feel seamless
+        if (attempt >= 1 || !micStreamingActive) {
+            _zoyaState.value = ZoyaState.IDLE
+        }
         reconnectJob = scope.launch {
             delay(delayMs)
             if (!destroyed && shouldStayConnected && webSocket == null && !isConnecting) {
@@ -618,13 +621,20 @@ class LiveSessionManager(
                         }
                     }
                 }
+                val patienceMode = VoiceConfigManager.getListeningPatience(context)
+                val silenceWindowMs = VoiceConfigManager.getSilenceWindowMs(context, personality)
+                val endSensitivity = if (patienceMode == ListeningPatienceMode.FULL_CONTEXT) {
+                    "END_SENSITIVITY_LOW"
+                } else {
+                    "END_SENSITIVITY_HIGH"
+                }
                 putJsonObject("realtimeInputConfig") {
                     putJsonObject("automaticActivityDetection") {
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                        put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                        put("endOfSpeechSensitivity", endSensitivity)
                         put("prefixPaddingMs", 100)
-                        put("silenceDurationMs", 380)
+                        put("silenceDurationMs", silenceWindowMs)
                     }
                 }
                 putJsonObject("inputAudioTranscription") {}
@@ -722,9 +732,11 @@ class LiveSessionManager(
         return "$personalityDirective " +
             "You were created by Jaber Sir. Current time of day: $timeContext. " +
             "$userProfileNote" +
-            "The user speaks Bangla and English. Understand both. Always reply in the language the user spoke. " +
+            "VOICE CALL BOND: Talk like a real human on an intimate, natural 1-on-1 voice call—warm, attentive, expressive, and never robotic or stiff. " +
+            "Never speak bracketed labels, stage directions, or markdown aloud. " +
+            "The user speaks Bangla and English. Understand both. Always reply in the exact language and vibe the user spoke. " +
             "${language.promptInstruction} Also seamlessly adapt if the user switches between Bangla, Banglish, English, or Hindi. " +
-            "Reply immediately without overthinking. Keep answers to 1-2 short sentences. $paceNote " +
+            "Reply immediately without overthinking. Keep answers to 1-2 short natural sentences unless the user asks for details. $paceNote " +
             "Before a slow tool runs, say a short filler like 'ek second', then call `openApp`, `closeApp`, `goToSleepMode`, `openZoyaWebsite`, or `delegatePhoneTask` immediately and confirm briefly after it runs. " +
             "STRICT CONTACT RULE: Never guess, invent, or swap a spoken contact name (like Arohi) with another person from history or notifications. Always pass the exact spoken name; if the tool says the name was not found ('Ami ... paini'), tell the user clearly 'Ami ei name paini'." +
             banglaPhoneticHint +
@@ -867,7 +879,7 @@ class LiveSessionManager(
                             val mimeType = inlineData["mimeType"]?.jsonPrimitive?.content.orEmpty()
                             val b64Data = inlineData["data"]?.jsonPrimitive?.content.orEmpty()
                             if (mimeType.startsWith("audio/pcm") && b64Data.isNotEmpty()) {
-                                val pcmBytes = Base64.decode(b64Data, Base64.DEFAULT)
+                                val pcmBytes = Base64.decode(b64Data, Base64.NO_WRAP)
                                 if (pcmBytes.isNotEmpty()) {
                                     isServerTurnStreamingFlag = true
                                     if (_zoyaState.value != ZoyaState.SPEAKING) {

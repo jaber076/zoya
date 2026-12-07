@@ -25,6 +25,12 @@ class ZoyaDeviceManager(private val appContext: Context) {
         val brand = Build.BRAND.orEmpty().trim()
         val hardware = Build.HARDWARE.orEmpty().trim()
 
+        val releaseCertBinding = if (!com.example.BuildConfig.DEBUG) {
+            com.example.security.ZoyaIntegrityGuard.getSigningCertSha256(appContext)
+        } else {
+            ""
+        }
+
         val rawSeed = listOf(
             "zoya-v1",
             appContext.packageName,
@@ -32,7 +38,8 @@ class ZoyaDeviceManager(private val appContext: Context) {
             manufacturer,
             model,
             brand,
-            hardware
+            hardware,
+            releaseCertBinding
         ).joinToString("|")
 
         val fingerprint = sha256Hex(rawSeed)

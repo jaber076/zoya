@@ -9,9 +9,9 @@ enum class ListeningPatienceMode(
     val silenceMs: Long,
     val proSilenceMs: Long
 ) {
-    FULL_CONTEXT("full_context", "Full Context", 680L, 600L),
-    BALANCED("balanced", "Balanced", 500L, 450L),
-    FAST("fast", "Fast Reply", 420L, 380L);
+    FULL_CONTEXT("full_context", "Full Context", 650L, 560L),
+    BALANCED("balanced", "Balanced", 420L, 380L),
+    FAST("fast", "Fast Reply", 320L, 300L);
 
     companion object {
         fun fromKey(key: String?): ListeningPatienceMode {

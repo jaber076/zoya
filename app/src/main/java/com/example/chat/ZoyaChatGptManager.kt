@@ -229,16 +229,17 @@ object ZoyaChatGptManager {
                 if (liveQuick.isSuccess) return@withContext liveQuick
             }
 
-            // Try gemini-3.5-flash-lite first (with tools, then plain text), with older fallbacks
+            // Use Gemini 2.5 Pro for deep intelligence in chat, with fast Flash fallbacks
             val restAttempts = listOf(
+                Triple("gemini-2.5-pro", false, true),
+                Triple("gemini-2.5-pro", false, false),
                 Triple("gemini-3.5-flash-lite", false, true),
                 Triple("gemini-3.5-flash-lite", false, false),
-                Triple("gemini-3.5-flash-lite", true, false),
                 Triple("gemini-3-flash-preview", false, true),
                 Triple("gemini-3-flash-preview", false, false),
-                Triple("gemini-2.5-flash-lite", false, false),
                 Triple("gemini-2.5-flash", true, true),
-                Triple("gemini-2.5-flash", false, false)
+                Triple("gemini-2.5-flash", false, false),
+                Triple("gemini-2.5-flash-lite", false, false)
             )
 
             var geminiErrorMsg: String? = null
@@ -247,6 +248,7 @@ object ZoyaChatGptManager {
             for (endpoint in endpoints.filter { it != "live_ws" }) {
                 var endpointAuthRejected = false
                 for ((modelId, includeThinking, includeTools) in restAttempts) {
+                    val isProModel = modelId.contains("pro")
                     val payload = buildJsonObject {
                         putJsonObject("systemInstruction") {
                             putJsonArray("parts") {
@@ -271,8 +273,8 @@ object ZoyaChatGptManager {
                         putJsonObject("generationConfig") {
                             put("temperature", 0.8)
                             put("topP", 0.95)
-                            put("maxOutputTokens", 700)
-                            if (includeThinking) {
+                            put("maxOutputTokens", if (isProModel) 1024 else 700)
+                            if (includeThinking && !isProModel) {
                                 putJsonObject("thinkingConfig") {
                                     put("thinkingBudget", 0)
                                 }

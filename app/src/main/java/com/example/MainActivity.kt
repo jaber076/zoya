@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.license.ZoyaLicenseController
@@ -66,7 +68,10 @@ class MainActivity : ComponentActivity() {
             openIntruderVaultTrigger++
         }
 
-        ZoyaLicenseController.startLaunchVerification(applicationContext)
+        val integrityStatus = com.example.security.ZoyaIntegrityGuard.verify(applicationContext)
+        if (integrityStatus.isTrusted) {
+            ZoyaLicenseController.startLaunchVerification(applicationContext)
+        }
 
         setContent {
             var onboardingDone by remember {
@@ -78,7 +83,31 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (!onboardingDone) {
+                    if (!integrityStatus.isTrusted) {
+                        androidx.compose.foundation.layout.Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = androidx.compose.ui.Alignment.Center
+                        ) {
+                            androidx.compose.foundation.layout.Column(
+                                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(28.dp)
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = "Security Alert",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                androidx.compose.material3.Text(
+                                    text = integrityStatus.reason
+                                        ?: "Unofficial or modified APK detected. Please install the official Zoya app.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    } else if (!onboardingDone) {
                         ZoyaOnboardingScreen(
                             onCompleted = {
                                 ZoyaOnboardingPrefs.markCompleted(applicationContext)

@@ -152,6 +152,16 @@ object ZoyaLicenseController {
         email: String
     ) {
         ensureInitialized(context)
+        val integrity = com.example.security.ZoyaIntegrityGuard.verify(appContext)
+        if (!integrity.isTrusted) {
+            stopZoyaServiceSafely()
+            _gateState.value = ZoyaLicenseGateState.NeedsActivation(
+                prefillEmail = email.trim().lowercase(),
+                errorCode = "TAMPER_DETECTED",
+                errorMessage = integrity.reason ?: "Modified APK detected. Official Zoya app install korun."
+            )
+            return
+        }
         val cleanKey = licenseKey.trim().uppercase()
         val cleanEmail = email.trim().lowercase()
 
@@ -258,6 +268,9 @@ object ZoyaLicenseController {
     }
 
     fun isAiCurrentlyAllowed(): Boolean {
+        if (initialized && !com.example.security.ZoyaIntegrityGuard.isReleaseIntegrityValid(appContext)) {
+            return false
+        }
         return when (val current = _gateState.value) {
             is ZoyaLicenseGateState.Unlocked ->
                 current.remoteConfig.aiServiceEnabled && !current.remoteConfig.maintenanceMode
@@ -269,11 +282,22 @@ object ZoyaLicenseController {
 
     fun canReturnToFreeTrial(): Boolean {
         if (!initialized) return false
+        if (!com.example.security.ZoyaIntegrityGuard.isReleaseIntegrityValid(appContext)) return false
         return !sessionManager.hasStoredSession() && !trialManager.isTrialExpired()
     }
 
     private suspend fun verifySessionInternal(showCheckingState: Boolean, force: Boolean) {
         verifyMutex.withLock {
+            val integrity = com.example.security.ZoyaIntegrityGuard.verify(appContext)
+            if (!integrity.isTrusted) {
+                stopZoyaServiceSafely()
+                _gateState.value = ZoyaLicenseGateState.NeedsActivation(
+                    prefillEmail = sessionManager.getUserEmail(),
+                    errorCode = "TAMPER_DETECTED",
+                    errorMessage = integrity.reason ?: "Modified APK detected. Official Zoya app install korun."
+                )
+                return
+            }
             if (!sessionManager.hasStoredSession()) {
                 val remaining = trialManager.getRemainingMs()
                 _remainingTrialMs.value = remaining

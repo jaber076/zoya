@@ -1,21 +1,61 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# =============================================================================
+# Zoya Assistant — R8 Obfuscation, Shrinking & Anti-Reverse-Engineering Rules
+# =============================================================================
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Flatten obfuscated packages into a single compact package to hinder decompilation
+-repackageclasses 'z'
+-allowaccessmodification
+-optimizationpasses 3
+-renamesourcefileattribute SourceFile
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Strip debug/verbose/info logs in release builds so internal flows & prompts never leak to logcat
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Kotlinx Serialization models & generated serializers
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+-dontwarn kotlinx.serialization.json.**
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.example.**$$serializer { *; }
+-keepclassmembers class com.example.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.example.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Keep Android Manifest entry points (Activities, Services, Receivers)
+-keep public class com.example.MainActivity { *; }
+-keep public class com.example.ZoyaForegroundService { *; }
+-keep public class com.example.accessibility.ZoyaAccessibilityService { *; }
+-keep public class com.example.notifications.ZoyaNotificationReaderService { *; }
+-keep public class com.example.security.ZoyaDeviceAdminReceiver { *; }
+-keep public class com.example.screenshare.ScreenSharePermissionActivity { *; }
+
+# Keep OkHttp / Okio & Kotlin Coroutines runtime internals cleanly
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
+
+# Keep CameraX internals used by Zoya Vision & Intruder Guard
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**
