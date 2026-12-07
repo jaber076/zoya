@@ -752,17 +752,10 @@ class ZoyaForegroundService : Service() {
 
         consecutiveBargeInFrames = 0
         val processed = audioProcessor.process(chunk, length)
-        if (processed.isSpeechActive) {
-            if (state == ZoyaState.THINKING) {
-                liveSessionManager.markListeningIfThinking()
-            }
-            _audioLevelFlow.value = processed.normalizedLevel
-        } else if (state == ZoyaState.LISTENING) {
-            _audioLevelFlow.value = processed.normalizedLevel
+        if (state != ZoyaState.LISTENING && state != ZoyaState.SPEAKING) {
+            liveSessionManager.markListeningIfThinking()
         }
-        if (processed.justClosedSpeech) {
-            liveSessionManager.markThinkingIfListening()
-        }
+        _audioLevelFlow.value = processed.normalizedLevel
         for (frame in processed.framesToSend) {
             liveSessionManager.sendPcm16Chunk(frame, frame.size)
         }

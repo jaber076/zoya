@@ -294,13 +294,14 @@ class LiveSessionManager(
     }
 
     fun markThinkingIfListening() {
-        if (micStreamingActive && isSetupComplete && _zoyaState.value == ZoyaState.LISTENING) {
-            _zoyaState.value = ZoyaState.THINKING
+        // Thinking state disabled: keep Zoya in continuous LISTENING until she actually speaks
+        if (micStreamingActive && isSetupComplete && _zoyaState.value != ZoyaState.SPEAKING) {
+            _zoyaState.value = ZoyaState.LISTENING
         }
     }
 
     fun markListeningIfThinking() {
-        if (micStreamingActive && isSetupComplete && !isServerTurnStreamingFlag && _zoyaState.value == ZoyaState.THINKING) {
+        if (micStreamingActive && isSetupComplete && !isServerTurnStreamingFlag && _zoyaState.value != ZoyaState.SPEAKING) {
             _zoyaState.value = ZoyaState.LISTENING
         }
     }
@@ -386,7 +387,9 @@ class LiveSessionManager(
         }
 
         onInterrupt()
-        _zoyaState.value = ZoyaState.THINKING
+        if (_zoyaState.value != ZoyaState.SPEAKING) {
+            _zoyaState.value = ZoyaState.LISTENING
+        }
 
         val clientContentMsg = buildJsonObject {
             putJsonObject("clientContent") {
@@ -579,9 +582,11 @@ class LiveSessionManager(
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
         val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-        val selectedVoice = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
+        val rawVoice = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
             ?: prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" }
             ?: "Aoede"
+        val voiceOption = ZoyaVoices.findByVoiceName(rawVoice)
+        val selectedVoice = voiceOption.voiceName
         val supportsThinkingConfig = !modelName.contains("2.0") && (
             modelName.contains("2.5") ||
                 modelName.contains("3.1") ||
@@ -589,7 +594,7 @@ class LiveSessionManager(
                 modelName.contains("live-preview")
             )
 
-        val fullSystemPrompt = buildOriginalLiveSystemInstruction(personality, language)
+        val fullSystemPrompt = buildOriginalLiveSystemInstruction(personality, language, voiceOption)
 
         val setupJson = buildJsonObject {
             putJsonObject("setup") {
@@ -619,7 +624,7 @@ class LiveSessionManager(
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                         put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                         put("prefixPaddingMs", 100)
-                        put("silenceDurationMs", 500)
+                        put("silenceDurationMs", 380)
                     }
                 }
                 putJsonObject("inputAudioTranscription") {}
@@ -640,7 +645,8 @@ class LiveSessionManager(
 
     private fun buildOriginalLiveSystemInstruction(
         personality: ZoyaPersonality,
-        language: ZoyaLanguage
+        language: ZoyaLanguage,
+        voiceOption: ZoyaVoiceOption = ZoyaVoices.all.first()
     ): String {
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val assistantName = prefs.getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
@@ -666,9 +672,9 @@ class LiveSessionManager(
         }
 
         val paceNote = when (speedPreset) {
-            TtsSpeedPreset.RELAXED -> "Speak at a slightly relaxed, gentle pace."
-            TtsSpeedPreset.NATURAL -> "Speak at a natural human conversational pace."
-            TtsSpeedPreset.BRISK -> "Speak briskly and concisely."
+            TtsSpeedPreset.RELAXED -> "Speak at a slightly relaxed, gentle pace. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.NATURAL -> "Speak at a natural human conversational pace. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.BRISK -> "Speak briskly and concisely. ${voiceOption.vocalStylePrompt}"
         }
 
         val genderNote = if (userGender.equals("Ladki", ignoreCase = true)) {
@@ -908,7 +914,6 @@ class LiveSessionManager(
                     synchronized(transcriptLock) {
                         pendingTurnUserTranscript.setLength(0)
                     }
-                    _zoyaState.value = ZoyaState.THINKING
                     handleToolCalls(sourceWs, functionCalls.map { it.jsonObject })
                 }
             }

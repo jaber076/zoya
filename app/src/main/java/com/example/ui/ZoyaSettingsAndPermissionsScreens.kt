@@ -261,7 +261,9 @@ fun ZoyaSettingsScreen(
         ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
     }
     val activeVoice = remember(activeDetailPage) {
-        prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
+        com.example.live.ZoyaVoices.normalizeVoiceName(
+            prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" }
+        )
     }
 
     AnimatedContent(

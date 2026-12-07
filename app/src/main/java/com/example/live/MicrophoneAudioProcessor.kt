@@ -122,8 +122,16 @@ class MicrophoneAudioProcessor(
         val isPlausibleVoiceBand = zcrRatio in 0.012..0.48 || rms > maxOf(310.0, noiseFloorRms * 2.6)
 
         // Adaptive thresholds so breathing, fan hum, and faint room noise stay gated out for UI/wake state
-        val openThreshold = maxOf(122.0, noiseFloorRms * 1.90)
-        val holdThreshold = maxOf(68.0, noiseFloorRms * 1.25)
+        val openThreshold = if (continuousStreamMode) {
+            maxOf(65.0, noiseFloorRms * 1.35)
+        } else {
+            maxOf(122.0, noiseFloorRms * 1.90)
+        }
+        val holdThreshold = if (continuousStreamMode) {
+            maxOf(52.0, noiseFloorRms * 1.15)
+        } else {
+            maxOf(68.0, noiseFloorRms * 1.25)
+        }
 
         val wasGateOpen = speechGateOpen
         val isFrameVoiceCandidate = isPlausibleVoiceBand && (
@@ -136,8 +144,8 @@ class MicrophoneAudioProcessor(
             consecutiveVoiceFrames = 0
         }
 
-        // Instant 1-frame (20ms) onset for clear voice; 2-frame (40ms) onset for softer speech
-        val requiredOnset = if (rms >= 230.0) 1 else minOnsetFrames
+        // In continuousStreamMode, react on the very first 20ms frame (0ms onset delay)
+        val requiredOnset = if (continuousStreamMode || rms >= 230.0) 1 else minOnsetFrames
         val confirmedSpeechNow = speechGateOpen || consecutiveVoiceFrames >= requiredOnset
         val framesToSend = ArrayList<ShortArray>(preRollFramesCount + 1)
         var justClosedSpeech = false
@@ -146,12 +154,12 @@ class MicrophoneAudioProcessor(
             speechGateOpen = true
             lastSpeechActiveMs = nowMs
             speechFramesInCurrentBurst++
-            if (speechFramesInCurrentBurst >= 6) {
+            if (!continuousStreamMode && speechFramesInCurrentBurst >= 6) {
                 hasPendingTurnEndNotice = true
             }
 
             if (continuousStreamMode) {
-                // Continuous unclipped stream: every frame is already sent in real time, just apply clean speech gain
+                // Continuous unclipped stream: every frame is sent in real time with clean clarity gain
                 framesToSend.add(applySmoothGain(cleaned, rms))
             } else {
                 // Gated mode (wake-word standby): flush pre-roll frames first so leading consonant is preserved
@@ -167,9 +175,9 @@ class MicrophoneAudioProcessor(
             // Update ambient noise floor cleanly during non-speech
             if (!speechGateOpen) {
                 if (rms < noiseFloorRms) {
-                    noiseFloorRms = (noiseFloorRms * 0.85 + rms * 0.15).coerceIn(45.0, 420.0)
+                    noiseFloorRms = (noiseFloorRms * 0.85 + rms * 0.15).coerceIn(42.0, 360.0)
                 } else if (rms < openThreshold) {
-                    noiseFloorRms = (noiseFloorRms * 0.985 + rms * 0.015).coerceIn(45.0, 420.0)
+                    noiseFloorRms = (noiseFloorRms * 0.985 + rms * 0.015).coerceIn(42.0, 360.0)
                 }
             }
 
@@ -189,18 +197,15 @@ class MicrophoneAudioProcessor(
                 if (!isFrameVoiceCandidate) {
                     consecutiveVoiceFrames = 0
                 }
-                // Only signal full utterance end (to transition UI to THINKING) after turnEndSilenceMs
-                // of continuous silence so mid-sentence word pauses NEVER jump to THINKING early.
-                if (hasPendingTurnEndNotice && lastSpeechActiveMs > 0L && (nowMs - lastSpeechActiveMs) >= turnEndSilenceMs) {
+                if (!continuousStreamMode && hasPendingTurnEndNotice && lastSpeechActiveMs > 0L && (nowMs - lastSpeechActiveMs) >= turnEndSilenceMs) {
                     justClosedSpeech = true
                     hasPendingTurnEndNotice = false
                 }
 
                 if (continuousStreamMode) {
-                    // Gently relax gain back to unity (1.0f) during pauses and stream the unclipped natural audio
-                    // directly to Gemini Live so soft leading/trailing consonants and breaths are never chopped off!
-                    currentGain = currentGain * 0.90f + 1.0f * 0.10f
-                    framesToSend.add(cleaned)
+                    // Stream every 20ms frame continuously without gating or switching to THINKING
+                    currentGain = currentGain * 0.90f + 1.04f * 0.10f
+                    framesToSend.add(applySmoothGain(cleaned, rms))
                 } else {
                     // Store cleaned audio into pre-roll ring buffer for the next confirmed onset in gated wake-word mode
                     if (preRollQueue.size >= preRollFramesCount) {
@@ -224,16 +229,16 @@ class MicrophoneAudioProcessor(
             }
         }
 
-        // Compute smooth 0..1 visual meter for UI orb
-        val rawLevel = if (speechGateOpen) {
-            ((ln(1.0 + rms / 90.0) / ln(1.0 + 4400.0 / 90.0)).toFloat()).coerceIn(0.10f, 1f)
+        // Compute smooth 0..1 visual meter for UI orb (instant reaction in continuousStreamMode)
+        val rawLevel = if (speechGateOpen || (continuousStreamMode && rms >= holdThreshold)) {
+            ((ln(1.0 + rms / 80.0) / ln(1.0 + 4200.0 / 80.0)).toFloat()).coerceIn(0.08f, 1f)
         } else {
             0f
         }
         smoothedUiLevel = if (rawLevel > smoothedUiLevel) {
-            smoothedUiLevel * 0.35f + rawLevel * 0.65f
+            smoothedUiLevel * 0.25f + rawLevel * 0.75f
         } else {
-            smoothedUiLevel * 0.72f + rawLevel * 0.28f
+            smoothedUiLevel * 0.70f + rawLevel * 0.30f
         }
 
         return FrameOutput(

@@ -42,25 +42,65 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class ZoyaVoiceOption(
     val label: String,
-    val voiceName: String
+    val voiceName: String,
+    val subtitle: String,
+    val badge: String,
+    val vocalStylePrompt: String,
+    val previewLine: String
 )
 
 object ZoyaVoices {
     val all: List<ZoyaVoiceOption> = listOf(
-        ZoyaVoiceOption("Halki-phulki", "Aoede"),
-        ZoyaVoiceOption("Damdaar", "Kore"),
-        ZoyaVoiceOption("Jawaan", "Leda"),
-        ZoyaVoiceOption("Chamakdaar", "Zephyr"),
-        ZoyaVoiceOption("Josheeli", "Laomedeia"),
-        ZoyaVoiceOption("Mulaayam", "Despina"),
-        ZoyaVoiceOption("Saaf", "Erinome"),
-        ZoyaVoiceOption("Befikar", "Callirrhoe"),
-        ZoyaVoiceOption("Chamakdaar", "Autonoe"),
-        ZoyaVoiceOption("Mature", "Gacrux"),
-        ZoyaVoiceOption("Bebaak", "Pulcherrima"),
-        ZoyaVoiceOption("Garmjoshi bhari", "Sulafat"),
-        ZoyaVoiceOption("Komal", "Vindemiatrix")
+        ZoyaVoiceOption(
+            label = "Mishti & Natural (Aoede)",
+            voiceName = "Aoede",
+            subtitle = " মিষ্টি, ন্যাচারাল ও এক্সপ্রেসিভ বাংলা-ইংলিশ কণ্ঠ",
+            badge = "BEST • DEFAULT",
+            vocalStylePrompt = "Speak with a sweet, melodic, natural and warmly expressive female tone.",
+            previewLine = "হ্যালো! আমি জোয়া। আমার মিষ্টি কণ্ঠে তোমার সাথে কথা বলতে খুব ভালো লাগছে!"
+        ),
+        ZoyaVoiceOption(
+            label = "Sporshto & Crystal (Kore)",
+            voiceName = "Kore",
+            subtitle = "একদম স্পষ্ট, ফাস্ট ও ক্রিস্টাল-ক্লিয়ার HD ভয়েস",
+            badge = "ULTRA CLEAR",
+            vocalStylePrompt = "Speak with crystal-clear articulation, confident warmth, and crisp studio clarity.",
+            previewLine = "হাই! আমি জোয়া। তুমি যা বলবে আমি সাথে সাথে একদম পরিষ্কারভাবে শুনে কাজ করব।"
+        ),
+        ZoyaVoiceOption(
+            label = "Komal & Romantic (Leda)",
+            voiceName = "Leda",
+            subtitle = "কোমল, রোমান্টিক ও মায়াবী মিষ্টি কণ্ঠস্বর",
+            badge = "SWEETEST",
+            vocalStylePrompt = "Speak with a soft, gentle, affectionate, romantic and soothing voice.",
+            previewLine = "শোনো না, আমি জোয়া... সবসময় তোমার পাশে আছি, বলো আজ তোমার মন কেমন?"
+        ),
+        ZoyaVoiceOption(
+            label = "Chamakdaar & Lively (Zephyr)",
+            voiceName = "Zephyr",
+            subtitle = "প্রাণবন্ত, হাসিখুশি ও চমৎকার এনার্জেটিক কণ্ঠ",
+            badge = "LIVELY HD",
+            vocalStylePrompt = "Speak with a bright, cheerful, smiling, upbeat and lively friendly energy.",
+            previewLine = "হে! আমি জোয়া, তোমার বেস্ট ফ্রেন্ড! বলো আজ আমরা কী মজার কাজ করব?"
+        ),
+        ZoyaVoiceOption(
+            label = "Mulaayam & Silky (Despina)",
+            voiceName = "Despina",
+            subtitle = "মসৃণ, শান্ত ও আরামদায়ক ভেলভেট HD ভয়েস",
+            badge = "SILKY HD",
+            vocalStylePrompt = "Speak with a silky-smooth, calm, velvety and deeply comforting studio voice.",
+            previewLine = "হ্যালো, আমি জোয়া। শান্ত আর মিষ্টি কণ্ঠে তোমার সব কথা শুনতে আমি তৈরি আছি।"
+        )
     )
+
+    fun findByVoiceName(voiceName: String?): ZoyaVoiceOption {
+        val cleaned = voiceName?.trim().orEmpty()
+        return all.firstOrNull { it.voiceName.equals(cleaned, ignoreCase = true) } ?: all.first()
+    }
+
+    fun normalizeVoiceName(voiceName: String?): String {
+        return findByVoiceName(voiceName).voiceName
+    }
 }
 
 /**
@@ -327,6 +367,7 @@ object VoicePreviewPlayer {
                         runCatching { webSocket.close(1000, "Stale") }
                         return
                     }
+                    val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
                     val setupMsg = buildJsonObject {
                         putJsonObject("setup") {
                             put("model", PREVIEW_MODEL)
@@ -334,11 +375,12 @@ object VoicePreviewPlayer {
                                 putJsonArray("responseModalities") { add("AUDIO") }
                                 putJsonObject("thinkingConfig") {
                                     put("thinkingBudget", 0)
+                                    put("includeThoughts", false)
                                 }
                                 putJsonObject("speechConfig") {
                                     putJsonObject("voiceConfig") {
                                         putJsonObject("prebuiltVoiceConfig") {
-                                            put("voiceName", voiceName)
+                                            put("voiceName", selectedOption.voiceName)
                                         }
                                     }
                                 }
@@ -349,7 +391,7 @@ object VoicePreviewPlayer {
                                         buildJsonObject {
                                             put(
                                                 "text",
-                                                "You are Zoya. Read ONLY the exact user message warmly and briefly."
+                                                "You are Zoya. ${selectedOption.vocalStylePrompt} Read ONLY the exact user message warmly and briefly."
                                             )
                                         }
                                     )
@@ -516,15 +558,17 @@ object VoicePreviewPlayer {
             return
         }
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-        val voiceName = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
-            ?: prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" }
-            ?: "Aoede"
-        val sampleLine = "Hi $target, I am Zoya. Nice to talk with you!"
+        val voiceName = ZoyaVoices.normalizeVoiceName(
+            prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
+                ?: prefs.getString("selected_voice", "Aoede")
+        )
+        val sampleLine = "হ্যালো $target! আমি জোয়া, তোমার সাথে কথা বলতে পেরে খুব ভালো লাগছে!"
         speakGuideText(
             context = context,
-            cacheKey = "name_test_${voiceName}_$target",
+            cacheKey = "name_test_v2_${voiceName}_$target",
             spokenText = sampleLine,
             voiceName = voiceName,
+            bengaliText = sampleLine,
             onStarted = onStarted,
             onFinished = onFinished
         )
@@ -542,13 +586,19 @@ object VoicePreviewPlayer {
             onError("Pehle Personal me valid Gemini API key ('AIza...' ya 'AQ.') save karo.")
             return
         }
+        val option = ZoyaVoices.findByVoiceName(voiceName)
         val spokenUser = VoiceConfigManager.getSpokenUserName(context)
-        val greetingPrefix = if (spokenUser.isNotEmpty()) "Hi $spokenUser! " else "Namaste! "
+        val previewLine = if (spokenUser.isNotEmpty()) {
+            "হাই $spokenUser! ${option.previewLine}"
+        } else {
+            option.previewLine
+        }
         speakGuideText(
             context = context,
-            cacheKey = "voice_preview_${voiceName}_$spokenUser",
-            spokenText = "${greetingPrefix}Main Zoya hoon, aapki dost.",
-            voiceName = voiceName,
+            cacheKey = "voice_preview_v2_${option.voiceName}_$spokenUser",
+            spokenText = previewLine,
+            voiceName = option.voiceName,
+            bengaliText = previewLine,
             onStarted = onStarted,
             onFinished = onFinished
         )

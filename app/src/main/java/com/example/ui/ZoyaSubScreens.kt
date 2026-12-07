@@ -120,7 +120,12 @@ fun VoiceEngineScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
     var selectedVoice by remember {
-        mutableStateOf(prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede")
+        mutableStateOf(
+            ZoyaVoices.normalizeVoiceName(
+                prefs.getString("voice_name", null)?.ifBlank { null }
+                    ?: prefs.getString("selected_voice", "Aoede")
+            )
+        )
     }
     var previewingVoice by remember { mutableStateOf<String?>(null) }
     var userNameInput by remember { mutableStateOf(VoiceConfigManager.getUserName(context)) }
@@ -412,7 +417,7 @@ fun VoiceEngineScreen(
                                 }
 
                                 Text(
-                                    text = "Gemini & Neural Voice Library",
+                                    text = "Top 5 Sweet & Ultra-Clear HD Voices",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = SilverMuted,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -501,13 +506,13 @@ private fun VoiceOptionRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderBrush),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(rowBackground, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(rowBackground, RoundedCornerShape(18.dp))
             .clickable(onClick = onSelect)
             .testTag("voice_option_${voice.voiceName}")
     ) {
@@ -518,21 +523,54 @@ private fun VoiceOptionRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = voice.label,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = PearlWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) {
+                            SkyGlowPrimary.copy(alpha = 0.25f)
+                        } else {
+                            PearlWhite.copy(alpha = 0.08f)
+                        },
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (selected) SkyGlowLight.copy(alpha = 0.45f) else PearlWhite.copy(alpha = 0.12f)
+                        )
+                    ) {
+                        Text(
+                            text = voice.badge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = if (selected) SkyGlowLight else SilverMuted,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = voice.label,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = PearlWhite,
-                    maxLines = 1,
+                    text = voice.subtitle.trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SilverMuted,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = voice.voiceName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SilverMuted,
-                    maxLines = 1
-                )
             }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -545,7 +583,7 @@ private fun VoiceOptionRow(
                 ) {
                     IconButton(
                         onClick = onTogglePreview,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = if (isPreviewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
