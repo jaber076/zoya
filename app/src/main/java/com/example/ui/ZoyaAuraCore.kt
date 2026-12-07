@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,13 @@ import kotlin.math.sin
 private val OrbCircuitViolet = Color(0xFFB794F4)
 private val OrbCircuitLavender = Color(0xFFD6BCFA)
 private val OrbRingTint = Color(0xFF9F7AEA)
+private val WaterAbyssTop = Color(0xFF020B18)
+private val WaterDeepMid = Color(0xFF06182E)
+private val WaterLagoonLow = Color(0xFF071F3A)
+private val WaterAbyssBottom = Color(0xFF020813)
+private val AquaCausticCyan = Color(0xFF38BDF8)
+private val AquaCrystalIce = Color(0xFF7DD3FC)
+private val AquaBiolumTeal = Color(0xFF2DD4BF)
 
 /**
  * Precomputed 3D unit-sphere circuit-maze topology + outer gyroscope tick-ring geometry.
@@ -189,8 +197,8 @@ fun ObsidianAuroraBackdrop(
 ) {
     val accentColor = animateColorAsState(
         targetValue = when (state) {
-            ZoyaState.IDLE -> SkyGlowPrimary
-            ZoyaState.LISTENING -> AuroraViolet
+            ZoyaState.IDLE -> AquaCausticCyan
+            ZoyaState.LISTENING -> AquaCrystalIce
             ZoyaState.THINKING -> AmberWarm
             ZoyaState.SPEAKING -> EmeraldGlow
         },
@@ -199,18 +207,18 @@ fun ObsidianAuroraBackdrop(
     )
     val secondaryColor = animateColorAsState(
         targetValue = when (state) {
-            ZoyaState.IDLE -> AuroraViolet
-            ZoyaState.LISTENING -> SkyGlowLight
+            ZoyaState.IDLE -> AquaBiolumTeal
+            ZoyaState.LISTENING -> SkyGlowPrimary
             ZoyaState.THINKING -> RoseSilk
-            ZoyaState.SPEAKING -> AuroraTeal
+            ZoyaState.SPEAKING -> AquaCausticCyan
         },
         animationSpec = tween(700),
         label = "backdropSecondary"
     )
     val tertiaryColor = animateColorAsState(
         targetValue = when (state) {
-            ZoyaState.IDLE -> AuroraTeal
-            ZoyaState.LISTENING -> RoseSilk
+            ZoyaState.IDLE -> SkyGlowLight
+            ZoyaState.LISTENING -> AquaBiolumTeal
             ZoyaState.THINKING -> AuroraViolet
             ZoyaState.SPEAKING -> SkyGlowLight
         },
@@ -218,99 +226,224 @@ fun ObsidianAuroraBackdrop(
         label = "backdropTertiary"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "auroraDrift")
+    val infiniteTransition = rememberInfiniteTransition(label = "liquidWaterDrift")
     val driftState: State<Float> = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(18000, easing = LinearEasing),
+            animation = tween(14000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "driftPhase"
+    )
+    val rippleCycleState: State<Float> = infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(5200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "waterRippleCycle"
     )
 
     val bgGradient = remember {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to Color(0xFF040712),
-                0.35f to ObsidianSurface,
-                0.72f to Color(0xFF080D1F),
-                1.0f to ObsidianDeep
+                0.0f to WaterAbyssTop,
+                0.32f to WaterDeepMid,
+                0.68f to WaterLagoonLow,
+                1.0f to WaterAbyssBottom
             )
+        )
+    }
+
+    // Reusable Path & deterministic micro-droplet seeds for zero-allocation 120 FPS water rendering
+    val wavePath = remember { Path() }
+    val crestPath = remember { Path() }
+    val dropletSeeds = remember {
+        // 14 rising micro-bubbles: xRatio, speedFactor, phaseOffset, radiusDp
+        floatArrayOf(
+            0.12f, 0.7f, 0.10f, 2.2f,
+            0.22f, 1.1f, 0.45f, 1.6f,
+            0.31f, 0.8f, 0.78f, 2.8f,
+            0.44f, 1.2f, 0.22f, 1.5f,
+            0.55f, 0.9f, 0.64f, 2.4f,
+            0.67f, 1.0f, 0.33f, 1.8f,
+            0.76f, 0.75f, 0.85f, 2.6f,
+            0.88f, 1.15f, 0.51f, 1.9f,
+            0.18f, 0.85f, 0.92f, 2.1f,
+            0.61f, 0.95f, 0.14f, 3.0f,
+            0.83f, 0.70f, 0.39f, 1.7f,
+            0.37f, 1.05f, 0.58f, 2.0f
         )
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val drift = driftState.value
+        val rippleProgress = rippleCycleState.value
         val accent = accentColor.value
         val secondary = secondaryColor.value
         val tertiary = tertiaryColor.value
 
-        // Luxury deep vertical backdrop gradient (cached to prevent per-frame Brush allocation)
+        // 1. Deep Abyssal Liquid-Water Vertical Backdrop
         drawRect(brush = bgGradient)
 
-        // Subtle precision halo rings framing the centerpiece orb
-        drawCircle(
-            color = PearlWhite.copy(alpha = 0.042f),
-            radius = size.width * 0.56f,
-            center = Offset(size.width * 0.5f, size.height * 0.30f),
-            style = Stroke(width = 1.dp.toPx())
-        )
-        drawCircle(
-            color = accent.copy(alpha = 0.045f),
-            radius = size.width * 0.84f,
-            center = Offset(size.width * 0.5f, size.height * 0.30f),
-            style = Stroke(width = 1.dp.toPx())
-        )
-
-        // Plume 1: Primary celestial aurora wash near top-center
+        // 2. Top Surface Water Caustic Refraction Plume
         val topGlowCenter = Offset(
-            x = size.width * (0.50f + 0.14f * cos(drift)),
-            y = size.height * (0.16f + 0.04f * sin(drift))
+            x = size.width * (0.50f + 0.15f * cos(drift)),
+            y = size.height * (0.14f + 0.03f * sin(drift))
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    accent.copy(alpha = 0.24f),
-                    accent.copy(alpha = 0.08f),
+                    accent.copy(alpha = 0.26f),
+                    secondary.copy(alpha = 0.10f),
                     Color.Transparent
                 ),
                 center = topGlowCenter,
-                radius = size.maxDimension * 0.56f
+                radius = size.maxDimension * 0.58f
             ),
             center = topGlowCenter,
-            radius = size.maxDimension * 0.56f
+            radius = size.maxDimension * 0.58f
         )
 
-        // Plume 2: Secondary violet/teal rim wash on opposite side
-        val sideGlowCenter = Offset(
-            x = size.width * (0.18f + 0.10f * sin(drift)),
-            y = size.height * (0.48f + 0.06f * cos(drift))
-        )
+        // 3. Mid-Water Bioluminescent Lagoon Glow behind the Orb
+        val orbPoolCenter = Offset(size.width * 0.5f, size.height * 0.34f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    tertiary.copy(alpha = 0.14f),
-                    tertiary.copy(alpha = 0.04f),
+                    tertiary.copy(alpha = 0.18f),
+                    accent.copy(alpha = 0.07f),
                     Color.Transparent
                 ),
-                center = sideGlowCenter,
-                radius = size.maxDimension * 0.42f
+                center = orbPoolCenter,
+                radius = size.width * 0.68f
             ),
-            center = sideGlowCenter,
-            radius = size.maxDimension * 0.42f
+            center = orbPoolCenter,
+            radius = size.width * 0.68f
         )
 
-        // Plume 3: Bottom dock ambient reflection glow
+        // 4. Concentric Expanding Water Surface Ripples framing the Centerpiece Orb
+        for (ringIdx in 0 until 4) {
+            val phase = (rippleProgress + ringIdx * 0.25f) % 1f
+            val ringRadius = size.width * (0.20f + phase * 0.62f)
+            val fade = (1f - phase) * (1f - phase)
+            drawCircle(
+                color = tertiary.copy(alpha = (0.11f * fade).coerceIn(0f, 0.12f)),
+                radius = ringRadius,
+                center = orbPoolCenter,
+                style = Stroke(width = (1.4f - phase * 0.6f).dp.toPx())
+            )
+        }
+
+        // 5. Three Layered Undulating Liquid-Water Waves (Zero allocation Path reuse)
+        val waveConfigs = 3
+        for (w in 0 until waveConfigs) {
+            val baseYRatio = when (w) {
+                0 -> 0.46f
+                1 -> 0.64f
+                else -> 0.81f
+            }
+            val ampPx = size.height * when (w) {
+                0 -> 0.018f
+                1 -> 0.022f
+                else -> 0.016f
+            }
+            val freq = when (w) {
+                0 -> 1.8f
+                1 -> 2.3f
+                else -> 2.7f
+            }
+            val phaseShift = drift * (if (w == 1) -1.2f else 1f) + w * 1.4f
+            val waveTint = when (w) {
+                0 -> accent
+                1 -> secondary
+                else -> tertiary
+            }
+
+            wavePath.reset()
+            crestPath.reset()
+
+            val steps = 28
+            val stepWidth = size.width / steps
+            for (s in 0..steps) {
+                val x = s * stepWidth
+                val normX = s.toFloat() / steps
+                val angle1 = normX * freq * (2f * PI.toFloat()) + phaseShift
+                val angle2 = normX * (freq * 1.6f) * (2f * PI.toFloat()) - phaseShift * 0.7f
+                val y = size.height * baseYRatio +
+                    sin(angle1) * ampPx +
+                    cos(angle2) * (ampPx * 0.42f)
+                if (s == 0) {
+                    wavePath.moveTo(x, y)
+                    crestPath.moveTo(x, y)
+                } else {
+                    wavePath.lineTo(x, y)
+                    crestPath.lineTo(x, y)
+                }
+            }
+            wavePath.lineTo(size.width, size.height)
+            wavePath.lineTo(0f, size.height)
+            wavePath.close()
+
+            drawPath(
+                path = wavePath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        waveTint.copy(alpha = 0.075f - w * 0.012f),
+                        Color.Transparent
+                    ),
+                    startY = size.height * (baseYRatio - 0.03f),
+                    endY = size.height
+                )
+            )
+            drawPath(
+                path = crestPath,
+                color = PearlWhite.copy(alpha = 0.085f - w * 0.015f),
+                style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        // 6. Rising Luminous Micro-Water Droplets / Oxygen Bubbles
+        var bIdx = 0
+        while (bIdx < dropletSeeds.size) {
+            val xRatio = dropletSeeds[bIdx]
+            val speed = dropletSeeds[bIdx + 1]
+            val offset = dropletSeeds[bIdx + 2]
+            val radiusDp = dropletSeeds[bIdx + 3]
+            bIdx += 4
+
+            val cycle = ((rippleProgress * speed) + offset) % 1f
+            val yPos = size.height * (0.94f - cycle * 0.82f)
+            val xWobble = sin(drift * speed + offset * 6.28f) * 10.dp.toPx()
+            val xPos = size.width * xRatio + xWobble
+            val bubbleAlpha = sin(cycle * PI.toFloat()).coerceIn(0f, 1f) * 0.24f
+            val rPx = radiusDp.dp.toPx()
+
+            // Outer water bubble rim
+            drawCircle(
+                color = tertiary.copy(alpha = bubbleAlpha),
+                radius = rPx,
+                center = Offset(xPos, yPos)
+            )
+            // Specular droplet glint
+            drawCircle(
+                color = PearlWhite.copy(alpha = bubbleAlpha * 1.35f),
+                radius = rPx * 0.42f,
+                center = Offset(xPos - rPx * 0.28f, yPos - rPx * 0.28f)
+            )
+        }
+
+        // 7. Bottom Liquid Dock Reflection Glow
         val bottomGlowCenter = Offset(
-            x = size.width * (0.56f + 0.12f * sin(drift)),
-            y = size.height * (0.88f + 0.03f * cos(drift))
+            x = size.width * (0.52f + 0.12f * sin(drift)),
+            y = size.height * (0.89f + 0.02f * cos(drift))
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    secondary.copy(alpha = 0.20f),
-                    secondary.copy(alpha = 0.05f),
+                    secondary.copy(alpha = 0.22f),
+                    accent.copy(alpha = 0.06f),
                     Color.Transparent
                 ),
                 center = bottomGlowCenter,

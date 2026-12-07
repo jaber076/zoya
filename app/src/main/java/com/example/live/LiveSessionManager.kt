@@ -1,12 +1,16 @@
 package com.example.live
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.ContactsContract
 import android.util.Base64
 import android.util.Log
 import com.example.brain.BrainCategory
 import com.example.brain.BrainMemory
 import com.example.brain.ZoyaBrainRepository
 import com.example.features.ZoyaRomanticFeaturesManager
+import com.example.tools.ContactNameMatcher
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +134,9 @@ class LiveSessionManager(
     @Volatile
     private var cachedSessionMemories: List<BrainMemory> = emptyList()
 
+    @Volatile
+    private var cachedContactVocabulary: List<String> = emptyList()
+
     private var reconnectJob: Job? = null
     private var setupWatchdogJob: Job? = null
     private var connectJob: Job? = null
@@ -142,14 +149,22 @@ class LiveSessionManager(
     private val transcriptLock = Any()
     private val currentUserTranscript = StringBuilder()
     private val currentAssistantTranscript = StringBuilder()
+    private val pendingTurnUserTranscript = StringBuilder()
     private var activeUserTranscriptIndex: Int = -1
     private var activeAssistantTranscriptIndex: Int = -1
+
+    @Volatile
+    private var toolCalledInCurrentTurn = false
 
     init {
         scope.launch {
             val preloaded = runCatching { brainRepository.getMemoriesOnce() }.getOrNull()
             if (preloaded != null) {
                 cachedSessionMemories = preloaded
+            }
+            val contacts = runCatching { loadContactVocabularyHints() }.getOrNull()
+            if (!contacts.isNullOrEmpty()) {
+                cachedContactVocabulary = contacts
             }
         }
     }
@@ -213,6 +228,14 @@ class LiveSessionManager(
                 }.getOrNull()
                 if (loadedMemories != null) {
                     cachedSessionMemories = loadedMemories
+                }
+            }
+            if (cachedContactVocabulary.isEmpty()) {
+                val loadedContacts = runCatching {
+                    withTimeoutOrNull(140L) { loadContactVocabularyHints() }
+                }.getOrNull()
+                if (!loadedContacts.isNullOrEmpty()) {
+                    cachedContactVocabulary = loadedContacts
                 }
             }
             if (!destroyed && shouldStayConnected && webSocket == null) {
@@ -609,7 +632,7 @@ class LiveSessionManager(
                     }
                 }
                 putJsonArray("tools") {
-                    add(DualModelRouter.talkRouterToolsJson)
+                    add(DualModelRouter.allLiveToolsJson)
                 }
             }
         }
@@ -681,14 +704,65 @@ class LiveSessionManager(
             ""
         }
 
+        val contactVocabularySection = if (cachedContactVocabulary.isNotEmpty()) {
+            "\nPhone Contact Vocabulary Hint (use to accurately recognize spoken contact names that exist on this phone; NEVER substitute one name for a different spoken name): " +
+                cachedContactVocabulary.joinToString(", ") + ".\n"
+        } else {
+            ""
+        }
+
+        val banglaPhoneticHint = "\nSPEECH LISTENING ACCURACY GUIDE (Bangla / Banglish / English / Hindi):\n" +
+            "- Listen carefully to Bangladeshi & Indian Bangla colloquial pronunciation and soft consonants (e.g., 'chole jao'/'sole jao' = চলে যাও, 'ghumao'/'gomaw' = ঘুমাও, 'kholo'/'khulo'/'kola' = খোলো, 'bondho koro'/'bandho koro' = বন্ধ করো, 'pathao'/'pataw' = পাঠাও, 'msg'/'smg'/'message' = মেসেজ, 'sarj'/'search' = সার্চ).\n" +
+            "- Reconstruct slightly soft or fast-spoken Bangla/Banglish words from full sentence context before responding so you always understand the user's exact intent on the first try.\n"
+
         return "$personalityDirective " +
             "You were created by Jaber Sir. Current time of day: $timeContext. " +
             "$userProfileNote" +
             "${language.promptInstruction} Also seamlessly adapt if the user switches between Bangla, Banglish, English, or Hindi. " +
             "$paceNote Keep voice replies natural, expressive, and concise (1-2 short sentences) so conversation feels instant and alive. " +
-            "For ANY device/phone/app/WhatsApp/messaging/alarm/flashlight/settings/memory/cyber/romantic task, call `openApp`, `closeApp`, `goToSleepMode`, `openZoyaWebsite`, or `delegatePhoneTask` immediately and confirm briefly after it runs. " +
+            "MANDATORY TOOL EXECUTION RULE: You have direct access to all Zoya phone tools (`openApp`, `closeApp`, `toggleTorch`, `adjustVolume`, `setVolumePercent`, `setBrightness`, `sendWhatsAppMessage`, `searchAndCallContact`, `setAntiTheftGuard`, `manageIntruderSelfie`, `setAutoReplyMode`, `controlReelsAutoScroll`, `setClapWhistlePhoneFinder`, `controlBluetoothDevice`, `scrollScreen`, `navigateSystemScreen`, `screenGestureOrLock`, `takeVoicePhoto`, `getBatteryStatus`, `getLiveWeather`, `getPrayerTimes`, `setSystemAlarm`, `setVoiceReminder`, `startScreenShare`, `stopScreenShare`, `readAndTranslateScreen`, `typeTextOnScreen`, `clickTextOnScreen`, `playMedia`, `searchYouTube`, `controlMediaPlayback`, `saveBrainMemory`, `removeBrainMemory`, `goToSleepMode`, `openZoyaWebsite`, `delegatePhoneTask`). Whenever the user asks to perform ANY feature, setting, app, media, camera, security, screen, or device action, you MUST call the matching tool immediately in the same turn and never pretend an action ran without calling its tool. " +
             "STRICT CONTACT RULE: Never guess, invent, or swap a spoken contact name (like Arohi) with another person from history or notifications. Always pass the exact spoken name; if the tool says the name was not found ('Ami ... paini'), tell the user clearly 'Ami ei name paini'." +
+            banglaPhoneticHint +
+            contactVocabularySection +
             memoriesSection
+    }
+
+    private fun loadContactVocabularyHints(): List<String> {
+        val appCtx = context.applicationContext
+        if (appCtx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return emptyList()
+        }
+        val names = LinkedHashSet<String>()
+        runCatching {
+            val projection = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            appCtx.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                if (nameIdx >= 0) {
+                    while (cursor.moveToNext() && names.size < 45) {
+                        val rawName = cursor.getString(nameIdx)?.trim().orEmpty()
+                        if (rawName.length in 2..32) {
+                            if (ContactNameMatcher.containsBengali(rawName)) {
+                                val phonetic = ContactNameMatcher.bengaliToPhoneticLatin(rawName).trim()
+                                if (phonetic.isNotEmpty()) {
+                                    names.add("$rawName ($phonetic)")
+                                } else {
+                                    names.add(rawName)
+                                }
+                            } else {
+                                names.add(rawName)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return names.toList()
     }
 
     private fun sendInitialShortGreetingTrigger(ws: WebSocket) {
@@ -748,6 +822,10 @@ class LiveSessionManager(
                 val interrupted = serverContent["interrupted"]?.jsonPrimitive?.booleanOrNull == true
                 if (interrupted) {
                     isServerTurnStreamingFlag = false
+                    synchronized(transcriptLock) {
+                        pendingTurnUserTranscript.setLength(0)
+                    }
+                    toolCalledInCurrentTurn = false
                     onInterrupt()
                     finalizeOpenTranscripts()
                     _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
@@ -757,6 +835,9 @@ class LiveSessionManager(
                 serverContent["inputTranscription"]?.jsonObject?.let { inputTrans ->
                     val chunk = inputTrans["text"]?.jsonPrimitive?.content.orEmpty()
                     if (chunk.isNotEmpty()) {
+                        synchronized(transcriptLock) {
+                            pendingTurnUserTranscript.append(chunk)
+                        }
                         onUserSpeechTranscribed(chunk)
                         appendStreamingTranscript(isUser = true, delta = chunk)
                         val tone = EmotionalContextHandler.detectTone(chunk)
@@ -797,7 +878,24 @@ class LiveSessionManager(
                 val turnComplete = serverContent["turnComplete"]?.jsonPrimitive?.booleanOrNull == true
                 if (turnComplete) {
                     isServerTurnStreamingFlag = false
+                    val unexecutedSpokenCommand = synchronized(transcriptLock) {
+                        val text = pendingTurnUserTranscript.toString().trim()
+                        pendingTurnUserTranscript.setLength(0)
+                        text
+                    }
+                    val hadToolCall = toolCalledInCurrentTurn
+                    toolCalledInCurrentTurn = false
                     finalizeOpenTranscripts()
+                    if (!hadToolCall && unexecutedSpokenCommand.length >= 3) {
+                        scope.launch {
+                            runCatching {
+                                DualModelRouter.tryFastExecuteDeviceCommand(
+                                    rawCommand = unexecutedSpokenCommand,
+                                    toolEngine = toolEngine
+                                )
+                            }
+                        }
+                    }
                     if (!isAudioPlaybackBusy()) {
                         _zoyaState.value = if (micStreamingActive) ZoyaState.LISTENING else ZoyaState.IDLE
                     }
@@ -807,6 +905,10 @@ class LiveSessionManager(
             root["toolCall"]?.jsonObject?.let { toolCallObj ->
                 val functionCalls = toolCallObj["functionCalls"]?.jsonArray ?: return@let
                 if (functionCalls.isNotEmpty()) {
+                    toolCalledInCurrentTurn = true
+                    synchronized(transcriptLock) {
+                        pendingTurnUserTranscript.setLength(0)
+                    }
                     _zoyaState.value = ZoyaState.THINKING
                     handleToolCalls(sourceWs, functionCalls.map { it.jsonObject })
                 }

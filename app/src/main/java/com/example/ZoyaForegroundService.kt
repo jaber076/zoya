@@ -90,7 +90,8 @@ class ZoyaForegroundService : Service() {
         sampleRate = 16000,
         frameSize = 320,
         speechHangoverMs = 320L,
-        turnEndSilenceMs = 680L
+        turnEndSilenceMs = 680L,
+        continuousStreamMode = true
     )
 
     @Volatile
@@ -282,10 +283,10 @@ class ZoyaForegroundService : Service() {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
         val now = System.currentTimeMillis()
         val elapsedSinceWrite = if (lastPlaybackActivityMs > 0L) now - lastPlaybackActivityMs else Long.MAX_VALUE
-        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 140L) {
+        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 95L) {
             return true
         }
-        return elapsedSinceWrite < 75L
+        return elapsedSinceWrite < 45L
     }
 
     private fun triggerWakeHapticFeedback() {
@@ -565,9 +566,15 @@ class ZoyaForegroundService : Service() {
                     this
                 }
 
-                // VOICE_COMMUNICATION enables hardware acoustic echo cancellation & noise suppression
-                audioRecord = buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferBytes)
-                    ?: buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferBytes)
+                // VOICE_RECOGNITION provides flat, uncompressed speech-recognition frequency response
+                // so Bangla/Banglish consonants and vowels are never muffled by telephone-call compression
+                var usedVoiceRecognitionSource = true
+                audioRecord = buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferBytes)
+                    ?: run {
+                        usedVoiceRecognitionSource = false
+                        buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferBytes)
+                            ?: buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.MIC, bufferBytes)
+                    }
 
                 val activeRecord = audioRecord
                 if (activeRecord == null || activeRecord.state != AudioRecord.STATE_INITIALIZED) {
@@ -581,11 +588,14 @@ class ZoyaForegroundService : Service() {
                     if (AcousticEchoCanceler.isAvailable()) {
                         echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
                     }
-                    if (NoiseSuppressor.isAvailable()) {
-                        noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-                    }
-                    if (AutomaticGainControl.isAvailable()) {
-                        gainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                    // Only attach hardware NoiseSuppressor/AGC on fallback sources to avoid double-filtering VOICE_RECOGNITION
+                    if (!usedVoiceRecognitionSource) {
+                        if (NoiseSuppressor.isAvailable()) {
+                            noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                        }
+                        if (AutomaticGainControl.isAvailable()) {
+                            gainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                        }
                     }
                 }
 

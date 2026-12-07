@@ -135,10 +135,10 @@ jobs:
           generate_release_notes: false
           body: |
             Zoya ${{ steps.app_version.outputs.tag }} Update
-            • Natural Voice Turn-Taking & Instant Reply: Fixed mid-sentence Thinking cutoffs with smart inter-word pause tolerance & zero thinking-delay across all Gemini Live voice models
-            • Human-Style WhatsApp AI Auto-Reply: Introduces itself as Zoya (your personal AI assistant with your saved name) when asked "Tumi ke?", answers all other messages naturally like a real human without robotic filler replies, and batches rapid burst messages cleanly
-            • Faster Voice Engine & Smart Contact Lookup: English-first & Bengali fallback contact/notification matching with zero wrong name substitutions
-            • Upgraded Zoya Chat (Gemini 3.5 & Live Fallback): Smooth 120 FPS character fade-in typewriter, dynamic content-sized chat bubbles, cute status header & stylish Clear Chat option
-            • 120 FPS 3-Dot Atelier Drawer & Orbital Update Card: Butter-smooth GPU open/close, swipe-to-dismiss, spring-press tiles & animated orbital update dialog
-            • Zoya Vision, Yaadein Brain, 120 FPS Floating Orb, Security Guard & All Permission Manager
+            • Premium Liquid-Water Glass Home Screen: 120 FPS interactive water ripples, aqua-caustic wave backdrop, rising micro-droplet bubbles, water-meniscus Bento cards & crystal-glass floating dock
+            • 100% Direct Voice Command Engine: All 45+ phone & app features wired directly to Gemini Live WebSocket with 0ms local command execution & transcript safety net
+            • Studio-Clear 16kHz Voice Recognition & Phonetic Contact Vocabulary: Unclipped VOICE_RECOGNITION audio pipeline with Bangla/Banglish colloquial pronunciation & device contact hints
+            • Natural Voice Turn-Taking & Instant Reply: Smart inter-word pause tolerance & zero thinking-delay across all Gemini Live voice models
+            • Human-Style WhatsApp AI Auto-Reply: Introduces itself as Zoya (your personal AI assistant with your saved name) when asked "Tumi ke?", answers naturally like a human without robotic fillers & batches rapid messages
+            • Upgraded Zoya Chat, 120 FPS 3-Dot Atelier Drawer & Orbital Update Card
           files: release-assets/Zoya-${{ steps.app_version.outputs.tag }}.apk

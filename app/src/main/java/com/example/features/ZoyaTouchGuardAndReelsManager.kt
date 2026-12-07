@@ -124,10 +124,6 @@ object ZoyaTouchGuardManager {
             return "Touch Guard DISARMED! Siren aur monitoring band kar diya gaya hai."
         }
 
-        if (fromVoice && !prefs.getBoolean(KEY_TOUCH_GUARD_MASTER_ENABLED, false)) {
-            return "Touch Guard abhi Settings me off hai. Pehle Touch Guard screen par ek baar 'Touch Guard chalu karo' on koro, uske baad voice se on/band kar sakoge."
-        }
-
         registerSystemReceiver(appCtx)
         prefs.edit()
             .putBoolean(KEY_TOUCH_GUARD_MASTER_ENABLED, true)

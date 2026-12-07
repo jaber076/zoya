@@ -721,6 +721,23 @@ object DualModelRouter {
         }
     }
 
+    /**
+     * Full unified toolset for Gemini Live WebSocket so the Live model can invoke ANY feature tool
+     * directly in 0ms without requiring a second model round-trip, while keeping delegatePhoneTask available.
+     */
+    val allLiveToolsJson: JsonObject by lazy {
+        val actionDecls = actionToolsJson["functionDeclarations"]?.jsonArray.orEmpty()
+        val delegateDecl = talkRouterToolsJson["functionDeclarations"]?.jsonArray?.firstOrNull()
+        buildJsonObject {
+            putJsonArray("functionDeclarations") {
+                actionDecls.forEach { add(it) }
+                if (delegateDecl != null) {
+                    add(delegateDecl)
+                }
+            }
+        }
+    }
+
     private fun buildActionSystemPrompt(context: Context): String {
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val preferredMusicApp = prefs.getString("preferred_music_app", "YT Music")?.ifBlank { "YT Music" } ?: "YT Music"
@@ -744,11 +761,6 @@ object DualModelRouter {
         """.trimIndent()
     }
 
-    /**
-     * Executes a delegated user command through the dedicated Action Model (`gemini-2.5-flash`),
-     * executing up to 4 multi-step tool calls on [ToolExecutionEngine] and returning a crisp result
-     * summary for Zoya's Talk Model to voice naturally.
-     */
     private fun isMultiStepCommand(taskText: String): Boolean {
         val lower = taskText.lowercase()
         val hasChainConnector = Regex("\\b(and|then|ar|ebong|tarpor|kore|khole|khule)\\b").containsMatchIn(lower) ||
@@ -756,6 +768,315 @@ object DualModelRouter {
         val hasSecondaryVerb = Regex("\\b(send|pathao|message|msg|smg|type|lekho|likho|search|play|call|click|tap)\\b").containsMatchIn(lower) ||
             lower.contains("মেসেজ") || lower.contains("পাঠাও") || lower.contains("সার্চ") || lower.contains("লিখো")
         return hasChainConnector && hasSecondaryVerb
+    }
+
+    private fun isTurnOffIntent(lower: String): Boolean {
+        return Regex("\\b(off|bondho|bandho|band|disable|stop|neva|nebhao|disarm)\\b").containsMatchIn(lower) ||
+            lower.contains("বন্ধ") || lower.contains("অফ") || lower.contains("নিভাও")
+    }
+
+    private fun isTurnOnIntent(lower: String): Boolean {
+        return Regex("\\b(on|chalu|start|enable|jalao|jalo|arm|active|kholo|khulo)\\b").containsMatchIn(lower) ||
+            lower.contains("চালু") || lower.contains("অন") || lower.contains("জ্বালাও")
+    }
+
+    /**
+     * Universal 0ms local voice command matcher & executor covering all Zoya features in
+     * Bangla, Banglish, English, and Hindi so commands execute reliably even without a second HTTP call.
+     */
+    suspend fun tryFastExecuteDeviceCommand(
+        rawCommand: String,
+        toolEngine: ToolExecutionEngine
+    ): String? {
+        val cleanTask = rawCommand.trim()
+        if (cleanTask.length < 2) return null
+        val lower = cleanTask.lowercase(Locale.ROOT).trim()
+
+        // 1. Sleep Mode ("Ghumao Zoya", "Chole jao", "Go to sleep")
+        if (Regex("\\b(ghumao|gomaw|gumao|go\\s+to\\s+sleep|sleep\\s+mode|chole\\s+jao|sole\\s+jao)\\b").containsMatchIn(lower) ||
+            lower.contains("ঘুমাও") || lower.contains("চলে যাও")
+        ) {
+            return toolEngine.execute("goToSleepMode", buildJsonObject { put("reason", "sleep") })
+        }
+
+        // 2. Official Zoya Website
+        if (Regex("\\b(zoya\\s+website|official\\s+website|zoyaowner|license\\s+website)\\b").containsMatchIn(lower) ||
+            (lower.contains("ওয়েবসাইট") && (lower.contains("জোয়া") || lower.contains("zoya") || lower.contains("লাইসেন্স")))
+        ) {
+            return toolEngine.execute("openZoyaWebsite", buildJsonObject {})
+        }
+
+        // 3. Flashlight / Torch
+        if (Regex("\\b(torch|flashlight|flash\\s*light|back\\s*light)\\b").containsMatchIn(lower) ||
+            lower.contains("টর্চ") || lower.contains("ফ্ল্যাশলাইট") || lower.contains("ফ্ল্যাশ লাইট")
+        ) {
+            val state = if (isTurnOffIntent(lower)) "off" else "on"
+            return toolEngine.execute("toggleTorch", buildJsonObject { put("state", state) })
+        }
+
+        // 4. Touch Guard / Anti-Theft Guard
+        if (Regex("\\b(touch\\s*guard|anti\\s*theft)\\b").containsMatchIn(lower) ||
+            lower.contains("টাচ গার্ড") || lower.contains("অ্যান্টি থেফট")
+        ) {
+            val enabled = !isTurnOffIntent(lower)
+            return toolEngine.execute("setAntiTheftGuard", buildJsonObject { put("enabled", enabled.toString()) })
+        }
+
+        // 5. Intruder Selfie Vault
+        if (Regex("\\b(intruder\\s*selfie|intruder\\s*vault|intruder\\s*guard)\\b").containsMatchIn(lower) ||
+            lower.contains("ইনট্রুডার") || lower.contains("গোপন সেলফি")
+        ) {
+            val action = when {
+                lower.contains("test") || lower.contains("টেস্ট") -> "test"
+                lower.contains("clear") || lower.contains("delete") || lower.contains("মুছে") -> "clear"
+                isTurnOffIntent(lower) -> "disable"
+                isTurnOnIntent(lower) -> "enable"
+                else -> "status"
+            }
+            return toolEngine.execute("manageIntruderSelfie", buildJsonObject { put("action", action) })
+        }
+
+        // 6. WhatsApp / Background Auto-Reply
+        if (Regex("\\b(auto\\s*reply|busy\\s*reply)\\b").containsMatchIn(lower) ||
+            lower.contains("অটো রিপ্লাই") || lower.contains("অটো-রিপ্লাই")
+        ) {
+            val enabled = !isTurnOffIntent(lower)
+            val mode = if (lower.contains("fixed") || lower.contains("busy")) "fixed" else "ai_smart"
+            return toolEngine.execute(
+                "setAutoReplyMode",
+                buildJsonObject {
+                    put("enabled", enabled.toString())
+                    put("mode", mode)
+                }
+            )
+        }
+
+        // 7. Reels / Shorts Auto-Scroll
+        if (Regex("\\b(reels?\\s*auto\\s*scroll|auto\\s*scroll|shorts?\\s*auto\\s*scroll)\\b").containsMatchIn(lower) ||
+            lower.contains("অটো স্ক্রল") || lower.contains("রিলস স্ক্রল")
+        ) {
+            val enabled = !isTurnOffIntent(lower)
+            val secMatch = Regex("(\\d{1,2})\\s*(?:sec|second|s|সেকেন্ড)").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            return toolEngine.execute(
+                "controlReelsAutoScroll",
+                buildJsonObject {
+                    put("enabled", enabled.toString())
+                    if (secMatch != null) put("intervalSeconds", secMatch.toString())
+                }
+            )
+        }
+
+        // 8. Clap & Whistle Phone Finder
+        if (Regex("\\b(clap\\s*whistle|clap\\s*finder|whistle\\s*finder|tali\\s*dile)\\b").containsMatchIn(lower) ||
+            lower.contains("তালি দিলে") || lower.contains("ক্ল্যাপ")
+        ) {
+            val action = when {
+                lower.contains("test") || lower.contains("টেস্ট") -> "test"
+                isTurnOffIntent(lower) -> "disable"
+                else -> "enable"
+            }
+            return toolEngine.execute("setClapWhistlePhoneFinder", buildJsonObject { put("action", action) })
+        }
+
+        // 9. Find My Phone Siren
+        if (Regex("\\b(find\\s*my\\s*phone|siren\\s*bajao|siren\\s*bondho|siren\\s*stop|siren\\s*off)\\b").containsMatchIn(lower) ||
+            lower.contains("সাইরেন") || lower.contains("ফোন খুঁজে দাও")
+        ) {
+            return if (isTurnOffIntent(lower)) {
+                toolEngine.execute("stopFindMyPhone", buildJsonObject {})
+            } else {
+                toolEngine.execute("triggerFindMyPhone", buildJsonObject {})
+            }
+        }
+
+        // 10. Volume & Sound Control
+        if (Regex("\\b(volume|sound|awaaz|awaj)\\b").containsMatchIn(lower) ||
+            lower.contains("ভলিউম") || lower.contains("সাউন্ড")
+        ) {
+            val percent = Regex("(\\d{1,3})\\s*(?:%|percent|পার্সেন্ট)?").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (percent != null && percent in 0..100) {
+                return toolEngine.execute("setVolumePercent", buildJsonObject { put("percent", percent.toString()) })
+            }
+            val dir = when {
+                Regex("\\b(mute|silent|chup)\\b").containsMatchIn(lower) || lower.contains("মিউট") -> "mute"
+                Regex("\\b(unmute)\\b").containsMatchIn(lower) || lower.contains("আনমিউট") -> "unmute"
+                Regex("\\b(full|max|100)\\b").containsMatchIn(lower) || lower.contains("ফুল") -> "max"
+                Regex("\\b(down|kom|komao|low|decrease)\\b").containsMatchIn(lower) || lower.contains("কমাও") || lower.contains("কম") -> "down"
+                else -> "up"
+            }
+            return toolEngine.execute("adjustVolume", buildJsonObject { put("direction", dir) })
+        }
+
+        // 11. Screen Brightness Control
+        if (Regex("\\b(brightness|screen\\s*light)\\b").containsMatchIn(lower) ||
+            lower.contains("ব্রাইটনেস") || lower.contains("আলো বাড়াও") || lower.contains("আলো কমাও")
+        ) {
+            val percent = Regex("(\\d{1,3})").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val level = when {
+                percent != null && percent in 1..100 -> percent
+                Regex("\\b(full|max|high)\\b").containsMatchIn(lower) || lower.contains("ফুল") -> 100
+                Regex("\\b(down|kom|komao|low|dim)\\b").containsMatchIn(lower) || lower.contains("কমাও") || lower.contains("কম") -> 25
+                else -> 80
+            }
+            return toolEngine.execute("setBrightness", buildJsonObject { put("level", level.toString()) })
+        }
+
+        // 12. Screen Share & Screen Read / Translate
+        if (Regex("\\b(screen\\s*share)\\b").containsMatchIn(lower) ||
+            lower.contains("স্ক্রিন শেয়ার") || lower.contains("স্ক্রিন শেয়ার")
+        ) {
+            return if (isTurnOffIntent(lower)) {
+                toolEngine.execute("stopScreenShare", buildJsonObject {})
+            } else {
+                toolEngine.execute("startScreenShare", buildJsonObject {})
+            }
+        }
+        if (Regex("\\b(read\\s*screen|translate\\s*screen|screen\\s*poro|screen\\s*translate)\\b").containsMatchIn(lower) ||
+            lower.contains("স্ক্রিন পড়ো") || lower.contains("স্ক্রিন অনুবাদ")
+        ) {
+            val lang = if (lower.contains("english") || lower.contains("ইংরেজি")) "English" else "Bangla"
+            return toolEngine.execute("readAndTranslateScreen", buildJsonObject { put("targetLanguage", lang) })
+        }
+
+        // 13. Screen Lock, Screenshot, Scroll, Back/Home/Recents, Notification/Quick Settings
+        if (Regex("\\b(lock\\s*screen|screen\\s*lock|phone\\s*lock)\\b").containsMatchIn(lower) ||
+            lower.contains("স্ক্রিন লক") || lower.contains("ফোন লক")
+        ) {
+            return toolEngine.execute("screenGestureOrLock", buildJsonObject { put("action", "lock") })
+        }
+        if (Regex("\\b(screenshot|screen\\s*shot)\\b").containsMatchIn(lower) ||
+            lower.contains("স্ক্রিনশট")
+        ) {
+            return toolEngine.execute("navigateSystemScreen", buildJsonObject { put("action", "screenshot") })
+        }
+        if (Regex("\\b(notification\\s*panel|notification\\s*bar)\\b").containsMatchIn(lower) ||
+            lower.contains("নোটিফিকেশন প্যানেল")
+        ) {
+            return toolEngine.execute("openNotificationPanel", buildJsonObject {})
+        }
+        if (Regex("\\b(quick\\s*settings)\\b").containsMatchIn(lower) ||
+            lower.contains("কুইক সেটিংস")
+        ) {
+            return toolEngine.execute("openQuickSettings", buildJsonObject {})
+        }
+        if (Regex("\\b(scroll|swipe\\s*up|swipe\\s*down|niche\\s*namo|opore\\s*tolo)\\b").containsMatchIn(lower) ||
+            lower.contains("স্ক্রল") || lower.contains("নিচে নামো") || lower.contains("উপরে তোলো")
+        ) {
+            val dir = when {
+                Regex("\\b(up|opore|top)\\b").containsMatchIn(lower) || lower.contains("উপরে") -> "up"
+                Regex("\\b(left|bame)\\b").containsMatchIn(lower) || lower.contains("বামে") -> "left"
+                Regex("\\b(right|dane)\\b").containsMatchIn(lower) || lower.contains("ডানে") -> "right"
+                else -> "down"
+            }
+            return toolEngine.execute("scrollScreen", buildJsonObject { put("direction", dir) })
+        }
+        if (Regex("^(?:zoya\\s+)?(?:go\\s+back|back\\s+jao|back\\s+koro|pichone\\s+jao|ব্যাকে যাও|পিছনে যাও)$").containsMatchIn(lower)) {
+            return toolEngine.execute("navigateSystemScreen", buildJsonObject { put("action", "back") })
+        }
+        if (Regex("^(?:zoya\\s+)?(?:go\\s+home|home\\s+screen|home\\s+e\\s+jao|হোমে যাও|হোম স্ক্রিন)$").containsMatchIn(lower)) {
+            return toolEngine.execute("navigateSystemScreen", buildJsonObject { put("action", "home") })
+        }
+        if (Regex("\\b(recent\\s+apps|recents\\s+kholo)\\b").containsMatchIn(lower) || lower.contains("রিসেন্ট অ্যাপ")) {
+            return toolEngine.execute("navigateSystemScreen", buildJsonObject { put("action", "recents") })
+        }
+
+        // 14. Camera Selfie / Voice Photo
+        if (Regex("\\b(take\\s+a?\\s*selfie|selfie\\s+tolo|selfie\\s+nao|chobi\\s+tolo|take\\s+photo)\\b").containsMatchIn(lower) ||
+            lower.contains("সেলফি তোলো") || lower.contains("সেলফি নাও") || lower.contains("ছবি তোলো")
+        ) {
+            val cam = if (lower.contains("back") || lower.contains("rear") || lower.contains("পিছনের")) "back" else "front"
+            return toolEngine.execute("takeVoicePhoto", buildJsonObject { put("cameraType", cam) })
+        }
+
+        // 15. Bluetooth Control
+        if (Regex("\\b(bluetooth)\\b").containsMatchIn(lower) || lower.contains("ব্লুটুথ")) {
+            val action = when {
+                isTurnOffIntent(lower) -> "off"
+                lower.contains("scan") || lower.contains("search") -> "scan"
+                lower.contains("connect") || lower.contains("কানেক্ট") -> "connect"
+                isTurnOnIntent(lower) -> "on"
+                else -> "status"
+            }
+            return toolEngine.execute("controlBluetoothDevice", buildJsonObject { put("action", action) })
+        }
+
+        // 16. Battery, Weather, Namaz Prayer Times, Latest Notifications
+        if (Regex("\\b(battery\\s*koto|battery\\s*status|charge\\s*koto|battery\\s*level|battery\\s*percent)\\b").containsMatchIn(lower) ||
+            lower.contains("ব্যাটারি কত") || lower.contains("চার্জ কত")
+        ) {
+            return toolEngine.execute("getBatteryStatus", buildJsonObject {})
+        }
+        if (Regex("\\b(weather|abohawa|brishti\\s*hobe|temperature\\s*koto)\\b").containsMatchIn(lower) ||
+            lower.contains("আবহাওয়া") || lower.contains("ওয়েদার")
+        ) {
+            return toolEngine.execute("getLiveWeather", buildJsonObject { put("city", "Dhaka") })
+        }
+        if (Regex("\\b(namaz|prayer\\s*time|azan|waqt|sehri|iftar)\\b").containsMatchIn(lower) ||
+            lower.contains("নামাজ") || lower.contains("আজান")
+        ) {
+            if (lower.contains("mode") || lower.contains("মোড")) {
+                return toolEngine.execute("runSmartRoutine", buildJsonObject { put("routineName", "namaz_mode") })
+            }
+            return toolEngine.execute("getPrayerTimes", buildJsonObject { put("city", "Dhaka") })
+        }
+        if (Regex("\\b(read\\s*notifications?|latest\\s*notifications?|notification\\s*poro|ki\\s*notification)\\b").containsMatchIn(lower) ||
+            lower.contains("নোটিফিকেশন পড়ো") || lower.contains("কি নোটিফিকেশন")
+        ) {
+            return toolEngine.execute("readLatestNotifications", buildJsonObject {})
+        }
+
+        // 17. Cyber Booster / Radar, Boss Briefing, Charging Animation
+        if (Regex("\\b(phone\\s*boost|ram\\s*boost|ram\\s*clean|system\\s*radar|system\\s*report|phone\\s*thanda)\\b").containsMatchIn(lower) ||
+            lower.contains("ফোন বুস্ট") || lower.contains("র‍্যাম ক্লিন")
+        ) {
+            val mode = if (lower.contains("report") || lower.contains("radar")) "report" else "boost"
+            return toolEngine.execute("cyberSystemRadarAndBooster", buildJsonObject { put("mode", mode) })
+        }
+        if (Regex("\\b(boss\\s*briefing|vip\\s*briefing)\\b").containsMatchIn(lower) || lower.contains("বস ব্রিফিং")) {
+            return toolEngine.execute("runZoyaBossBriefing", buildJsonObject {})
+        }
+        if (Regex("\\b(charging\\s*animation)\\b").containsMatchIn(lower) || lower.contains("চার্জিং অ্যানিমেশন")) {
+            return toolEngine.execute("showChargingAnimation", buildJsonObject {})
+        }
+
+        // 18. Romantic Features (Hug, Kiss, Shayari)
+        if (Regex("\\b(virtual\\s*hug|hug\\s*dao|amake\\s*hug|kiss\\s*dao|virtual\\s*kiss)\\b").containsMatchIn(lower) ||
+            lower.contains("হাগ দাও") || lower.contains("কিস দাও")
+        ) {
+            val type = if (lower.contains("kiss") || lower.contains("কিস")) "kiss" else "hug"
+            return toolEngine.execute("triggerVirtualHugAndHeartbeat", buildJsonObject { put("affectionType", type) })
+        }
+        if (Regex("\\b(shayari|love\\s*note|romantic\\s*kobita)\\b").containsMatchIn(lower) ||
+            lower.contains("শায়েরি") || lower.contains("রোমান্টিক কবিতা")
+        ) {
+            return toolEngine.execute("generateRomanticShayari", buildJsonObject { put("style", "romantic") })
+        }
+
+        // 19. Media Playback Controls (Next/Previous/Pause/Resume song)
+        if (Regex("\\b(next\\s*song|porer\\s*gaan|pause\\s*song|gaan\\s*thamao|resume\\s*song|previous\\s*song)\\b").containsMatchIn(lower) ||
+            lower.contains("পরের গান") || lower.contains("গান থামাও")
+        ) {
+            val cmd = when {
+                lower.contains("next") || lower.contains("porer") || lower.contains("পরের") -> "next"
+                lower.contains("prev") || lower.contains("ager") || lower.contains("আগের") -> "previous"
+                lower.contains("pause") || lower.contains("thamao") || lower.contains("থামাও") -> "pause"
+                else -> "play"
+            }
+            return toolEngine.execute("controlMediaPlayback", buildJsonObject { put("command", cmd) })
+        }
+
+        // 20. Incoming Call Answer / Reject
+        if (Regex("\\b(answer\\s*call|receive\\s*call|call\\s*dhoro|call\\s*receive|reject\\s*call|call\\s*kete\\s*dao)\\b").containsMatchIn(lower) ||
+            lower.contains("কল ধরো") || lower.contains("কল রিসিভ") || lower.contains("কল কেটে দাও")
+        ) {
+            val action = if (lower.contains("reject") || lower.contains("kete") || lower.contains("কেটে")) "reject" else "answer"
+            return toolEngine.execute("controlPhoneCall", buildJsonObject { put("action", action) })
+        }
+
+        // 21. Single-Step App Open / Close (e.g., "WhatsApp kholo", "YouTube bondho koro")
+        tryFastSingleStepAppOpenOrClose(cleanTask, toolEngine)?.let { return it }
+
+        return null
     }
 
     internal suspend fun tryFastSingleStepAppOpenOrClose(
@@ -802,8 +1123,8 @@ object DualModelRouter {
             return@withContext "No specific phone task was provided."
         }
 
-        // Fast-path: instant 0ms execution for single-step app open / close commands
-        tryFastSingleStepAppOpenOrClose(cleanTask, toolEngine)?.let { fastResult ->
+        // Fast-path: instant 0ms execution for all recognized single-step Zoya feature commands & app open/close
+        tryFastExecuteDeviceCommand(cleanTask, toolEngine)?.let { fastResult ->
             return@withContext fastResult
         }
 

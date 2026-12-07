@@ -147,9 +147,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1660,7 +1666,7 @@ private fun HomeTabContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top Header matching screenshot: Rounded Zoya Logo + "ZOYA" / "ASSISTANT" on Left, Rounded-Square 3-dot Menu on Right
+            // Top Header: Liquid-Water Crystal Zoya Logo + "ZOYA" / "ASSISTANT • AQUA" on Left, Water-Droplet 3-dot Menu on Right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1676,21 +1682,22 @@ private fun HomeTabContent(
                         modifier = Modifier
                             .size(54.dp)
                             .shadow(
-                                elevation = 12.dp,
-                                shape = RoundedCornerShape(16.dp),
-                                ambientColor = AuroraViolet.copy(alpha = 0.55f),
-                                spotColor = RoseSilk.copy(alpha = 0.55f)
+                                elevation = 14.dp,
+                                shape = RoundedCornerShape(18.dp),
+                                ambientColor = SkyGlowLight.copy(alpha = 0.55f),
+                                spotColor = AuroraTeal.copy(alpha = 0.55f)
                             )
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .border(
-                                width = 1.2.dp,
+                                width = 1.4.dp,
                                 brush = Brush.linearGradient(
                                     listOf(
-                                        RoseSilk.copy(alpha = 0.72f),
-                                        AuroraViolet.copy(alpha = 0.52f)
+                                        PearlWhite.copy(alpha = 0.78f),
+                                        SkyGlowLight.copy(alpha = 0.72f),
+                                        AuroraTeal.copy(alpha = 0.58f)
                                     )
                                 ),
-                                shape = RoundedCornerShape(16.dp)
+                                shape = RoundedCornerShape(18.dp)
                             )
                             .clickable(onClick = onOpenMenu),
                         contentAlignment = Alignment.Center
@@ -1701,20 +1708,79 @@ private fun HomeTabContent(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
+                        // Specular water-droplet top-left meniscus glint over logo glass
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        PearlWhite.copy(alpha = 0.30f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.22f, size.height * 0.18f),
+                                    radius = size.minDimension * 0.45f
+                                ),
+                                center = Offset(size.width * 0.22f, size.height * 0.18f),
+                                radius = size.minDimension * 0.45f
+                            )
+                        }
                     }
 
                     Column(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(
-                            text = "ZOYA",
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 23.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.6.sp
-                            ),
-                            color = PearlWhite
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "ZOYA",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 23.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.7.sp
+                                ),
+                                color = PearlWhite
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                SkyGlowLight.copy(alpha = 0.22f),
+                                                AuroraTeal.copy(alpha = 0.18f)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        0.8.dp,
+                                        SkyGlowLight.copy(alpha = 0.45f),
+                                        RoundedCornerShape(50)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WaterDrop,
+                                        contentDescription = null,
+                                        tint = SkyGlowLight,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = "AQUA",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.8.sp
+                                        ),
+                                        color = SkyGlowLight
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = "ASSISTANT",
                             style = MaterialTheme.typography.labelMedium.copy(
@@ -1722,7 +1788,7 @@ private fun HomeTabContent(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 2.8.sp
                             ),
-                            color = AuroraViolet.copy(alpha = 0.88f)
+                            color = SkyGlowLight.copy(alpha = 0.88f)
                         )
                     }
                 }
@@ -1737,11 +1803,17 @@ private fun HomeTabContent(
                 Surface(
                     onClick = onOpenMenu,
                     interactionSource = menuButtonInteraction,
-                    color = ObsidianSurfaceVariant.copy(alpha = 0.68f),
-                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Transparent,
+                    shape = RoundedCornerShape(18.dp),
                     border = BorderStroke(
                         1.2.dp,
-                        PearlWhite.copy(alpha = 0.14f)
+                        Brush.verticalGradient(
+                            listOf(
+                                PearlWhite.copy(alpha = 0.48f),
+                                SkyGlowLight.copy(alpha = 0.34f),
+                                AuroraTeal.copy(alpha = 0.18f)
+                            )
+                        )
                     ),
                     modifier = Modifier
                         .size(52.dp)
@@ -1750,7 +1822,48 @@ private fun HomeTabContent(
                             scaleX = menuBtnScale
                             scaleY = menuBtnScale
                         }
-                        .clip(RoundedCornerShape(16.dp))
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = RoundedCornerShape(18.dp),
+                            ambientColor = SkyGlowPrimary.copy(alpha = 0.35f),
+                            spotColor = SkyGlowLight.copy(alpha = 0.40f)
+                        )
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF0E2A4A).copy(alpha = 0.86f),
+                                    Color(0xFF061529).copy(alpha = 0.94f)
+                                )
+                            ),
+                            RoundedCornerShape(18.dp)
+                        )
+                        .drawBehind {
+                            // Water droplet top meniscus specular highlight
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        SkyGlowLight.copy(alpha = 0.28f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.28f, size.height * 0.20f),
+                                    radius = size.minDimension * 0.68f
+                                )
+                            )
+                            drawLine(
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        PearlWhite.copy(alpha = 0.42f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                start = Offset(size.width * 0.18f, 2.dp.toPx()),
+                                end = Offset(size.width * 0.82f, 2.dp.toPx()),
+                                strokeWidth = 1.2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
                         .testTag("settings_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1774,7 +1887,7 @@ private fun HomeTabContent(
                 }
             }
 
-            // Second Row: Luminous Greeting + Personalized User Name
+            // Second Row: Luminous Liquid-Water Greeting + Personalized User Name
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1784,12 +1897,23 @@ private fun HomeTabContent(
                     .testTag("home_user_name_greeting"),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = greetingLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = SilverMuted.copy(alpha = 0.92f),
-                    fontWeight = FontWeight.Medium
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WaterDrop,
+                        contentDescription = null,
+                        tint = SkyGlowLight.copy(alpha = 0.86f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = greetingLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SkyGlowLight.copy(alpha = 0.90f),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 Text(
                     text = customerName,
                     style = MaterialTheme.typography.headlineMedium.copy(
@@ -1797,7 +1921,7 @@ private fun HomeTabContent(
                         fontSize = 30.sp,
                         letterSpacing = (-0.6).sp,
                         brush = Brush.horizontalGradient(
-                            colors = listOf(PearlWhite, SkyGlowLight, ChampagneGold.copy(alpha = 0.9f))
+                            colors = listOf(PearlWhite, SkyGlowLight, AuroraTeal)
                         )
                     ),
                     maxLines = 1,
@@ -1806,13 +1930,55 @@ private fun HomeTabContent(
             }
         }
 
-        // Clean Centerpiece Orb
+        // Centerpiece Orb suspended above a live 120 FPS Liquid-Water Ripple Pool
+        val waterRippleTransition = rememberInfiniteTransition(label = "orbWaterPool")
+        val poolWavePhase by waterRippleTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(3800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "poolWavePhase"
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
+            // Concentric Hydro-Crystal Water Ripples & Droplet Meniscus Halo around the Orb
+            Canvas(
+                modifier = Modifier.size(236.dp)
+            ) {
+                val c = center
+                val baseR = size.minDimension * 0.34f
+                for (i in 0 until 3) {
+                    val p = (poolWavePhase + i * 0.333f) % 1f
+                    val r = baseR * (1.02f + p * 0.44f)
+                    val alpha = (1f - p) * (1f - p) * 0.24f
+                    drawCircle(
+                        color = stateAccent.copy(alpha = alpha),
+                        radius = r,
+                        center = c,
+                        style = Stroke(width = (1.5f - p * 0.7f).dp.toPx())
+                    )
+                }
+                // Subtle glass-droplet outer meniscus ring
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            PearlWhite.copy(alpha = 0.18f),
+                            stateAccent.copy(alpha = 0.14f),
+                            Color.Transparent
+                        )
+                    ),
+                    radius = baseR * 1.18f,
+                    center = c,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+
             ZoyaAuraCore(
                 state = zoyaState,
                 isPaused = isZoyaPaused,
@@ -1820,12 +1986,12 @@ private fun HomeTabContent(
             )
         }
 
-        // Lower Luxury Dynamic Bento Section (Pro Key directly above Aaj + 3 Live Cards + Prompt Capsule)
+        // Lower Luxury Liquid-Water Bento Section (Pro Key directly above Aaj + 3 Water-Glass Cards + Liquid Prompt Capsule)
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Pro Key (Buy / Activate) / Pro Unlocked full-width capsule bar matching Chat bar
+            // Pro Key (Buy / Activate) / Pro Unlocked full-width Liquid-Aqua Capsule Bar
             val proCardAccent = if (isFreeTrial) ChampagneGold else EmeraldGlow
             val proCardInteraction = remember { MutableInteractionSource() }
             val proPressed by proCardInteraction.collectIsPressedAsState()
@@ -1834,49 +2000,88 @@ private fun HomeTabContent(
                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
                 label = "proCardScale"
             )
+            val proWavePath = remember { Path() }
             Surface(
                 color = Color.Transparent,
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(
-                    1.dp,
+                    1.2.dp,
                     Brush.horizontalGradient(
                         colors = listOf(
-                            proCardAccent.copy(alpha = 0.68f),
-                            PearlWhite.copy(alpha = 0.14f),
-                            proCardAccent.copy(alpha = 0.42f)
+                            PearlWhite.copy(alpha = 0.46f),
+                            proCardAccent.copy(alpha = 0.65f),
+                            SkyGlowLight.copy(alpha = 0.38f),
+                            proCardAccent.copy(alpha = 0.45f)
                         )
                     )
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(56.dp)
                     .graphicsLayer {
                         scaleX = proScale
                         scaleY = proScale
                     }
                     .shadow(
-                        elevation = 10.dp,
+                        elevation = 12.dp,
                         shape = RoundedCornerShape(50),
-                        ambientColor = proCardAccent.copy(alpha = 0.30f),
-                        spotColor = proCardAccent.copy(alpha = 0.38f)
+                        ambientColor = proCardAccent.copy(alpha = 0.28f),
+                        spotColor = SkyGlowLight.copy(alpha = 0.36f)
                     )
                     .clip(RoundedCornerShape(50))
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                ObsidianSurfaceVariant.copy(alpha = 0.94f),
-                                CardBottomShade.copy(alpha = 0.98f)
+                                Color(0xFF0E294B).copy(alpha = 0.90f),
+                                Color(0xFF061528).copy(alpha = 0.96f)
                             )
                         ),
                         RoundedCornerShape(50)
                     )
                     .drawBehind {
+                        // Left caustic water glow
                         drawCircle(
                             brush = Brush.radialGradient(
-                                colors = listOf(proCardAccent.copy(alpha = 0.18f), Color.Transparent),
-                                center = Offset(size.width * 0.12f, size.height * 0.5f),
+                                colors = listOf(proCardAccent.copy(alpha = 0.22f), Color.Transparent),
+                                center = Offset(size.width * 0.14f, size.height * 0.5f),
                                 radius = size.width * 0.45f
                             )
+                        )
+                        // Internal liquid water wave fill along bottom of capsule
+                        proWavePath.reset()
+                        proWavePath.moveTo(0f, size.height * 0.66f)
+                        proWavePath.cubicTo(
+                            size.width * 0.28f, size.height * 0.46f,
+                            size.width * 0.68f, size.height * 0.86f,
+                            size.width, size.height * 0.58f
+                        )
+                        proWavePath.lineTo(size.width, size.height)
+                        proWavePath.lineTo(0f, size.height)
+                        proWavePath.close()
+                        drawPath(
+                            path = proWavePath,
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    SkyGlowLight.copy(alpha = 0.10f),
+                                    proCardAccent.copy(alpha = 0.12f),
+                                    AuroraTeal.copy(alpha = 0.10f)
+                                )
+                            )
+                        )
+                        // Top water-meniscus specular reflection line
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    PearlWhite.copy(alpha = 0.40f),
+                                    SkyGlowLight.copy(alpha = 0.28f),
+                                    Color.Transparent
+                                )
+                            ),
+                            start = Offset(size.width * 0.10f, 2.dp.toPx()),
+                            end = Offset(size.width * 0.90f, 2.dp.toPx()),
+                            strokeWidth = 1.2.dp.toPx(),
+                            cap = StrokeCap.Round
                         )
                     }
                     .clickable(
@@ -1903,10 +2108,23 @@ private fun HomeTabContent(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(proCardAccent.copy(alpha = 0.18f))
-                                .border(1.dp, proCardAccent.copy(alpha = 0.48f), CircleShape),
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            proCardAccent.copy(alpha = 0.28f),
+                                            proCardAccent.copy(alpha = 0.10f)
+                                        )
+                                    )
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.linearGradient(
+                                        listOf(PearlWhite.copy(alpha = 0.55f), proCardAccent.copy(alpha = 0.55f))
+                                    ),
+                                    CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1927,7 +2145,7 @@ private fun HomeTabContent(
                             Text(
                                 text = if (isFreeTrial) "Buy / Activate Unlimited Access" else "Unlimited Access Active",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SilverMuted,
+                                color = SkyGlowLight.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1944,6 +2162,11 @@ private fun HomeTabContent(
                                     Brush.horizontalGradient(listOf(EmeraldGlow, AuroraTeal))
                                 }
                             )
+                            .border(
+                                1.dp,
+                                PearlWhite.copy(alpha = 0.42f),
+                                RoundedCornerShape(50)
+                            )
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1957,7 +2180,7 @@ private fun HomeTabContent(
                 }
             }
 
-            // 3 Live Dynamic Bento Cards (Live Somoy, Aaj + Battery, Emotion-Reactive Mood)
+            // 3 Live Liquid-Water Glass Bento Cards (Live Somoy, Aaj + Battery, Emotion-Reactive Mood)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1978,9 +2201,14 @@ private fun HomeTabContent(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(24.dp)
                                 .clip(CircleShape)
-                                .background(stateAccent.copy(alpha = 0.16f)),
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(stateAccent.copy(alpha = 0.28f), stateAccent.copy(alpha = 0.10f))
+                                    )
+                                )
+                                .border(0.8.dp, PearlWhite.copy(alpha = 0.35f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1993,7 +2221,7 @@ private fun HomeTabContent(
                         Text(
                             text = "Somoy",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SilverMuted,
+                            color = SkyGlowLight.copy(alpha = 0.90f),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -2011,7 +2239,7 @@ private fun HomeTabContent(
                     Text(
                         text = if (zoyaState == ZoyaState.SPEAKING) "Mic Muted" else "$amPmText • Live",
                         style = MaterialTheme.typography.labelMedium,
-                        color = SilverMuted,
+                        color = SilverMuted.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2055,9 +2283,14 @@ private fun HomeTabContent(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(24.dp)
                                 .clip(CircleShape)
-                                .background(batteryAccent.copy(alpha = 0.16f)),
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(batteryAccent.copy(alpha = 0.28f), batteryAccent.copy(alpha = 0.10f))
+                                    )
+                                )
+                                .border(0.8.dp, PearlWhite.copy(alpha = 0.35f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -2070,7 +2303,7 @@ private fun HomeTabContent(
                         Text(
                             text = "Aaj",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SilverMuted,
+                            color = SkyGlowLight.copy(alpha = 0.90f),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -2086,7 +2319,7 @@ private fun HomeTabContent(
                     Text(
                         text = dayMonthText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = SilverMuted,
+                        color = SilverMuted.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2123,7 +2356,7 @@ private fun HomeTabContent(
                         Icon(
                             imageVector = Icons.Rounded.Favorite,
                             contentDescription = null,
-                            tint = moodAccent.copy(alpha = 0.22f),
+                            tint = moodAccent.copy(alpha = 0.24f),
                             modifier = Modifier
                                 .size(62.dp)
                                 .align(Alignment.CenterEnd)
@@ -2136,9 +2369,14 @@ private fun HomeTabContent(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(moodAccent.copy(alpha = 0.16f)),
+                                        .background(
+                                            Brush.radialGradient(
+                                                listOf(moodAccent.copy(alpha = 0.28f), moodAccent.copy(alpha = 0.10f))
+                                            )
+                                        )
+                                        .border(0.8.dp, PearlWhite.copy(alpha = 0.35f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -2151,7 +2389,7 @@ private fun HomeTabContent(
                                 Text(
                                     text = "Mood",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = SilverMuted,
+                                    color = SkyGlowLight.copy(alpha = 0.90f),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -2179,7 +2417,7 @@ private fun HomeTabContent(
                                     else -> currentEmotion.label
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = moodAccent.copy(alpha = 0.92f),
+                                color = moodAccent.copy(alpha = 0.95f),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -2190,7 +2428,7 @@ private fun HomeTabContent(
                 }
             }
 
-            // Row 3: Dynamic Glowing Capsule Prompt Input Bar
+            // Row 3: Dynamic Liquid-Water Capsule Prompt Input Bar
             PromptCapsuleBar(
                 value = promptDraft,
                 onValueChange = onPromptChange,
@@ -2223,9 +2461,9 @@ private fun SoftClayPillButton(
             1.dp,
             Brush.linearGradient(
                 listOf(
-                    accentColor.copy(alpha = 0.45f),
-                    PearlWhite.copy(alpha = 0.14f),
-                    accentColor.copy(alpha = 0.14f)
+                    PearlWhite.copy(alpha = 0.42f),
+                    accentColor.copy(alpha = 0.48f),
+                    accentColor.copy(alpha = 0.16f)
                 )
             )
         ),
@@ -2239,8 +2477,8 @@ private fun SoftClayPillButton(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        CardTopHighlight.copy(alpha = 0.92f),
-                        CardBottomShade.copy(alpha = 0.96f)
+                        Color(0xFF0E294B).copy(alpha = 0.90f),
+                        Color(0xFF061528).copy(alpha = 0.96f)
                     )
                 ),
                 RoundedCornerShape(50)
@@ -2248,7 +2486,7 @@ private fun SoftClayPillButton(
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(accentColor.copy(alpha = 0.18f), Color.Transparent),
+                        colors = listOf(accentColor.copy(alpha = 0.22f), Color.Transparent),
                         center = Offset(28.dp.toPx(), size.height * 0.5f),
                         radius = size.height * 1.1f
                     )
@@ -2307,17 +2545,20 @@ internal fun SoftClayBentoCard(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "bentoScale"
     )
+    val cardWavePath = remember { Path() }
+    val cardWaveCrest = remember { Path() }
 
     Surface(
         shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
         border = BorderStroke(
-            1.dp,
+            1.2.dp,
             Brush.verticalGradient(
                 listOf(
-                    accentColor.copy(alpha = 0.38f),
-                    PearlWhite.copy(alpha = 0.08f),
-                    PearlWhite.copy(alpha = 0.03f)
+                    PearlWhite.copy(alpha = 0.44f),
+                    accentColor.copy(alpha = 0.48f),
+                    SkyGlowLight.copy(alpha = 0.22f),
+                    PearlWhite.copy(alpha = 0.08f)
                 )
             )
         ),
@@ -2326,24 +2567,103 @@ internal fun SoftClayBentoCard(
                 scaleX = pressScale
                 scaleY = pressScale
             }
+            .shadow(
+                elevation = 10.dp,
+                shape = RoundedCornerShape(26.dp),
+                ambientColor = SkyGlowPrimary.copy(alpha = 0.25f),
+                spotColor = accentColor.copy(alpha = 0.32f)
+            )
             .clip(RoundedCornerShape(26.dp))
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        CardTopHighlight.copy(alpha = 0.94f),
-                        CardBottomShade.copy(alpha = 0.98f)
+                        Color(0xFF0E2B4E).copy(alpha = 0.86f),
+                        Color(0xFF081C36).copy(alpha = 0.91f),
+                        Color(0xFF051224).copy(alpha = 0.96f)
                     )
                 ),
                 RoundedCornerShape(26.dp)
             )
             .drawBehind {
+                // 1. Top-left water-droplet caustic bloom
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(accentColor.copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width * 0.22f, size.height * 0.15f),
-                        radius = size.maxDimension * 0.85f
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.24f),
+                            SkyGlowLight.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.20f, size.height * 0.16f),
+                        radius = size.maxDimension * 0.82f
                     )
                 )
+
+                // 2. Internal liquid water wave along bottom third of the Bento card
+                cardWavePath.reset()
+                cardWaveCrest.reset()
+                val startY = size.height * 0.72f
+                cardWavePath.moveTo(0f, startY)
+                cardWaveCrest.moveTo(0f, startY)
+                cardWavePath.cubicTo(
+                    size.width * 0.32f, size.height * 0.60f,
+                    size.width * 0.66f, size.height * 0.84f,
+                    size.width, size.height * 0.68f
+                )
+                cardWaveCrest.cubicTo(
+                    size.width * 0.32f, size.height * 0.60f,
+                    size.width * 0.66f, size.height * 0.84f,
+                    size.width, size.height * 0.68f
+                )
+                cardWavePath.lineTo(size.width, size.height)
+                cardWavePath.lineTo(0f, size.height)
+                cardWavePath.close()
+
+                drawPath(
+                    path = cardWavePath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.16f),
+                            SkyGlowLight.copy(alpha = 0.07f)
+                        ),
+                        startY = size.height * 0.60f,
+                        endY = size.height
+                    )
+                )
+                drawPath(
+                    path = cardWaveCrest,
+                    color = PearlWhite.copy(alpha = 0.18f),
+                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // 3. Top water-droplet meniscus specular highlight arc
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            PearlWhite.copy(alpha = 0.45f),
+                            SkyGlowLight.copy(alpha = 0.30f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(size.width * 0.16f, 2.dp.toPx()),
+                    end = Offset(size.width * 0.84f, 2.dp.toPx()),
+                    strokeWidth = 1.3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                // 4. Two micro water-droplet bubbles with specular glints
+                val b1 = Offset(size.width * 0.84f, size.height * 0.24f)
+                val r1 = 3.2.dp.toPx()
+                drawCircle(color = SkyGlowLight.copy(alpha = 0.18f), radius = r1, center = b1)
+                drawCircle(
+                    color = PearlWhite.copy(alpha = 0.42f),
+                    radius = r1 * 0.38f,
+                    center = Offset(b1.x - r1 * 0.28f, b1.y - r1 * 0.28f)
+                )
+
+                val b2 = Offset(size.width * 0.76f, size.height * 0.36f)
+                val r2 = 2.0.dp.toPx()
+                drawCircle(color = accentColor.copy(alpha = 0.20f), radius = r2, center = b2)
             }
             .then(
                 if (onClick != null) {
@@ -2375,26 +2695,28 @@ private fun PromptCapsuleBar(
 ) {
     val hasText = value.isNotBlank()
     val borderAccent by animateColorAsState(
-        targetValue = if (hasText) SkyGlowLight.copy(alpha = 0.70f) else PearlWhite.copy(alpha = 0.18f),
+        targetValue = if (hasText) SkyGlowLight.copy(alpha = 0.78f) else SkyGlowLight.copy(alpha = 0.36f),
         animationSpec = tween(250),
         label = "promptBorder"
     )
     val iconAccent by animateColorAsState(
-        targetValue = if (hasText) SkyGlowLight else SilverMuted,
+        targetValue = if (hasText) SkyGlowLight else SkyGlowLight.copy(alpha = 0.80f),
         animationSpec = tween(250),
         label = "promptIconTint"
     )
+    val promptWavePath = remember { Path() }
 
     Surface(
         shape = RoundedCornerShape(50),
         color = Color.Transparent,
         border = BorderStroke(
-            1.dp,
+            1.2.dp,
             Brush.horizontalGradient(
                 listOf(
+                    PearlWhite.copy(alpha = 0.42f),
                     borderAccent,
-                    if (hasText) AuroraTeal.copy(alpha = 0.55f) else PearlWhite.copy(alpha = 0.05f),
-                    borderAccent.copy(alpha = 0.55f)
+                    AuroraTeal.copy(alpha = if (hasText) 0.62f else 0.28f),
+                    borderAccent.copy(alpha = 0.60f)
                 )
             )
         ),
@@ -2402,21 +2724,59 @@ private fun PromptCapsuleBar(
             .fillMaxWidth()
             .height(56.dp)
             .shadow(
-                elevation = if (hasText) 12.dp else 4.dp,
+                elevation = if (hasText) 14.dp else 8.dp,
                 shape = RoundedCornerShape(50),
-                ambientColor = SkyGlowPrimary.copy(alpha = if (hasText) 0.35f else 0.12f),
-                spotColor = AuroraTeal.copy(alpha = if (hasText) 0.35f else 0.10f)
+                ambientColor = SkyGlowPrimary.copy(alpha = if (hasText) 0.42f else 0.22f),
+                spotColor = AuroraTeal.copy(alpha = if (hasText) 0.42f else 0.20f)
             )
             .clip(RoundedCornerShape(50))
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        ObsidianSurfaceVariant.copy(alpha = 0.94f),
-                        CardBottomShade.copy(alpha = 0.98f)
+                        Color(0xFF0E2A4C).copy(alpha = 0.88f),
+                        Color(0xFF061427).copy(alpha = 0.96f)
                     )
                 ),
                 RoundedCornerShape(50)
             )
+            .drawBehind {
+                // Subtle liquid water wave reflection inside prompt capsule
+                promptWavePath.reset()
+                promptWavePath.moveTo(0f, size.height * 0.68f)
+                promptWavePath.cubicTo(
+                    size.width * 0.35f, size.height * 0.50f,
+                    size.width * 0.68f, size.height * 0.86f,
+                    size.width, size.height * 0.62f
+                )
+                promptWavePath.lineTo(size.width, size.height)
+                promptWavePath.lineTo(0f, size.height)
+                promptWavePath.close()
+                drawPath(
+                    path = promptWavePath,
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            SkyGlowLight.copy(alpha = 0.09f),
+                            AuroraTeal.copy(alpha = 0.11f),
+                            SkyGlowPrimary.copy(alpha = 0.08f)
+                        )
+                    )
+                )
+                // Top water-meniscus specular reflection line
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            PearlWhite.copy(alpha = 0.42f),
+                            SkyGlowLight.copy(alpha = 0.28f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(size.width * 0.10f, 2.dp.toPx()),
+                    end = Offset(size.width * 0.90f, 2.dp.toPx()),
+                    strokeWidth = 1.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
     ) {
         Row(
             modifier = Modifier
@@ -2439,7 +2799,7 @@ private fun PromptCapsuleBar(
                     Text(
                         text = "Zoya se kuch bhi poochho...",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = SilverMuted.copy(alpha = 0.82f),
+                        color = SkyGlowLight.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2464,12 +2824,17 @@ private fun PromptCapsuleBar(
                         if (hasText) {
                             Brush.linearGradient(listOf(SkyGlowLight, AuroraTeal))
                         } else {
-                            Brush.verticalGradient(listOf(ObsidianElevated, ObsidianSurfaceVariant))
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF143864),
+                                    Color(0xFF0A1F3B)
+                                )
+                            )
                         }
                     )
                     .border(
                         1.dp,
-                        if (hasText) PearlWhite.copy(alpha = 0.35f) else PearlWhite.copy(alpha = 0.12f),
+                        if (hasText) PearlWhite.copy(alpha = 0.55f) else SkyGlowLight.copy(alpha = 0.34f),
                         CircleShape
                     )
                     .clickable(onClick = onSend),
@@ -2544,23 +2909,26 @@ private fun BottomFloatingDock(
         else -> "disconnect_button"
     }
 
+    val dockWavePath = remember { Path() }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
-        // Floating Smoked-Obsidian Glass Dock Container
+        // Floating Liquid-Water Crystal Glass Dock Container
         Surface(
             shape = RoundedCornerShape(32.dp),
             color = Color.Transparent,
             border = BorderStroke(
-                1.dp,
+                1.2.dp,
                 Brush.verticalGradient(
                     listOf(
-                        SkyGlowLight.copy(alpha = 0.28f),
-                        PearlWhite.copy(alpha = 0.09f),
-                        PearlWhite.copy(alpha = 0.03f)
+                        PearlWhite.copy(alpha = 0.44f),
+                        SkyGlowLight.copy(alpha = 0.36f),
+                        AuroraTeal.copy(alpha = 0.18f),
+                        PearlWhite.copy(alpha = 0.08f)
                     )
                 )
             ),
@@ -2568,21 +2936,60 @@ private fun BottomFloatingDock(
                 .fillMaxWidth()
                 .height(72.dp)
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = 18.dp,
                     shape = RoundedCornerShape(32.dp),
                     ambientColor = ObsidianDeep,
-                    spotColor = SkyGlowDeep.copy(alpha = 0.35f)
+                    spotColor = SkyGlowLight.copy(alpha = 0.42f)
                 )
                 .clip(RoundedCornerShape(32.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            ObsidianSurfaceVariant.copy(alpha = 0.94f),
-                            DockSurface.copy(alpha = 0.98f)
+                            Color(0xFF0E2B4E).copy(alpha = 0.90f),
+                            Color(0xFF071932).copy(alpha = 0.95f),
+                            Color(0xFF040E1F).copy(alpha = 0.98f)
                         )
                     ),
                     RoundedCornerShape(32.dp)
                 )
+                .drawBehind {
+                    // Internal liquid water wave shimmer along bottom of dock
+                    dockWavePath.reset()
+                    dockWavePath.moveTo(0f, size.height * 0.66f)
+                    dockWavePath.cubicTo(
+                        size.width * 0.30f, size.height * 0.46f,
+                        size.width * 0.70f, size.height * 0.88f,
+                        size.width, size.height * 0.60f
+                    )
+                    dockWavePath.lineTo(size.width, size.height)
+                    dockWavePath.lineTo(0f, size.height)
+                    dockWavePath.close()
+                    drawPath(
+                        path = dockWavePath,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                SkyGlowLight.copy(alpha = 0.10f),
+                                AuroraTeal.copy(alpha = 0.12f),
+                                SkyGlowPrimary.copy(alpha = 0.10f)
+                            )
+                        )
+                    )
+                    // Top water-meniscus specular reflection line
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                PearlWhite.copy(alpha = 0.42f),
+                                SkyGlowLight.copy(alpha = 0.30f),
+                                Color.Transparent
+                            )
+                        ),
+                        start = Offset(size.width * 0.12f, 2.dp.toPx()),
+                        end = Offset(size.width * 0.88f, 2.dp.toPx()),
+                        strokeWidth = 1.2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
         ) {
             Row(
                 modifier = Modifier
@@ -2633,17 +3040,17 @@ private fun BottomFloatingDock(
             }
         }
 
-        // Protruding Glowing Center Mic FAB
+        // Protruding Liquid-Water Droplet Center Mic FAB
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = (-15).dp),
             contentAlignment = Alignment.Center
         ) {
-            // Breathing outer aura halo
+            // Breathing outer water-ripple halo
             Canvas(
                 modifier = Modifier
-                    .size(86.dp)
+                    .size(88.dp)
                     .graphicsLayer {
                         scaleX = haloScale
                         scaleY = haloScale
@@ -2652,11 +3059,16 @@ private fun BottomFloatingDock(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            centerTopColor.copy(alpha = if (isActive) 0.58f else 0.40f),
-                            centerBottomColor.copy(alpha = 0.16f),
+                            centerTopColor.copy(alpha = if (isActive) 0.58f else 0.42f),
+                            centerBottomColor.copy(alpha = 0.18f),
                             Color.Transparent
                         )
                     )
+                )
+                drawCircle(
+                    color = SkyGlowLight.copy(alpha = 0.25f),
+                    radius = size.minDimension * 0.44f,
+                    style = Stroke(width = 1.1.dp.toPx())
                 )
             }
 
@@ -2670,7 +3082,13 @@ private fun BottomFloatingDock(
                     .shadow(16.dp, CircleShape, ambientColor = centerBottomColor, spotColor = centerTopColor)
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(centerTopColor, centerBottomColor)))
-                    .border(2.dp, PearlWhite.copy(alpha = 0.38f), CircleShape)
+                    .border(
+                        2.dp,
+                        Brush.verticalGradient(
+                            listOf(PearlWhite.copy(alpha = 0.72f), SkyGlowLight.copy(alpha = 0.36f))
+                        ),
+                        CircleShape
+                    )
                     .clickable(
                         interactionSource = micInteraction,
                         indication = null,
@@ -2729,10 +3147,16 @@ private fun DockNavItem(
                     Modifier
                         .background(
                             Brush.linearGradient(
-                                listOf(SkyGlowLight, SkyGlowPrimary, AuroraTeal.copy(alpha = 0.90f))
+                                listOf(SkyGlowLight, SkyGlowPrimary, AuroraTeal.copy(alpha = 0.92f))
                             )
                         )
-                        .border(1.dp, PearlWhite.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                        .border(
+                            1.2.dp,
+                            Brush.verticalGradient(
+                                listOf(PearlWhite.copy(alpha = 0.65f), PearlWhite.copy(alpha = 0.25f))
+                            ),
+                            RoundedCornerShape(22.dp)
+                        )
                 } else {
                     Modifier
                 }
@@ -2752,7 +3176,7 @@ private fun DockNavItem(
                 Icon(
                     imageVector = icon,
                     contentDescription = if (locked) "$label (License Key Required)" else label,
-                    tint = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 0.95f),
+                    tint = if (selected) ObsidianDeep else SkyGlowLight.copy(alpha = if (locked) 0.50f else 0.88f),
                     modifier = Modifier.size(22.dp)
                 )
                 if (locked) {
@@ -2772,7 +3196,7 @@ private fun DockNavItem(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                 ),
-                color = if (selected) ObsidianDeep else SilverMuted.copy(alpha = if (locked) 0.55f else 0.92f),
+                color = if (selected) ObsidianDeep else SkyGlowLight.copy(alpha = if (locked) 0.50f else 0.85f),
                 maxLines = 1
             )
         }
