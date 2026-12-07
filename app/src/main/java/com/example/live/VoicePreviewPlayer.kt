@@ -471,7 +471,7 @@ object VoicePreviewPlayer {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufferBytes = if (minBuf > 0) maxOf(minBuf, 2400) else 2400
+        val bufferBytes = if (minBuf > 0) maxOf(minBuf * 4, 24000) else 24000
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -488,10 +488,6 @@ object VoicePreviewPlayer {
             )
             .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-        }
 
         val track = builder.build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {

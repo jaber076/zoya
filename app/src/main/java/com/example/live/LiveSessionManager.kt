@@ -67,6 +67,7 @@ class LiveSessionManager(
     companion object {
         private const val TAG = "GeminiLiveSession"
         private const val PRIMARY_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
+        private const val NON_THINKING_FLASH_LIVE_MODEL = "models/gemini-2.0-flash-live-001"
         private const val FALLBACK_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
 
         @Volatile
@@ -509,6 +510,8 @@ class LiveSessionManager(
         val candidates = listOf(
             "v1beta" to PRIMARY_LIVE_MODEL,
             "v1alpha" to PRIMARY_LIVE_MODEL,
+            "v1beta" to NON_THINKING_FLASH_LIVE_MODEL,
+            "v1alpha" to NON_THINKING_FLASH_LIVE_MODEL,
             "v1beta" to FALLBACK_LIVE_MODEL,
             "v1alpha" to FALLBACK_LIVE_MODEL
         )
@@ -519,8 +522,7 @@ class LiveSessionManager(
             isConnecting = true
             openWebSocket(apiKey, nextVer, nextModel)
             true
-        } else if (failedModel == FALLBACK_LIVE_MODEL && cachedWorkingModelName == FALLBACK_LIVE_MODEL) {
-            // If we started from cached FALLBACK_LIVE_MODEL and it failed, try PRIMARY_LIVE_MODEL once
+        } else if (failedModel != PRIMARY_LIVE_MODEL && cachedWorkingModelName != PRIMARY_LIVE_MODEL) {
             cachedWorkingModelName = PRIMARY_LIVE_MODEL
             cachedWorkingVersionPath = "v1beta"
             isConnecting = true
@@ -580,17 +582,12 @@ class LiveSessionManager(
         val selectedVoice = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
             ?: prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" }
             ?: "Aoede"
-        val supportsThinkingConfig = modelName.contains("2.5") ||
-            modelName.contains("3.1") ||
-            modelName.contains("native-audio") ||
-            modelName.contains("live-preview")
-
-        val silenceMs = VoiceConfigManager.getSilenceWindowMs(context, personality).toInt().coerceIn(380, 850)
-        val endSensitivity = if (VoiceConfigManager.isEndOfSpeechLowSensitivity(context)) {
-            "END_SENSITIVITY_LOW"
-        } else {
-            "END_SENSITIVITY_HIGH"
-        }
+        val supportsThinkingConfig = !modelName.contains("2.0") && (
+            modelName.contains("2.5") ||
+                modelName.contains("3.1") ||
+                modelName.contains("native-audio") ||
+                modelName.contains("live-preview")
+            )
 
         val fullSystemPrompt = buildOriginalLiveSystemInstruction(personality, language)
 
@@ -601,10 +598,11 @@ class LiveSessionManager(
                     putJsonArray("responseModalities") {
                         add("AUDIO")
                     }
-                    put("temperature", 0.68)
+                    put("temperature", 0.65)
                     if (supportsThinkingConfig) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
+                            put("includeThoughts", false)
                         }
                     }
                     putJsonObject("speechConfig") {
@@ -619,9 +617,9 @@ class LiveSessionManager(
                     putJsonObject("automaticActivityDetection") {
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                        put("endOfSpeechSensitivity", endSensitivity)
-                        put("prefixPaddingMs", 120)
-                        put("silenceDurationMs", silenceMs)
+                        put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                        put("prefixPaddingMs", 100)
+                        put("silenceDurationMs", 500)
                     }
                 }
                 putJsonObject("inputAudioTranscription") {}
@@ -632,7 +630,7 @@ class LiveSessionManager(
                     }
                 }
                 putJsonArray("tools") {
-                    add(DualModelRouter.allLiveToolsJson)
+                    add(DualModelRouter.talkRouterToolsJson)
                 }
             }
         }
@@ -718,9 +716,10 @@ class LiveSessionManager(
         return "$personalityDirective " +
             "You were created by Jaber Sir. Current time of day: $timeContext. " +
             "$userProfileNote" +
+            "The user speaks Bangla and English. Understand both. Always reply in the language the user spoke. " +
             "${language.promptInstruction} Also seamlessly adapt if the user switches between Bangla, Banglish, English, or Hindi. " +
-            "$paceNote Keep voice replies natural, expressive, and concise (1-2 short sentences) so conversation feels instant and alive. " +
-            "MANDATORY TOOL EXECUTION RULE: You have direct access to all Zoya phone tools (`openApp`, `closeApp`, `toggleTorch`, `adjustVolume`, `setVolumePercent`, `setBrightness`, `sendWhatsAppMessage`, `searchAndCallContact`, `setAntiTheftGuard`, `manageIntruderSelfie`, `setAutoReplyMode`, `controlReelsAutoScroll`, `setClapWhistlePhoneFinder`, `controlBluetoothDevice`, `scrollScreen`, `navigateSystemScreen`, `screenGestureOrLock`, `takeVoicePhoto`, `getBatteryStatus`, `getLiveWeather`, `getPrayerTimes`, `setSystemAlarm`, `setVoiceReminder`, `startScreenShare`, `stopScreenShare`, `readAndTranslateScreen`, `typeTextOnScreen`, `clickTextOnScreen`, `playMedia`, `searchYouTube`, `controlMediaPlayback`, `saveBrainMemory`, `removeBrainMemory`, `goToSleepMode`, `openZoyaWebsite`, `delegatePhoneTask`). Whenever the user asks to perform ANY feature, setting, app, media, camera, security, screen, or device action, you MUST call the matching tool immediately in the same turn and never pretend an action ran without calling its tool. " +
+            "Reply immediately without overthinking. Keep answers to 1-2 short sentences. $paceNote " +
+            "Before a slow tool runs, say a short filler like 'ek second', then call `openApp`, `closeApp`, `goToSleepMode`, `openZoyaWebsite`, or `delegatePhoneTask` immediately and confirm briefly after it runs. " +
             "STRICT CONTACT RULE: Never guess, invent, or swap a spoken contact name (like Arohi) with another person from history or notifications. Always pass the exact spoken name; if the tool says the name was not found ('Ami ... paini'), tell the user clearly 'Ami ei name paini'." +
             banglaPhoneticHint +
             contactVocabularySection +
@@ -886,7 +885,7 @@ class LiveSessionManager(
                     val hadToolCall = toolCalledInCurrentTurn
                     toolCalledInCurrentTurn = false
                     finalizeOpenTranscripts()
-                    if (!hadToolCall && unexecutedSpokenCommand.length >= 3) {
+                    if (!hadToolCall && unexecutedSpokenCommand.length >= 3 && DualModelRouter.isLikelyDeviceTask(unexecutedSpokenCommand)) {
                         scope.launch {
                             runCatching {
                                 DualModelRouter.tryFastExecuteDeviceCommand(
@@ -926,7 +925,7 @@ class LiveSessionManager(
                 val fnName = fc["name"]?.jsonPrimitive?.content ?: continue
                 val fnArgs = fc["args"]?.jsonObject ?: buildJsonObject {}
 
-                val resultText = if (fnName == "delegatePhoneTask") {
+                val rawResultText = if (fnName == "delegatePhoneTask") {
                     val taskCommand = fnArgs["taskCommand"]?.jsonPrimitive?.content.orEmpty()
                     val apiKey = VoicePreviewPlayer.resolveApiKey(context)
                     runCatching {
@@ -943,6 +942,11 @@ class LiveSessionManager(
                         toolEngine.execute(fnName, fnArgs)
                     }.getOrElse { "Error executing $fnName: ${it.message}" }
                 }
+                // Keep tool/function responses small and fast (single line, max 180 chars)
+                val compactResult = rawResultText
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                    .take(180)
 
                 responses.add(
                     buildJsonObject {
@@ -951,7 +955,7 @@ class LiveSessionManager(
                         }
                         put("name", fnName)
                         putJsonObject("response") {
-                            put("result", resultText)
+                            put("result", compactResult)
                         }
                     }
                 )

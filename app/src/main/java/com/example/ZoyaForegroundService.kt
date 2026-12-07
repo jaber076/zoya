@@ -89,8 +89,8 @@ class ZoyaForegroundService : Service() {
     private val audioProcessor = MicrophoneAudioProcessor(
         sampleRate = 16000,
         frameSize = 320,
-        speechHangoverMs = 320L,
-        turnEndSilenceMs = 680L,
+        speechHangoverMs = 300L,
+        turnEndSilenceMs = 500L,
         continuousStreamMode = true
     )
 
@@ -118,6 +118,9 @@ class ZoyaForegroundService : Service() {
 
     @Volatile
     private var lastPlaybackActivityMs = 0L
+
+    @Volatile
+    private var estimatedPlaybackEndMs = 0L
 
     private val totalPlaybackFramesWritten = AtomicLong(0L)
     private val playbackHeadOffset = AtomicLong(0L)
@@ -279,14 +282,37 @@ class ZoyaForegroundService : Service() {
         }
     }
 
+    private fun getRemainingHardwarePlaybackMs(): Long {
+        val writtenFrames = totalPlaybackFramesWritten.get()
+        val now = System.currentTimeMillis()
+        val wallRemainingMs = (estimatedPlaybackEndMs - now).coerceAtLeast(0L)
+        if (writtenFrames <= 0L) return wallRemainingMs
+        val headFrames = synchronized(audioTrackLock) {
+            val t = audioTrack
+            if (t != null && t.state == AudioTrack.STATE_INITIALIZED && t.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                ((t.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - playbackHeadOffset.get()).coerceAtLeast(0L)
+            } else {
+                writtenFrames
+            }
+        }
+        val remainingFrames = (writtenFrames - headFrames).coerceAtLeast(0L)
+        val hwRemainingMs = (remainingFrames * 1000L) / outputSampleRate
+        return maxOf(hwRemainingMs, wallRemainingMs)
+    }
+
     private fun isAudioPlaybackBusy(): Boolean {
         if (isWritingAudio || audioOutputQueue.isNotEmpty()) return true
         val now = System.currentTimeMillis()
         val elapsedSinceWrite = if (lastPlaybackActivityMs > 0L) now - lastPlaybackActivityMs else Long.MAX_VALUE
-        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 95L) {
+        // While Gemini Live is actively streaming a model turn, never treat network packet jitter as playback finished
+        if (::liveSessionManager.isInitialized && liveSessionManager.isServerTurnStreaming() && elapsedSinceWrite < 1500L) {
             return true
         }
-        return elapsedSinceWrite < 45L
+        if (getRemainingHardwarePlaybackMs() > 0L) {
+            return true
+        }
+        val elapsedSinceEnd = if (estimatedPlaybackEndMs > 0L) now - estimatedPlaybackEndMs else elapsedSinceWrite
+        return elapsedSinceEnd < 180L
     }
 
     private fun triggerWakeHapticFeedback() {
@@ -399,7 +425,10 @@ class ZoyaForegroundService : Service() {
 
     private fun buildLowLatencyAudioTrack(): AudioTrack? {
         val minBuf = AudioTrack.getMinBufferSize(outputSampleRate, outChannelConfig, pcmEncoding)
-        val safeBuf = if (minBuf > 0) maxOf(minBuf, 2880) else 2880
+        // Keep jitter buffer under 150ms (~120ms = 5760 bytes at 24kHz 16-bit mono, max 140ms = 6720 bytes)
+        val target120msBytes = 5760
+        val maxSub150msBytes = 6720
+        val safeBuf = if (minBuf > 0) minBuf.coerceIn(target120msBytes, maxSub150msBytes) else target120msBytes
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -437,6 +466,7 @@ class ZoyaForegroundService : Service() {
             audioTrack = buildLowLatencyAudioTrack()
             playbackHeadOffset.set(0L)
             totalPlaybackFramesWritten.set(0L)
+            estimatedPlaybackEndMs = 0L
         }
         isAudioPlaybackActive = true
         playbackThread = thread(start = true, name = "ZoyaAudioOut") {
@@ -446,13 +476,13 @@ class ZoyaForegroundService : Service() {
             while (isAudioPlaybackActive && !Thread.currentThread().isInterrupted) {
                 try {
                     val chunk = if (hadOutputChunks) {
-                        audioOutputQueue.poll(20, TimeUnit.MILLISECONDS)
+                        audioOutputQueue.poll(45, TimeUnit.MILLISECONDS)
                     } else {
                         audioOutputQueue.take()
                     }
 
                     if (chunk != null) {
-                        val isFirstChunkOfTurn = totalPlaybackFramesWritten.get() == 0L
+                        val isFirstChunkOfTurn = !hadOutputChunks && totalPlaybackFramesWritten.get() == 0L
                         val outBytes = if (isFirstChunkOfTurn) {
                             chunk.copyOf().also {
                                 AudioPcmUtils.applyTurnStartSoftFadeIn(it, outputSampleRate)
@@ -462,7 +492,10 @@ class ZoyaForegroundService : Service() {
                         }
                         hadOutputChunks = true
                         isWritingAudio = true
-                        lastPlaybackActivityMs = System.currentTimeMillis()
+                        val nowBeforeWrite = System.currentTimeMillis()
+                        lastPlaybackActivityMs = nowBeforeWrite
+                        val chunkDurationMs = ((outBytes.size.toLong() * 1000L) / (outputSampleRate * 2)).coerceAtLeast(10L)
+                        estimatedPlaybackEndMs = maxOf(nowBeforeWrite, estimatedPlaybackEndMs) + chunkDurationMs
 
                         val track = synchronized(audioTrackLock) {
                             var t = audioTrack
@@ -491,6 +524,7 @@ class ZoyaForegroundService : Service() {
                         isWritingAudio = false
                     } else if (hadOutputChunks && !isWritingAudio && audioOutputQueue.isEmpty() && !isAudioPlaybackBusy()) {
                         totalPlaybackFramesWritten.set(0L)
+                        estimatedPlaybackEndMs = 0L
                         _audioLevelFlow.value = 0f
                         hadOutputChunks = false
                         synchronized(audioTrackLock) {
@@ -514,7 +548,12 @@ class ZoyaForegroundService : Service() {
     }
 
     private fun enqueueResponseAudio(pcmBytes: ByteArray) {
-        lastPlaybackActivityMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        lastPlaybackActivityMs = now
+        val chunkDurationMs = ((pcmBytes.size.toLong() * 1000L) / (outputSampleRate * 2)).coerceAtLeast(10L)
+        if (estimatedPlaybackEndMs < now) {
+            estimatedPlaybackEndMs = now + chunkDurationMs
+        }
         audioOutputQueue.offer(pcmBytes)
     }
 
@@ -522,6 +561,7 @@ class ZoyaForegroundService : Service() {
         audioOutputQueue.clear()
         isWritingAudio = false
         lastPlaybackActivityMs = 0L
+        estimatedPlaybackEndMs = 0L
         totalPlaybackFramesWritten.set(0L)
         consecutiveBargeInFrames = 0
         _audioLevelFlow.value = 0f
@@ -566,15 +606,11 @@ class ZoyaForegroundService : Service() {
                     this
                 }
 
-                // VOICE_RECOGNITION provides flat, uncompressed speech-recognition frequency response
-                // so Bangla/Banglish consonants and vowels are never muffled by telephone-call compression
-                var usedVoiceRecognitionSource = true
-                audioRecord = buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferBytes)
-                    ?: run {
-                        usedVoiceRecognitionSource = false
-                        buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferBytes)
-                            ?: buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.MIC, bufferBytes)
-                    }
+                // Use VOICE_COMMUNICATION with hardware AcousticEchoCanceler, NoiseSuppressor & AutomaticGainControl
+                // so loudspeaker output never leaks into the 16kHz mono PCM microphone stream
+                audioRecord = buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferBytes)
+                    ?: buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferBytes)
+                    ?: buildAudioRecordInstance(ctx, MediaRecorder.AudioSource.MIC, bufferBytes)
 
                 val activeRecord = audioRecord
                 if (activeRecord == null || activeRecord.state != AudioRecord.STATE_INITIALIZED) {
@@ -588,14 +624,11 @@ class ZoyaForegroundService : Service() {
                     if (AcousticEchoCanceler.isAvailable()) {
                         echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
                     }
-                    // Only attach hardware NoiseSuppressor/AGC on fallback sources to avoid double-filtering VOICE_RECOGNITION
-                    if (!usedVoiceRecognitionSource) {
-                        if (NoiseSuppressor.isAvailable()) {
-                            noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-                        }
-                        if (AutomaticGainControl.isAvailable()) {
-                            gainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
-                        }
+                    if (NoiseSuppressor.isAvailable()) {
+                        noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                    }
+                    if (AutomaticGainControl.isAvailable()) {
+                        gainControl = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
                     }
                 }
 
@@ -683,11 +716,11 @@ class ZoyaForegroundService : Service() {
             val rms = sqrt(sumSq / length.coerceAtLeast(1))
             val headset = isHeadsetConnected()
             val antiInterruptShield = VoiceConfigManager.isAntiInterruptShieldEnabled(this)
-            val requiredFrames = if (headset || !antiInterruptShield) 2 else 4
+            val requiredFrames = if (headset) 2 else if (antiInterruptShield) 6 else 4
             val bargeInThreshold = when {
                 headset -> 550.0
-                antiInterruptShield -> 3100.0
-                else -> 1950.0
+                antiInterruptShield -> 3600.0
+                else -> 2500.0
             }
 
             if (rms >= bargeInThreshold) {

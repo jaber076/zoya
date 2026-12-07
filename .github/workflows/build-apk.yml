@@ -135,10 +135,10 @@ jobs:
           generate_release_notes: false
           body: |
             Zoya ${{ steps.app_version.outputs.tag }} Update
+            • Ultra-Fast Gemini Live BidiGenerateContent Engine: Zero thinking delay (thinkingBudget = 0, includeThoughts = false), 500ms high-sensitivity automatic activity detection, and sub-150ms low-latency 24kHz audio playback
+            • Echo-Free 16kHz Speech Recognition & Live On-Screen Transcript: Continuous 20ms PCM streaming with VOICE_COMMUNICATION (hardware AcousticEchoCanceler, NoiseSuppressor & AGC) plus real-time Home screen live transcript pill
+            • 100% Direct Voice Command Engine: All 45+ phone & app features wired with 0ms local execution & compact fast tool responses
             • Premium Liquid-Water Glass Home Screen: 120 FPS interactive water ripples, aqua-caustic wave backdrop, rising micro-droplet bubbles, water-meniscus Bento cards & crystal-glass floating dock
-            • 100% Direct Voice Command Engine: All 45+ phone & app features wired directly to Gemini Live WebSocket with 0ms local command execution & transcript safety net
-            • Studio-Clear 16kHz Voice Recognition & Phonetic Contact Vocabulary: Unclipped VOICE_RECOGNITION audio pipeline with Bangla/Banglish colloquial pronunciation & device contact hints
-            • Natural Voice Turn-Taking & Instant Reply: Smart inter-word pause tolerance & zero thinking-delay across all Gemini Live voice models
-            • Human-Style WhatsApp AI Auto-Reply: Introduces itself as Zoya (your personal AI assistant with your saved name) when asked "Tumi ke?", answers naturally like a human without robotic fillers & batches rapid messages
+            • Human-Style WhatsApp AI Auto-Reply: Introduces itself as Zoya (your personal AI assistant with your saved name) when asked "Tumi ke?", answers naturally like a human & batches rapid messages
             • Upgraded Zoya Chat, 120 FPS 3-Dot Atelier Drawer & Orbital Update Card
           files: release-assets/Zoya-${{ steps.app_version.outputs.tag }}.apk

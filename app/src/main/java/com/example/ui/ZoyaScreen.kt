@@ -1986,6 +1986,54 @@ private fun HomeTabContent(
             )
         }
 
+        // Live Audio Transcription Pill (shows real-time inputAudioTranscription & outputAudioTranscription)
+        val liveTranscriptMessages by ZoyaForegroundService.messages.collectAsState()
+        val latestLiveLine = remember(liveTranscriptMessages) {
+            liveTranscriptMessages.lastOrNull {
+                it.startsWith("You:") || it.startsWith("Zoya:")
+            }?.trim().orEmpty()
+        }
+        if (latestLiveLine.isNotEmpty() && serviceStarted && !isZoyaPaused) {
+            val isUserLine = latestLiveLine.startsWith("You:")
+            val lineTint = if (isUserLine) SkyGlowLight else EmeraldGlow
+            Surface(
+                color = Color(0xFF0A213D).copy(alpha = 0.78f),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.dp,
+                    lineTint.copy(alpha = 0.42f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+                    .testTag("home_live_transcript_pill")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isUserLine) Icons.Rounded.Mic else Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = lineTint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = latestLiveLine,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = PearlWhite,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         // Lower Luxury Liquid-Water Bento Section (Pro Key directly above Aaj + 3 Water-Glass Cards + Liquid Prompt Capsule)
         Column(
             modifier = Modifier.fillMaxWidth(),
