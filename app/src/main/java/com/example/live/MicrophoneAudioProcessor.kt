@@ -278,3 +278,160 @@ class MicrophoneAudioProcessor(
         return out
     }
 }
+
+/**
+ * Low-latency real-time utterance segmenter for Zoya's rebuilt STT pipeline (`gemini-3.5-transcribe`):
+ * - Uses [MicrophoneAudioProcessor] DSP (high-pass filter, adaptive noise floor, speech-band ZCR, soft AGC).
+ * - Keeps a 440ms circular pre-roll so leading consonants in Bangla/English/Banglish are never clipped.
+ * - Triggers end-of-utterance cleanly once trailing silence exceeds [silenceWindowMsProvider].
+ * - Rejects brief pops, coughs, and sub-200ms fan bursts locally with zero wasted network calls.
+ * - Supports [seedBargeInFrames] so interrupting speech is preserved immediately without losing words.
+ */
+class VoiceUtteranceSegmenter(
+    private val sampleRate: Int = 16000,
+    private val frameSize: Int = 320,
+    private val maxUtteranceMs: Long = 12_000L,
+    private val silenceWindowMsProvider: () -> Long = { 420L }
+) {
+    private val dsp = MicrophoneAudioProcessor(
+        sampleRate = sampleRate,
+        frameSize = frameSize,
+        preRollFramesCount = 22, // 440ms pre-roll
+        speechHangoverMs = 240L,
+        minOnsetFrames = 2,
+        turnEndSilenceMs = 420L,
+        continuousStreamMode = false
+    )
+
+    private val lock = Any()
+    private val pcmBuffer = java.io.ByteArrayOutputStream(96_000)
+    private var scratchBytes = ByteArray(frameSize * 2)
+    private var inUtterance = false
+    private var utteranceStartMs = 0L
+    private var lastSpeechMs = 0L
+    private var activeVoiceFrames = 0
+    private var totalCapturedFrames = 0
+
+    data class SegmentResult(
+        val completedUtterancePcm16: ByteArray?,
+        val isSpeechActive: Boolean,
+        val normalizedLevel: Float
+    )
+
+    fun reset(clearPreRoll: Boolean = true) {
+        synchronized(lock) {
+            dsp.softResetGateOnly(clearPreRoll = clearPreRoll)
+            pcmBuffer.reset()
+            inUtterance = false
+            utteranceStartMs = 0L
+            lastSpeechMs = 0L
+            activeVoiceFrames = 0
+            totalCapturedFrames = 0
+        }
+    }
+
+    /**
+     * Called right after user barge-in interrupts Zoya's TTS playback. Seeds recent/triggering audio
+     * immediately so the interrupting phrase starts recording with zero missed syllables.
+     */
+    fun seedBargeInFrame(chunk: ShortArray, length: Int, nowMs: Long = System.currentTimeMillis()): Float {
+        synchronized(lock) {
+            dsp.softResetGateOnly(clearPreRoll = false)
+            pcmBuffer.reset()
+            inUtterance = true
+            utteranceStartMs = nowMs
+            lastSpeechMs = nowMs
+            activeVoiceFrames = 2
+            totalCapturedFrames = 0
+
+            val out = dsp.process(chunk, length, nowMs)
+            if (out.framesToSend.isNotEmpty()) {
+                for (frame in out.framesToSend) {
+                    appendFrameLocked(frame)
+                    totalCapturedFrames++
+                }
+            } else {
+                appendRawLengthLocked(chunk, length)
+                totalCapturedFrames++
+            }
+            return out.normalizedLevel.coerceAtLeast(0.28f)
+        }
+    }
+
+    fun processFrame(chunk: ShortArray, length: Int, nowMs: Long = System.currentTimeMillis()): SegmentResult {
+        synchronized(lock) {
+            val vadOut = dsp.process(chunk, length, nowMs)
+
+            if (vadOut.isSpeechActive) {
+                if (!inUtterance) {
+                    inUtterance = true
+                    pcmBuffer.reset()
+                    utteranceStartMs = nowMs
+                    activeVoiceFrames = 0
+                    totalCapturedFrames = 0
+                }
+                if (vadOut.speechRms >= 78.0) {
+                    activeVoiceFrames++
+                }
+                lastSpeechMs = nowMs
+                for (frame in vadOut.framesToSend) {
+                    appendFrameLocked(frame)
+                    totalCapturedFrames++
+                }
+
+                if ((nowMs - utteranceStartMs) >= maxUtteranceMs) {
+                    val completed = finishUtteranceLocked()
+                    dsp.softResetGateOnly(clearPreRoll = true)
+                    return SegmentResult(completed, false, vadOut.normalizedLevel)
+                }
+                return SegmentResult(null, true, vadOut.normalizedLevel)
+            }
+
+            if (inUtterance) {
+                // Keep capturing trailing silence frames gently so terminal phonemes aren't cut off
+                if (totalCapturedFrames < (sampleRate / frameSize) * 12) {
+                    appendRawLengthLocked(chunk, length)
+                    totalCapturedFrames++
+                }
+                val silenceLimit = silenceWindowMsProvider().coerceIn(280L, 1100L)
+                if ((nowMs - lastSpeechMs) >= silenceLimit) {
+                    val completed = finishUtteranceLocked()
+                    return SegmentResult(completed, false, vadOut.normalizedLevel)
+                }
+                return SegmentResult(null, true, vadOut.normalizedLevel)
+            }
+
+            return SegmentResult(null, false, vadOut.normalizedLevel)
+        }
+    }
+
+    private fun finishUtteranceLocked(): ByteArray? {
+        val bytes = pcmBuffer.toByteArray()
+        val hadEnoughSpeech = activeVoiceFrames >= 4 && bytes.size >= 6_400 // >= 200ms
+        pcmBuffer.reset()
+        inUtterance = false
+        utteranceStartMs = 0L
+        lastSpeechMs = 0L
+        activeVoiceFrames = 0
+        totalCapturedFrames = 0
+        return if (hadEnoughSpeech) bytes else null
+    }
+
+    private fun appendFrameLocked(frame: ShortArray) {
+        val needed = frame.size * 2
+        if (scratchBytes.size < needed) {
+            scratchBytes = ByteArray(needed)
+        }
+        AudioPcmUtils.shortsToLittleEndianBytes(frame, frame.size, scratchBytes, 0)
+        pcmBuffer.write(scratchBytes, 0, needed)
+    }
+
+    private fun appendRawLengthLocked(chunk: ShortArray, length: Int) {
+        val needed = length * 2
+        if (scratchBytes.size < needed) {
+            scratchBytes = ByteArray(needed)
+        }
+        AudioPcmUtils.shortsToLittleEndianBytes(chunk, length, scratchBytes, 0)
+        pcmBuffer.write(scratchBytes, 0, needed)
+    }
+}

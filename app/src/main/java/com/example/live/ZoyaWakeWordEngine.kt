@@ -14,36 +14,19 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.features.ZoyaRemoteBluetoothLightManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
-import okhttp3.Call
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.abs
@@ -407,12 +390,7 @@ class ZoyaWakeWordEngine(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val json = Json { ignoreUnknownKeys = true }
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
-        .build()
+    private val sttEngine = VoiceSttEngine()
 
     private val shouldBeListening = AtomicBoolean(false)
     private val isVerifyingUtterance = AtomicBoolean(false)
@@ -429,15 +407,6 @@ class ZoyaWakeWordEngine(
 
     @Volatile
     private var pendingVerifyPcm: ByteArray? = null
-
-    @Volatile
-    private var cachedEndpointKey: String = ""
-
-    @Volatile
-    private var cachedEndpointMode: String = "" // "gemini" or "vertex"
-
-    @Volatile
-    private var activeTranscribeCall: Call? = null
 
     fun startListening() {
         if (!isEnabled(context)) {
@@ -476,10 +445,7 @@ class ZoyaWakeWordEngine(
         _isListeningFlow.value = false
         pendingVerifyPcm = null
         mainHandler.removeCallbacksAndMessages(null)
-        try {
-            activeTranscribeCall?.cancel()
-        } catch (_: Exception) {}
-        activeTranscribeCall = null
+        sttEngine.cancelActive()
         try {
             verifyScope?.cancel()
         } catch (_: Exception) {}
@@ -783,113 +749,13 @@ class ZoyaWakeWordEngine(
     }
 
     private fun transcribeWakeClipSilently(apiKey: String, wavBytes: ByteArray): String? {
-        val wavBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-        val attempts = listOf(
-            "gemini-3.8-flash" to false,
-            "gemini-3.5-flash-lite" to false,
-            "gemini-2.5-flash" to true,
-            "gemini-2.5-flash" to false,
-            "gemini-2.0-flash" to false
-        )
-        val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
-
-        // Google AI Studio AQ. keys work natively on generativelanguage.googleapis.com;
-        // Vertex-only AQ. keys use aiplatform.googleapis.com. Try cached mode first, then fallback.
-        val endpointOrder = if (!isAq) {
-            listOf("gemini")
-        } else if (cachedEndpointKey == apiKey && cachedEndpointMode == "vertex") {
-            listOf("vertex", "gemini")
-        } else {
-            listOf("gemini", "vertex")
-        }
-
-        for (endpointMode in endpointOrder) {
-            var authRejectedEndpoint = false
-            for ((modelId, includeThinking) in attempts) {
-                val payload = buildJsonObject {
-                    putJsonArray("contents") {
-                        add(buildJsonObject {
-                            put("role", "user")
-                            putJsonArray("parts") {
-                                add(buildJsonObject {
-                                    put(
-                                        "text",
-                                        "Transcribe ONLY the exact short words spoken in this audio clip (English, Bengali, or Hindi) on one brief line, paying close attention to wake phrases like 'Hey Zoya', 'Wake up Zoya', or 'Hey Arohi'. If there is only background noise, coughing, or no clear speech, reply strictly: NOISE"
-                                    )
-                                })
-                                add(buildJsonObject {
-                                    putJsonObject("inlineData") {
-                                        put("mimeType", "audio/wav")
-                                        put("data", wavBase64)
-                                    }
-                                })
-                            }
-                        })
-                    }
-                    putJsonObject("generationConfig") {
-                        put("temperature", 0.0)
-                        put("maxOutputTokens", 28)
-                        if (includeThinking) {
-                            putJsonObject("thinkingConfig") {
-                                put("thinkingBudget", 0)
-                            }
-                        }
-                    }
-                }
-
-                val reqBuilder = when {
-                    endpointMode == "vertex" -> Request.Builder()
-                        .url("https://aiplatform.googleapis.com/v1beta1/publishers/google/models/$modelId:generateContent")
-                        .header("x-goog-api-key", apiKey)
-                    isAq -> Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
-                        .header("x-goog-api-key", apiKey)
-                    else -> Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
-                }
-
-                val req = reqBuilder
-                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-
-                try {
-                    val call = httpClient.newCall(req)
-                    activeTranscribeCall = call
-                    call.execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            Log.w(TAG, "Silent wake HTTP ${resp.code} ($endpointMode/$modelId)")
-                            // If this endpoint rejected the key (401/403), switch to next endpoint immediately
-                            if (resp.code == 401 || resp.code == 403) {
-                                authRejectedEndpoint = true
-                                break
-                            }
-                            return@use
-                        }
-                        cachedEndpointKey = apiKey
-                        cachedEndpointMode = endpointMode
-                        val body = resp.body?.string().orEmpty()
-                        val root = json.parseToJsonElement(body).jsonObject
-                        val text = root["candidates"]
-                            ?.jsonArray?.firstOrNull()
-                            ?.jsonObject?.get("content")
-                            ?.jsonObject?.get("parts")
-                            ?.jsonArray?.firstOrNull()
-                            ?.jsonObject?.get("text")
-                            ?.jsonPrimitive?.content
-                            ?.trim()
-                        if (!text.isNullOrBlank()) {
-                            return text
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Silent wake HTTP error ($endpointMode/$modelId): ${e.message}")
-                } finally {
-                    activeTranscribeCall = null
-                }
-                if (authRejectedEndpoint) break
-            }
-        }
-        return null
+        val result = sttEngine.transcribeWavBytes(
+            apiKey = apiKey,
+            wavBytes = wavBytes,
+            language = ZoyaLanguage.BANGLISH,
+            wakeWordMode = true
+        ) ?: return null
+        return result.text.ifBlank { null }
     }
 
     private fun isNetworkConnected(ctx: Context): Boolean {

@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ZoyaForegroundService
 import com.example.live.ListeningPatienceMode
+import com.example.live.TtsQualityMode
 import com.example.live.TtsSpeedPreset
 import com.example.live.VoiceConfigManager
 import com.example.live.VoicePreviewPlayer
@@ -136,6 +137,7 @@ fun VoiceEngineScreen(
         mutableStateOf(VoiceConfigManager.isAntiInterruptShieldEnabled(context))
     }
     var ttsSpeedPreset by remember { mutableStateOf(VoiceConfigManager.getTtsSpeedPreset(context)) }
+    var ttsQualityMode by remember { mutableStateOf(VoiceConfigManager.getTtsQualityMode(context)) }
 
     BackHandler {
         VoicePreviewPlayer.stopPreview()
@@ -410,6 +412,30 @@ fun VoiceEngineScreen(
                                                         ZoyaForegroundService.activeService?.refreshSession()
                                                     },
                                                     modifier = Modifier.testTag("tts_speed_${preset.key}")
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "Voice Quality Engine",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SilverMuted
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            TtsQualityMode.entries.forEach { mode ->
+                                                SelectableSoftChip(
+                                                    label = mode.label,
+                                                    selected = ttsQualityMode == mode,
+                                                    onClick = {
+                                                        ttsQualityMode = mode
+                                                        VoiceConfigManager.setTtsQualityMode(context, mode)
+                                                        ZoyaForegroundService.activeService?.refreshSession()
+                                                    },
+                                                    modifier = Modifier.testTag("tts_quality_${mode.key}")
                                                 )
                                             }
                                         }

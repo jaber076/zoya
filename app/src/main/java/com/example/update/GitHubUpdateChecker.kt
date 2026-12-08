@@ -48,7 +48,7 @@ object GitHubUpdateChecker {
     private const val TAGS_ATOM_URL = "$GITHUB_BASE/$REPO_OWNER/$REPO_NAME/tags.atom"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     private const val TAGS_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/tags?per_page=1"
-    private const val USER_AGENT = "Zoya-Assistant-Android/1.0"
+    private const val USER_AGENT = "Zoya-Assistant-Android/1.1"
 
     @Volatile
     private var apiRateLimitedUntilMs: Long = 0L
@@ -170,7 +170,7 @@ object GitHubUpdateChecker {
 
     private fun parseApiReleaseResponse(body: String, currentVersion: String): UpdateCheckResult {
         val obj = json.parseToJsonElement(body).jsonObject
-        val tag = obj["tag_name"]?.jsonPrimitive?.content.orEmpty().ifBlank { "1.0" }
+        val tag = obj["tag_name"]?.jsonPrimitive?.content.orEmpty().ifBlank { "1.1" }
         val title = obj["name"]?.jsonPrimitive?.content.orEmpty().ifBlank { tag }
         val rawNotes = obj["body"]?.jsonPrimitive?.content.orEmpty()
         val notes = sanitizeReleaseNotes(rawNotes, tag)

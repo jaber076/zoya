@@ -4,10 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
 import kotlinx.coroutines.CoroutineScope
@@ -19,9 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -31,10 +27,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -104,24 +96,22 @@ object ZoyaVoices {
 }
 
 /**
- * Gemini Live Native-Audio preview player and API key validator.
- * Uses exclusively Gemini Live BidiGenerateContent native 24 kHz PCM streaming (no Android TextToSpeech).
+ * Rebuilt Voice Preview & Guidance Player:
+ * Powered by [VoiceDualTtsEngine] (`gemini-2.5-flash-preview-tts` & `gemini-2.5-pro-preview-tts`)
+ * with automatic Pro -> Flash fallback, strict single-stream AudioTrack management,
+ * and API key validation.
  */
 object VoicePreviewPlayer {
-    private const val TTS_LITE_MODEL = "gemini-3.8-flash-lite-tts"
-    private const val TTS_FLAGSHIP_MODEL = "gemini-3.8-flash-tts"
-    private const val LIVE_38_MODEL = "models/gemini-3.8-live"
-    private const val PREVIEW_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private val dualTtsEngine = VoiceDualTtsEngine(httpClient = client)
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var activeSocket: WebSocket? = null
     private var activeTrack: AudioTrack? = null
     private var activeJob: Job? = null
     private var fallbackTts: android.speech.tts.TextToSpeech? = null
@@ -231,14 +221,9 @@ object VoicePreviewPlayer {
 
     private fun stopAndAdvanceSession(): Long {
         val newSession = playbackSessionId.incrementAndGet()
-        try {
-            activeJob?.cancel()
-        } catch (_: Exception) {}
+        dualTtsEngine.cancelAndAdvanceGeneration()
+        runCatching { activeJob?.cancel() }
         activeJob = null
-        try {
-            activeSocket?.close(1000, "Stopped")
-        } catch (_: Exception) {}
-        activeSocket = null
         runCatching { fallbackTts?.stop() }
         runCatching { fallbackTts?.shutdown() }
         fallbackTts = null
@@ -250,7 +235,6 @@ object VoicePreviewPlayer {
         stopAndAdvanceSession()
     }
 
-    @Suppress("UNUSED_PARAMETER")
     fun speakGuideText(
         context: Context,
         cacheKey: String,
@@ -262,6 +246,7 @@ object VoicePreviewPlayer {
         onAudioLevel: (Float) -> Unit = {},
         onFinished: () -> Unit
     ) {
+        val appCtx = context.applicationContext
         val session = stopAndAdvanceSession()
         val finished = AtomicBoolean(false)
 
@@ -279,40 +264,17 @@ object VoicePreviewPlayer {
             }
         }
 
-        val cachedPcm = synchronized(guideAudioCache) { guideAudioCache[cacheKey] }
-        if (cachedPcm != null && cachedPcm.isNotEmpty()) {
-            activeJob = playerScope.launch {
-                try {
-                    val track = createSpeechTrack()
-                    if (!setActiveTrackSafely(session, track)) return@launch
-                    mainHandler.post {
-                        if (!isStale()) onStarted()
-                    }
-                    val chunkSize = 2400
-                    var offset = 0
-                    while (offset < cachedPcm.size && !isStale()) {
-                        val len = minOf(chunkSize, cachedPcm.size - offset)
-                        if (!writePcmSafely(session, cachedPcm, offset, len)) break
-                        val level = AudioPcmUtils.computePcm16BytesLevel(cachedPcm, offset, len)
-                        mainHandler.post {
-                            if (!isStale()) onAudioLevel(level)
-                        }
-                        offset += len
-                    }
-                    delay(350L)
-                } catch (e: Exception) {
-                    Log.w("VoicePreviewPlayer", "Cached guide playback failed", e)
-                } finally {
-                    finishOnce()
-                }
-            }
-            return
-        }
+        val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val qualityMode = VoiceConfigManager.getTtsQualityMode(appCtx)
+        val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
+        val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
+        val effectiveCacheKey = "${qualityMode.key}_${selectedOption.voiceName}_$cacheKey"
 
-        fun triggerFallbackTts() {
+        fun triggerOfflineFallbackTts() {
             if (isStale()) return
             fallbackTts = AudioPcmUtils.speakOneShotTts(
-                context = context,
+                context = appCtx,
                 text = spokenText,
                 bengaliText = bengaliText,
                 englishText = englishText,
@@ -329,351 +291,100 @@ object VoicePreviewPlayer {
             )
         }
 
-        val apiKey = resolveAnyGeminiKey(context)
-        if (apiKey.isBlank()) {
-            triggerFallbackTts()
-            return
-        }
-
-        val gotAudio = AtomicBoolean(false)
-        val pcmBuffer = ByteArrayOutputStream()
-
-        val track = try {
-            createSpeechTrack()
-        } catch (e: Exception) {
-            Log.w("VoicePreviewPlayer", "AudioTrack init failed: ${e.message}")
-            triggerFallbackTts()
-            return
-        }
-        if (!setActiveTrackSafely(session, track)) return
-
-        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
-        activeJob = playerScope.launch {
-            // Fast path: Dedicated Gemini 3.8 TTS REST call (returns studio-grade 24kHz PCM16 without WebSocket overhead)
-            val restPcm = synthesizeGemini38TtsPcm(
-                apiKey = apiKey,
-                text = spokenText,
-                voiceName = selectedOption.voiceName
-            )
-            if (restPcm != null && restPcm.isNotEmpty() && !isStale()) {
-                gotAudio.set(true)
-                synchronized(guideAudioCache) { guideAudioCache[cacheKey] = restPcm }
-                mainHandler.post {
-                    if (!isStale()) onStarted()
-                }
-                val chunkSize = 2400
-                var offset = 0
-                while (offset < restPcm.size && !isStale()) {
-                    val len = minOf(chunkSize, restPcm.size - offset)
-                    if (!writePcmSafely(session, restPcm, offset, len)) break
-                    val level = AudioPcmUtils.computePcm16BytesLevel(restPcm, offset, len)
+        val cachedPcm = synchronized(guideAudioCache) { guideAudioCache[effectiveCacheKey] }
+        if (cachedPcm != null && cachedPcm.isNotEmpty()) {
+            activeJob = playerScope.launch {
+                try {
+                    val track = createSpeechTrack()
+                    if (!setActiveTrackSafely(session, track)) return@launch
                     mainHandler.post {
-                        if (!isStale()) onAudioLevel(level)
+                        if (!isStale()) onStarted()
                     }
-                    offset += len
-                }
-                delay(320L)
-                finishOnce()
-                return@launch
-            }
-
-            if (isStale()) return@launch
-            mainHandler.post {
-                if (!isStale()) {
-                    // Fallback to Gemini Live WebSocket preview (3.8 Live -> 2.5 Native Audio)
-                    openGuideSocketWithFallback(
-                        session = session,
-                        cacheKey = cacheKey,
-                        apiKey = apiKey,
-                        spokenText = spokenText,
-                        selectedOption = selectedOption,
-                        gotAudio = gotAudio,
-                        pcmBuffer = pcmBuffer,
-                        isStale = ::isStale,
-                        onStarted = onStarted,
-                        onAudioLevel = onAudioLevel,
-                        finishOnce = ::finishOnce
-                    )
+                    playPcmBuffered(session, cachedPcm, ::isStale, onAudioLevel)
+                    delay(260L)
+                } catch (e: Exception) {
+                    Log.w("VoicePreviewPlayer", "Cached preview playback failed: ${e.message}")
+                } finally {
+                    finishOnce()
                 }
             }
-
-            delay(5000L)
-            if (!gotAudio.get() && !isStale()) {
-                runCatching { activeSocket?.close(1000, "Fallback") }
-                activeSocket = null
-                mainHandler.post { triggerFallbackTts() }
-            } else {
-                delay(18000L)
-                finishOnce()
-            }
-        }
-    }
-
-    private fun synthesizeGemini38TtsPcm(
-        apiKey: String,
-        text: String,
-        voiceName: String
-    ): ByteArray? {
-        val cleanedText = text.trim()
-        if (cleanedText.isEmpty()) return null
-        val isAq = isAqApiKey(apiKey)
-        val ttsAttempts = if (isAq) {
-            listOf(
-                "gemini" to TTS_FLAGSHIP_MODEL,
-                "vertex" to TTS_FLAGSHIP_MODEL,
-                "gemini" to TTS_LITE_MODEL,
-                "vertex" to TTS_LITE_MODEL
-            )
-        } else {
-            listOf(
-                "gemini" to TTS_FLAGSHIP_MODEL,
-                "gemini" to TTS_LITE_MODEL
-            )
+            return
         }
 
-        val payload = buildJsonObject {
-            putJsonArray("contents") {
-                add(
-                    buildJsonObject {
-                        put("role", "user")
-                        putJsonArray("parts") {
-                            add(buildJsonObject { put("text", cleanedText) })
-                        }
-                    }
-                )
-            }
-            putJsonObject("generationConfig") {
-                putJsonArray("responseModalities") { add("AUDIO") }
-                putJsonObject("speechConfig") {
-                    putJsonObject("voiceConfig") {
-                        putJsonObject("prebuiltVoiceConfig") {
-                            put("voiceName", voiceName)
-                        }
-                    }
-                }
-            }
-        }.toString()
+        val apiKey = resolveAnyGeminiKey(appCtx)
+        if (!isValidGeminiKey(apiKey)) {
+            triggerOfflineFallbackTts()
+            return
+        }
 
-        for ((endpointMode, modelId) in ttsAttempts) {
+        val ttsGen = dualTtsEngine.currentGenerationId()
+        activeJob = playerScope.launch {
             try {
-                val req = AudioPcmUtils.buildGeminiRestGenerateRequest(
-                    endpointMode = endpointMode,
-                    modelId = modelId,
+                val result = dualTtsEngine.synthesizeSingleClip(
+                    context = appCtx,
                     apiKey = apiKey,
-                    jsonBody = payload
+                    spokenText = spokenText,
+                    expectedGenerationId = ttsGen,
+                    qualityMode = qualityMode,
+                    voiceOption = selectedOption,
+                    personality = personality,
+                    language = language
                 )
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val bodyStr = resp.body?.string().orEmpty()
-                    val obj = json.parseToJsonElement(bodyStr).jsonObject
-                    val parts = obj["candidates"]
-                        ?.jsonArray?.firstOrNull()
-                        ?.jsonObject?.get("content")
-                        ?.jsonObject?.get("parts")
-                        ?.jsonArray
-                        ?: return@use
-                    val out = ByteArrayOutputStream()
-                    for (partEl in parts) {
-                        val b64 = partEl.jsonObject["inlineData"]
-                            ?.jsonObject?.get("data")
-                            ?.jsonPrimitive?.content
-                        if (!b64.isNullOrEmpty()) {
-                            out.write(Base64.decode(b64, Base64.NO_WRAP))
-                        }
+
+                val pcm = result?.pcm24kBytes
+                if (pcm != null && pcm.isNotEmpty() && !isStale()) {
+                    synchronized(guideAudioCache) { guideAudioCache[effectiveCacheKey] = pcm }
+                    val track = createSpeechTrack()
+                    if (!setActiveTrackSafely(session, track)) return@launch
+                    mainHandler.post {
+                        if (!isStale()) onStarted()
                     }
-                    val bytes = out.toByteArray()
-                    if (bytes.isNotEmpty()) return bytes
+                    playPcmBuffered(session, pcm, ::isStale, onAudioLevel)
+                    delay(260L)
+                    finishOnce()
+                    return@launch
+                }
+
+                if (!isStale()) {
+                    mainHandler.post { triggerOfflineFallbackTts() }
                 }
             } catch (e: Exception) {
-                Log.w("VoicePreviewPlayer", "Gemini 3.8 TTS ($endpointMode/$modelId) skipped: ${e.message}")
+                Log.w("VoicePreviewPlayer", "Dual TTS preview error: ${e.message}")
+                if (!isStale()) {
+                    mainHandler.post { triggerOfflineFallbackTts() }
+                }
             }
         }
-        return null
     }
 
-    private fun openGuideSocketWithFallback(
+    private fun playPcmBuffered(
         session: Long,
-        cacheKey: String,
-        apiKey: String,
-        spokenText: String,
-        selectedOption: ZoyaVoiceOption,
-        gotAudio: AtomicBoolean,
-        pcmBuffer: ByteArrayOutputStream,
+        pcm: ByteArray,
         isStale: () -> Boolean,
-        onStarted: () -> Unit,
-        onAudioLevel: (Float) -> Unit,
-        finishOnce: () -> Unit
+        onAudioLevel: (Float) -> Unit
     ) {
-        val candidates = listOf(
-            "v1beta" to LIVE_38_MODEL,
-            "v1alpha" to LIVE_38_MODEL,
-            "v1beta" to PREVIEW_MODEL,
-            "v1alpha" to PREVIEW_MODEL
-        )
-
-        fun tryIndex(index: Int) {
-            if (isStale() || index !in candidates.indices) {
-                finishOnce()
-                return
+        val chunkSize = 2400
+        var offset = 0
+        while (offset < pcm.size && !isStale()) {
+            val len = minOf(chunkSize, pcm.size - offset)
+            if (!writePcmSafely(session, pcm, offset, len)) break
+            val level = AudioPcmUtils.computePcm16BytesLevel(pcm, offset, len)
+            mainHandler.post {
+                if (!isStale()) onAudioLevel(level)
             }
-            val (versionPath, modelName) = candidates[index]
-            val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
-
-            activeSocket = client.newWebSocket(request, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    if (isStale() || activeSocket !== webSocket) {
-                        runCatching { webSocket.close(1000, "Stale") }
-                        return
-                    }
-                    val setupMsg = buildJsonObject {
-                        putJsonObject("setup") {
-                            put("model", modelName)
-                            putJsonObject("generationConfig") {
-                                putJsonArray("responseModalities") { add("AUDIO") }
-                                if (!modelName.contains("3.8-live")) {
-                                    putJsonObject("thinkingConfig") {
-                                        put("thinkingBudget", 0)
-                                        put("includeThoughts", false)
-                                    }
-                                }
-                                putJsonObject("speechConfig") {
-                                    putJsonObject("voiceConfig") {
-                                        putJsonObject("prebuiltVoiceConfig") {
-                                            put("voiceName", selectedOption.voiceName)
-                                        }
-                                    }
-                                }
-                            }
-                            putJsonObject("systemInstruction") {
-                                putJsonArray("parts") {
-                                    add(
-                                        buildJsonObject {
-                                            put(
-                                                "text",
-                                                "You are Zoya. ${selectedOption.vocalStylePrompt} Read ONLY the exact user message warmly and briefly."
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    webSocket.send(setupMsg.toString())
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    handleGuideMessage(webSocket, text)
-                }
-
-                override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
-                    handleGuideMessage(webSocket, bytes.utf8())
-                }
-
-                private fun handleGuideMessage(ws: WebSocket, payload: String) {
-                    if (isStale() || activeSocket !== ws) return
-                    try {
-                        val obj = json.parseToJsonElement(payload).jsonObject
-                        if (obj.containsKey("setupComplete")) {
-                            val promptMsg = buildJsonObject {
-                                putJsonObject("clientContent") {
-                                    putJsonArray("turns") {
-                                        add(
-                                            buildJsonObject {
-                                                put("role", "user")
-                                                putJsonArray("parts") {
-                                                    add(
-                                                        buildJsonObject {
-                                                            put("text", "Say this warmly right now: $spokenText")
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    }
-                                    put("turnComplete", true)
-                                }
-                            }
-                            if (!isStale()) ws.send(promptMsg.toString())
-                        }
-
-                        val serverContent = obj["serverContent"]?.jsonObject
-                        val parts = serverContent?.get("modelTurn")?.jsonObject?.get("parts")?.jsonArray
-                        parts?.forEach { partEl ->
-                            if (isStale()) return
-                            val isThought = partEl.jsonObject["thought"]?.jsonPrimitive?.booleanOrNull == true
-                            if (!isThought) {
-                                val dataBase64 =
-                                    partEl.jsonObject["inlineData"]?.jsonObject?.get("data")?.jsonPrimitive?.content
-                                if (!dataBase64.isNullOrEmpty()) {
-                                    val raw = Base64.decode(dataBase64, Base64.NO_WRAP)
-                                    val wrote = writePcmSafely(session, raw, 0, raw.size)
-                                    if (wrote) {
-                                        if (gotAudio.compareAndSet(false, true)) {
-                                            mainHandler.post {
-                                                if (!isStale()) onStarted()
-                                            }
-                                        }
-                                        pcmBuffer.write(raw)
-                                        val level = AudioPcmUtils.computePcm16BytesLevel(raw, 0, raw.size)
-                                        mainHandler.post {
-                                            if (!isStale()) onAudioLevel(level)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        val turnComplete = serverContent?.get("turnComplete")?.jsonPrimitive?.booleanOrNull == true ||
-                            serverContent?.get("turnComplete")?.jsonPrimitive?.content == "true"
-                        if (turnComplete && !isStale()) {
-                            val fullBytes = pcmBuffer.toByteArray()
-                            if (fullBytes.isNotEmpty()) {
-                                synchronized(guideAudioCache) { guideAudioCache[cacheKey] = fullBytes }
-                            }
-                            playerScope.launch {
-                                delay(500L)
-                                finishOnce()
-                            }
-                        }
-                    } catch (e: Exception) {
-                        if (!isStale()) {
-                            Log.e("VoicePreviewPlayer", "Guide parse error", e)
-                        }
-                    }
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (isStale() || activeSocket !== webSocket) return
-                    if (!gotAudio.get() && index + 1 < candidates.size) {
-                        tryIndex(index + 1)
-                    } else {
-                        finishOnce()
-                    }
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (isStale() || activeSocket !== webSocket) return
-                    if (!gotAudio.get() && code != 1000 && index + 1 < candidates.size) {
-                        tryIndex(index + 1)
-                    } else {
-                        finishOnce()
-                    }
-                }
-            })
+            offset += len
         }
-
-        tryIndex(0)
     }
 
     private fun createSpeechTrack(): AudioTrack {
-        val sampleRate = 24000
+        val sampleRate = VoiceDualTtsEngine.OUTPUT_SAMPLE_RATE
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
         val bufferBytes = if (minBuf > 0) maxOf(minBuf * 4, 24000) else 24000
-        val builder = AudioTrack.Builder()
+        val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -689,8 +400,8 @@ object VoicePreviewPlayer {
             )
             .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
 
-        val track = builder.build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {
             runCatching { track.release() }
             throw IllegalStateException("AudioTrack failed to initialize")
@@ -724,7 +435,7 @@ object VoicePreviewPlayer {
         val sampleLine = "হ্যালো $target! আমি জোয়া, তোমার সাথে কথা বলতে পেরে খুব ভালো লাগছে!"
         speakGuideText(
             context = context,
-            cacheKey = "name_test_v2_${voiceName}_$target",
+            cacheKey = "name_test_v3_${voiceName}_$target",
             spokenText = sampleLine,
             voiceName = voiceName,
             bengaliText = sampleLine,
@@ -754,7 +465,7 @@ object VoicePreviewPlayer {
         }
         speakGuideText(
             context = context,
-            cacheKey = "voice_preview_v2_${option.voiceName}_$spokenUser",
+            cacheKey = "voice_preview_v3_${option.voiceName}_$spokenUser",
             spokenText = previewLine,
             voiceName = option.voiceName,
             bengaliText = previewLine,

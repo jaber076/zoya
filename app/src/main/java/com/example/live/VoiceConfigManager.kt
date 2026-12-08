@@ -36,9 +36,28 @@ enum class TtsSpeedPreset(
     }
 }
 
+enum class TtsQualityMode(
+    val key: String,
+    val label: String,
+    val modelId: String
+) {
+    FAST("fast", "Fast (Flash TTS)", "gemini-2.5-flash-preview-tts"),
+    PREMIUM("premium", "Premium (Pro TTS)", "gemini-2.5-pro-preview-tts");
+
+    companion object {
+        const val FAST_MODEL_ID = "gemini-2.5-flash-preview-tts"
+        const val PREMIUM_MODEL_ID = "gemini-2.5-pro-preview-tts"
+
+        fun fromKey(key: String?): TtsQualityMode {
+            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: FAST
+        }
+    }
+}
+
 /**
- * Centralizes user name phonetic pronunciation overrides for TTS & Gemini Live audio,
- * plus active-listening patience, speech rate, and anti-interruption shield settings.
+ * Centralizes user name phonetic pronunciation overrides for TTS & Zoya Voice Engine,
+ * plus active-listening patience, speech rate, TTS quality engine (Flash vs Pro), and
+ * anti-interruption shield settings.
  */
 object VoiceConfigManager {
     private const val PREFS_NAME = "ZoyaPrefs"
@@ -48,6 +67,7 @@ object VoiceConfigManager {
     const val KEY_LISTENING_PATIENCE = "zoya_listening_patience"
     const val KEY_ANTI_INTERRUPT_SHIELD = "zoya_anti_interrupt_shield"
     const val KEY_TTS_SPEED_PRESET = "zoya_tts_speed_preset"
+    const val KEY_TTS_QUALITY_MODE = "zoya_tts_quality_mode"
 
     private val asciiWordPattern = Regex("^[A-Za-z0-9_ ]+$")
 
@@ -165,5 +185,20 @@ object VoiceConfigManager {
 
     fun getTtsRateMultiplier(context: Context): Float {
         return getTtsSpeedPreset(context).rateMultiplier
+    }
+
+    fun getTtsQualityMode(context: Context): TtsQualityMode {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TTS_QUALITY_MODE, TtsQualityMode.FAST.key)
+        return TtsQualityMode.fromKey(raw)
+    }
+
+    fun setTtsQualityMode(context: Context, mode: TtsQualityMode) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TTS_QUALITY_MODE, mode.key)
+            .apply()
     }
 }
