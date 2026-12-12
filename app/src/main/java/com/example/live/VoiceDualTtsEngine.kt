@@ -3,8 +3,10 @@ package com.example.live
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -16,6 +18,9 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -24,6 +29,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 data class TtsSynthesisResult(
     val pcm24kBytes: ByteArray,
@@ -58,10 +64,11 @@ data class TtsHttpResponse(
  * Guarantees:
  * 1. User-selectable quality (`TtsQualityMode.FAST` vs `TtsQualityMode.PREMIUM`).
  * 2. Automatic sequential fallback from Pro TTS -> Flash TTS if Pro fails (quota, 4xx/5xx,
- *    timeout, network failure, or empty audio).
+ *    timeout, network failure, or empty audio), plus Bidi Live WebSocket audio fallback when
+ *    REST TTS endpoints are restricted.
  * 3. Mutual exclusion (`synthesisMutex` + `activeConcurrentOutputs` guard + `generationId`) so
  *    both TTS engines NEVER run or emit audio simultaneously.
- * 4. Instant cancellation via `cancelAndAdvanceGeneration()` cancelling active HTTP calls and
+ * 4. Instant cancellation via `cancelAndAdvanceGeneration()` cancelling active HTTP/WS calls and
  *    gating any late PCM emission so user interruption stops audio immediately.
  * 5. Consistent female voice identity (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Despina`), style,
  *    and Bangla/Banglish/English pronunciation across both models.
@@ -75,6 +82,18 @@ class VoiceDualTtsEngine(
         const val OUTPUT_SAMPLE_RATE = 24000
         const val MODEL_FAST_TTS = TtsQualityMode.FAST_MODEL_ID
         const val MODEL_PREMIUM_TTS = TtsQualityMode.PREMIUM_MODEL_ID
+
+        @Volatile
+        private var cachedEndpointKey: String = ""
+
+        @Volatile
+        private var cachedEndpointMode: String = ""
+
+        @Volatile
+        private var cachedWsKey: String = ""
+
+        @Volatile
+        private var cachedWsCandidateIdx: Int = 0
 
         private val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -90,36 +109,7 @@ class VoiceDualTtsEngine(
          * Cleans Markdown, bracketed stage directions, links, and emojis so speech sounds natural
          * in Bangla, Banglish, and English without robotic artifact pronunciation.
          */
-        fun sanitizeTextForSpeech(rawText: String): String {
-            var s = rawText
-                .replace(Regex("```[\\s\\S]*?```"), " ")
-                .replace(Regex("`([^`]*)`"), "$1")
-                .replace(Regex("\\[[^\\]]{1,48}]"), " ")
-                .replace(Regex("\\*\\*([^*]*)\\*\\*"), "$1")
-                .replace(Regex("\\*([^*]*)\\*"), "$1")
-                .replace(Regex("(^|\\s)#{1,6}\\s*"), "$1")
-                .replace(Regex("https?://([^/\\s]+)\\S*"), "$1")
-                .replace(Regex("[•▪◦]"), ", ")
-                .replace(Regex("[*_~<>|]"), " ")
-            // Remove standalone surrogate-pair emojis so TTS never speaks emoji descriptions
-            val sb = StringBuilder(s.length)
-            var i = 0
-            while (i < s.length) {
-                val cp = s.codePointAt(i)
-                val charCount = Character.charCount(cp)
-                val isEmojiBlock = cp in 0x1F300..0x1FAFF || cp in 0x2600..0x27BF
-                if (!isEmojiBlock) {
-                    sb.appendCodePoint(cp)
-                } else {
-                    sb.append(' ')
-                }
-                i += charCount
-            }
-            s = sb.toString()
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            return s
-        }
+        fun sanitizeTextForSpeech(rawText: String): String = AudioPcmUtils.sanitizeTextForSpeech(rawText)
 
         fun stripWavHeaderAndNormalizeTo24kPcm(rawBytes: ByteArray, mimeType: String): ByteArray {
             if (rawBytes.size < 4) return ByteArray(0)
@@ -212,6 +202,7 @@ class VoiceDualTtsEngine(
     private val synthesisMutex = Mutex()
     private val generationCounter = AtomicLong(0L)
     private val activeCallRef = AtomicReference<Call?>(null)
+    private val activeWebSocketRef = AtomicReference<WebSocket?>(null)
     private val activeEngineModelRef = AtomicReference<String?>(null)
     private val concurrentEmitGuard = AtomicInteger(0)
 
@@ -227,6 +218,9 @@ class VoiceDualTtsEngine(
         val nextGen = generationCounter.incrementAndGet()
         activeCallRef.getAndSet(null)?.let { call ->
             runCatching { call.cancel() }
+        }
+        activeWebSocketRef.getAndSet(null)?.let { ws ->
+            runCatching { ws.cancel() }
         }
         activeEngineModelRef.set(null)
         return nextGen
@@ -428,7 +422,7 @@ class VoiceDualTtsEngine(
         }
     }
 
-    private fun synthesizeLockedInternal(
+    private suspend fun synthesizeLockedInternal(
         apiKey: String,
         promptedText: String,
         voiceName: String,
@@ -437,7 +431,11 @@ class VoiceDualTtsEngine(
     ): TtsSynthesisResult? {
         val models = resolveEngineSequence(qualityMode)
         val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
-        val endpointOrder = if (isAq) listOf("gemini", "vertex") else listOf("gemini")
+        val endpointOrder = when {
+            !isAq -> listOf("gemini")
+            cachedEndpointKey == apiKey && cachedEndpointMode == "vertex" -> listOf("vertex", "gemini")
+            else -> listOf("gemini", "vertex")
+        }
         val payload = buildTtsRequestPayload(promptedText, voiceName)
 
         for ((modelIdx, modelId) in models.withIndex()) {
@@ -461,7 +459,6 @@ class VoiceDualTtsEngine(
                         "TTS $modelId ($endpointMode) failed HTTP ${response.code}: ${response.errorMessage ?: response.body.take(140)}"
                     )
                     if (response.code == 401 || response.code == 403) {
-                        // Try next endpoint if AQ, otherwise move to fallback model (e.g., Pro tier restriction -> Flash)
                         continue
                     }
                     if (!isAq) break else continue
@@ -469,6 +466,8 @@ class VoiceDualTtsEngine(
 
                 val pcm = extractNormalizedPcm24k(response.body)
                 if (pcm.isNotEmpty()) {
+                    cachedEndpointKey = apiKey
+                    cachedEndpointMode = endpointMode
                     val fellBack = qualityMode == TtsQualityMode.PREMIUM && modelIdx > 0
                     if (fellBack) {
                         Log.i(TAG, "Premium Pro TTS unavailable; automatically fell back to $modelId")
@@ -482,6 +481,176 @@ class VoiceDualTtsEngine(
                 } else {
                     Log.w(TAG, "TTS $modelId ($endpointMode) returned empty audio")
                 }
+            }
+        }
+
+        // Only try Bidi Live WebSocket audio fallback when executing against real Gemini network (executor == null)
+        if (executor == null && generationCounter.get() == expectedGenerationId) {
+            return synthesizeViaLiveWebSocketFallback(
+                apiKey = apiKey,
+                promptedText = promptedText,
+                voiceName = voiceName,
+                qualityMode = qualityMode,
+                expectedGenerationId = expectedGenerationId
+            )
+        }
+        return null
+    }
+
+    private suspend fun synthesizeViaLiveWebSocketFallback(
+        apiKey: String,
+        promptedText: String,
+        voiceName: String,
+        qualityMode: TtsQualityMode,
+        expectedGenerationId: Long
+    ): TtsSynthesisResult? {
+        val candidates = listOf(
+            "v1beta" to "models/gemini-2.5-flash-native-audio-preview-09-2025",
+            "v1alpha" to "models/gemini-2.5-flash-native-audio-preview-09-2025",
+            "v1beta" to "models/gemini-3.1-flash-live-preview",
+            "v1beta" to "models/gemini-3.8-live"
+        )
+        val orderedIndices = buildList {
+            if (cachedWsKey == apiKey && cachedWsCandidateIdx in candidates.indices) {
+                add(cachedWsCandidateIdx)
+            }
+            for (idx in candidates.indices) {
+                if (idx !in this) add(idx)
+            }
+        }
+
+        val cleanText = promptedText.substringAfter(": ").trim().ifEmpty { promptedText }
+        val systemReadAloud = "You are a voice synthesizer for Zoya. Read the user's exact text aloud verbatim with natural warm female intonation and zero extra commentary, greetings, or changes."
+
+        for (idx in orderedIndices) {
+            if (generationCounter.get() != expectedGenerationId) return null
+            val (versionPath, modelName) = candidates[idx]
+            val pcmBytes = withTimeoutOrNull(9_000L) {
+                kotlinx.coroutines.suspendCancellableCoroutine<ByteArray> { cont ->
+                    val out = ByteArrayOutputStream()
+                    val req = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
+                    val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                            if (generationCounter.get() != expectedGenerationId) {
+                                runCatching { webSocket.cancel() }
+                                if (cont.isActive) cont.resume(ByteArray(0))
+                                return
+                            }
+                            val setup = buildJsonObject {
+                                putJsonObject("setup") {
+                                    put("model", modelName)
+                                    putJsonObject("generationConfig") {
+                                        putJsonArray("responseModalities") { add("AUDIO") }
+                                        put("temperature", 0.35)
+                                        putJsonObject("speechConfig") {
+                                            putJsonObject("voiceConfig") {
+                                                putJsonObject("prebuiltVoiceConfig") {
+                                                    put("voiceName", voiceName)
+                                                }
+                                            }
+                                        }
+                                        if (!modelName.contains("3.8-live")) {
+                                            putJsonObject("thinkingConfig") {
+                                                put("thinkingBudget", 0)
+                                            }
+                                        }
+                                    }
+                                    putJsonObject("systemInstruction") {
+                                        putJsonArray("parts") {
+                                            add(buildJsonObject { put("text", systemReadAloud) })
+                                        }
+                                    }
+                                }
+                            }
+                            webSocket.send(setup.toString())
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            handleWsMessage(webSocket, text)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                            handleWsMessage(webSocket, bytes.utf8())
+                        }
+
+                        private fun handleWsMessage(webSocket: WebSocket, raw: String) {
+                            if (generationCounter.get() != expectedGenerationId) {
+                                runCatching { webSocket.cancel() }
+                                if (cont.isActive) cont.resume(ByteArray(0))
+                                return
+                            }
+                            runCatching {
+                                val obj = json.parseToJsonElement(raw).jsonObject
+                                if (obj.containsKey("setupComplete")) {
+                                    val turn = buildJsonObject {
+                                        putJsonObject("clientContent") {
+                                            putJsonArray("turns") {
+                                                add(buildJsonObject {
+                                                    put("role", "user")
+                                                    putJsonArray("parts") {
+                                                        add(buildJsonObject {
+                                                            put("text", "Speak this exact line naturally: $cleanText")
+                                                        })
+                                                    }
+                                                })
+                                            }
+                                            put("turnComplete", true)
+                                        }
+                                    }
+                                    webSocket.send(turn.toString())
+                                    return
+                                }
+                                val serverContent = obj["serverContent"]?.jsonObject
+                                serverContent?.get("modelTurn")?.jsonObject
+                                    ?.get("parts")?.jsonArray
+                                    ?.forEach { partEl ->
+                                        val inline = partEl.jsonObject["inlineData"]?.jsonObject ?: return@forEach
+                                        val mime = inline["mimeType"]?.jsonPrimitive?.content.orEmpty()
+                                        val b64 = inline["data"]?.jsonPrimitive?.content.orEmpty()
+                                        if (b64.isNotEmpty()) {
+                                            val decoded = Base64.decode(b64, Base64.DEFAULT)
+                                            val pcm = stripWavHeaderAndNormalizeTo24kPcm(decoded, mime)
+                                            if (pcm.isNotEmpty()) out.write(pcm)
+                                        }
+                                    }
+                                val turnDone = serverContent?.get("turnComplete")?.jsonPrimitive?.content == "true"
+                                if (turnDone) {
+                                    runCatching { webSocket.close(1000, "TTS done") }
+                                    if (cont.isActive) cont.resume(out.toByteArray())
+                                }
+                            }
+                        }
+
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                            Log.w(TAG, "Live WS TTS failure ($versionPath/$modelName): ${t.message}")
+                            if (cont.isActive) cont.resume(out.toByteArray())
+                        }
+
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            if (cont.isActive) cont.resume(out.toByteArray())
+                        }
+                    })
+                    activeWebSocketRef.set(ws)
+                    cont.invokeOnCancellation {
+                        activeWebSocketRef.compareAndSet(ws, null)
+                        runCatching { ws.cancel() }
+                    }
+                }
+            } ?: ByteArray(0)
+            activeWebSocketRef.set(null)
+
+            if (generationCounter.get() != expectedGenerationId) return null
+            if (pcmBytes.isNotEmpty()) {
+                cachedWsKey = apiKey
+                cachedWsCandidateIdx = idx
+                val shortModel = modelName.removePrefix("models/")
+                Log.i(TAG, "Live WS TTS succeeded via $shortModel ($versionPath)")
+                return TtsSynthesisResult(
+                    pcm24kBytes = pcmBytes,
+                    modelUsed = shortModel,
+                    usedFallbackToFlash = true,
+                    requestedQuality = qualityMode
+                )
             }
         }
         return null

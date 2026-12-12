@@ -6,13 +6,14 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import android.speech.tts.TextToSpeech
 import com.example.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -31,6 +32,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.sin
 
 data class ZoyaVoiceOption(
     val label: String,
@@ -38,7 +40,9 @@ data class ZoyaVoiceOption(
     val subtitle: String,
     val badge: String,
     val vocalStylePrompt: String,
-    val previewLine: String
+    val previewLine: String,
+    val devicePitch: Float = 1.04f,
+    val deviceRateFactor: Float = 1.00f
 )
 
 object ZoyaVoices {
@@ -46,18 +50,22 @@ object ZoyaVoices {
         ZoyaVoiceOption(
             label = "Mishti & Natural (Aoede)",
             voiceName = "Aoede",
-            subtitle = " মিষ্টি, ন্যাচারাল ও এক্সপ্রেসিভ বাংলা-ইংলিশ কণ্ঠ",
+            subtitle = "মিষ্টি, ন্যাচারাল ও এক্সপ্রেসিভ বাংলা-ইংলিশ কণ্ঠ",
             badge = "BEST • DEFAULT",
             vocalStylePrompt = "Speak with a sweet, melodic, natural and warmly expressive female tone.",
-            previewLine = "হ্যালো! আমি জোয়া। আমার মিষ্টি কণ্ঠে তোমার সাথে কথা বলতে খুব ভালো লাগছে!"
+            previewLine = "হ্যালো! আমি জোয়া। আমার মিষ্টি কণ্ঠে তোমার সাথে কথা বলতে খুব ভালো লাগছে!",
+            devicePitch = 1.05f,
+            deviceRateFactor = 1.00f
         ),
         ZoyaVoiceOption(
             label = "Sporshto & Crystal (Kore)",
             voiceName = "Kore",
-            subtitle = "একদম স্পষ্ট, ফাস্ট ও ক্রিস্টাল-ক্লিয়ার HD ভয়েস",
+            subtitle = "একদম স্পষ্ট, ফাস্ট ও ক্রিস্টাল-ক্লিয়ার কণ্ঠ",
             badge = "ULTRA CLEAR",
-            vocalStylePrompt = "Speak with crystal-clear articulation, confident warmth, and crisp studio clarity.",
-            previewLine = "হাই! আমি জোয়া। তুমি যা বলবে আমি সাথে সাথে একদম পরিষ্কারভাবে শুনে কাজ করব।"
+            vocalStylePrompt = "Speak with crystal-clear articulation, confident warmth, and crisp clarity.",
+            previewLine = "হাই! আমি জোয়া। তুমি যা বলবে আমি সাথে সাথে একদম পরিষ্কারভাবে শুনে কাজ করব।",
+            devicePitch = 1.00f,
+            deviceRateFactor = 1.03f
         ),
         ZoyaVoiceOption(
             label = "Komal & Romantic (Leda)",
@@ -65,23 +73,29 @@ object ZoyaVoices {
             subtitle = "কোমল, রোমান্টিক ও মায়াবী মিষ্টি কণ্ঠস্বর",
             badge = "SWEETEST",
             vocalStylePrompt = "Speak with a soft, gentle, affectionate, romantic and soothing voice.",
-            previewLine = "শোনো না, আমি জোয়া... সবসময় তোমার পাশে আছি, বলো আজ তোমার মন কেমন?"
+            previewLine = "শোনো না, আমি জোয়া... সবসময় তোমার পাশে আছি, বলো আজ তোমার মন কেমন?",
+            devicePitch = 1.07f,
+            deviceRateFactor = 0.96f
         ),
         ZoyaVoiceOption(
             label = "Chamakdaar & Lively (Zephyr)",
             voiceName = "Zephyr",
             subtitle = "প্রাণবন্ত, হাসিখুশি ও চমৎকার এনার্জেটিক কণ্ঠ",
-            badge = "LIVELY HD",
+            badge = "LIVELY",
             vocalStylePrompt = "Speak with a bright, cheerful, smiling, upbeat and lively friendly energy.",
-            previewLine = "হে! আমি জোয়া, তোমার বেস্ট ফ্রেন্ড! বলো আজ আমরা কী মজার কাজ করব?"
+            previewLine = "হে! আমি জোয়া, তোমার বেস্ট ফ্রেন্ড! বলো আজ আমরা কী মজার কাজ করব?",
+            devicePitch = 1.09f,
+            deviceRateFactor = 1.04f
         ),
         ZoyaVoiceOption(
             label = "Mulaayam & Silky (Despina)",
             voiceName = "Despina",
-            subtitle = "মসৃণ, শান্ত ও আরামদায়ক ভেলভেট HD ভয়েস",
-            badge = "SILKY HD",
-            vocalStylePrompt = "Speak with a silky-smooth, calm, velvety and deeply comforting studio voice.",
-            previewLine = "হ্যালো, আমি জোয়া। শান্ত আর মিষ্টি কণ্ঠে তোমার সব কথা শুনতে আমি তৈরি আছি।"
+            subtitle = "মসৃণ, শান্ত ও আরামদায়ক সফট কণ্ঠ",
+            badge = "SILKY",
+            vocalStylePrompt = "Speak with a silky-smooth, calm, velvety and deeply comforting voice.",
+            previewLine = "হ্যালো, আমি জোয়া। শান্ত আর মিষ্টি কণ্ঠে তোমার সব কথা শুনতে আমি তৈরি আছি।",
+            devicePitch = 0.98f,
+            deviceRateFactor = 0.97f
         )
     )
 
@@ -96,10 +110,10 @@ object ZoyaVoices {
 }
 
 /**
- * Rebuilt Voice Preview & Guidance Player:
- * Powered by [VoiceDualTtsEngine] (`gemini-2.5-flash-preview-tts` & `gemini-2.5-pro-preview-tts`)
- * with automatic Pro -> Flash fallback, strict single-stream AudioTrack management,
- * and API key validation.
+ * Voice Preview & Guidance Player + Gemini API Key Utilities:
+ * Uses Natural HD Gemini Voice (`VoiceDualTtsEngine`) when enabled & online,
+ * with seamless fallback to local Android [TextToSpeech], instant cancellation,
+ * and smooth visual pulse / waveform callbacks.
  */
 object VoicePreviewPlayer {
     private val json = Json { ignoreUnknownKeys = true }
@@ -108,21 +122,15 @@ object VoicePreviewPlayer {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private val dualTtsEngine = VoiceDualTtsEngine(httpClient = client)
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val dualTtsEngine = VoiceDualTtsEngine()
 
+    private var pulseJob: Job? = null
+    private var previewJob: Job? = null
     private var activeTrack: AudioTrack? = null
-    private var activeJob: Job? = null
-    private var fallbackTts: android.speech.tts.TextToSpeech? = null
-    private var warmupTts: android.speech.tts.TextToSpeech? = null
-
-    private val guideAudioCache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean {
-            return size > 12
-        }
-    }
-    private val trackLock = Any()
+    private var activeTts: TextToSpeech? = null
+    private var warmupTts: TextToSpeech? = null
     private val playbackSessionId = AtomicLong(0L)
 
     fun sanitizeApiKey(raw: String): String {
@@ -165,69 +173,31 @@ object VoicePreviewPlayer {
         if (warmupTts != null) return
         val appCtx = context.applicationContext
         runCatching {
-            warmupTts = android.speech.tts.TextToSpeech(appCtx) { status ->
-                if (status != android.speech.tts.TextToSpeech.SUCCESS) {
-                    runCatching { warmupTts?.shutdown() }
+            warmupTts = AudioPcmUtils.createPreferredTextToSpeech(appCtx) { tts, ok ->
+                if (ok && tts != null) {
+                    warmupTts = tts
+                } else {
                     warmupTts = null
                 }
             }
         }
     }
 
-    private fun releaseActiveTrackSafely() {
-        synchronized(trackLock) {
-            val track = activeTrack
-            activeTrack = null
-            if (track != null) {
-                runCatching {
-                    if (track.state == AudioTrack.STATE_INITIALIZED &&
-                        track.playState == AudioTrack.PLAYSTATE_PLAYING
-                    ) {
-                        track.pause()
-                        track.flush()
-                        track.stop()
-                    }
-                }
-                runCatching { track.release() }
-            }
-        }
-    }
-
-    private fun setActiveTrackSafely(expectedSession: Long, track: AudioTrack): Boolean {
-        synchronized(trackLock) {
-            if (playbackSessionId.get() != expectedSession) {
-                runCatching { track.release() }
-                return false
-            }
-            releaseActiveTrackSafely()
-            activeTrack = track
-            return true
-        }
-    }
-
-    private fun writePcmSafely(expectedSession: Long, data: ByteArray, offset: Int, length: Int): Boolean {
-        synchronized(trackLock) {
-            if (playbackSessionId.get() != expectedSession) return false
-            val track = activeTrack ?: return false
-            if (track.state != AudioTrack.STATE_INITIALIZED) return false
-            return runCatching {
-                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    track.play()
-                }
-                track.write(data, offset, length) >= 0
-            }.getOrDefault(false)
-        }
-    }
-
     private fun stopAndAdvanceSession(): Long {
         val newSession = playbackSessionId.incrementAndGet()
         dualTtsEngine.cancelAndAdvanceGeneration()
-        runCatching { activeJob?.cancel() }
-        activeJob = null
-        runCatching { fallbackTts?.stop() }
-        runCatching { fallbackTts?.shutdown() }
-        fallbackTts = null
-        releaseActiveTrackSafely()
+        runCatching { previewJob?.cancel() }
+        previewJob = null
+        runCatching { pulseJob?.cancel() }
+        pulseJob = null
+        runCatching { activeTrack?.pause() }
+        runCatching { activeTrack?.flush() }
+        runCatching { activeTrack?.stop() }
+        runCatching { activeTrack?.release() }
+        activeTrack = null
+        runCatching { activeTts?.stop() }
+        runCatching { activeTts?.shutdown() }
+        activeTts = null
         return newSession
     }
 
@@ -249,13 +219,20 @@ object VoicePreviewPlayer {
         val appCtx = context.applicationContext
         val session = stopAndAdvanceSession()
         val finished = AtomicBoolean(false)
+        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
 
         fun isStale(): Boolean = finished.get() || playbackSessionId.get() != session
 
         fun finishOnce() {
             if (finished.compareAndSet(false, true)) {
+                runCatching { pulseJob?.cancel() }
+                pulseJob = null
                 if (playbackSessionId.get() == session) {
-                    stopAndAdvanceSession()
+                    runCatching { activeTrack?.pause() }
+                    runCatching { activeTrack?.flush() }
+                    runCatching { activeTrack?.release() }
+                    activeTrack = null
+                    activeTts = null
                 }
                 mainHandler.post {
                     onAudioLevel(0f)
@@ -264,24 +241,38 @@ object VoicePreviewPlayer {
             }
         }
 
-        val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-        val qualityMode = VoiceConfigManager.getTtsQualityMode(appCtx)
-        val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
-        val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
-        val effectiveCacheKey = "${qualityMode.key}_${selectedOption.voiceName}_$cacheKey"
-
-        fun triggerOfflineFallbackTts() {
+        fun launchOfflineFallback() {
             if (isStale()) return
-            fallbackTts = AudioPcmUtils.speakOneShotTts(
+            AudioPcmUtils.speakOneShotTts(
                 context = appCtx,
                 text = spokenText,
                 bengaliText = bengaliText,
                 englishText = englishText,
+                voiceName = selectedOption.voiceName,
+                onTtsCreated = { created ->
+                    if (playbackSessionId.get() == session) {
+                        activeTts = created
+                    } else {
+                        runCatching { created.stop() }
+                        runCatching { created.shutdown() }
+                    }
+                },
                 onStarted = {
                     if (!isStale()) {
                         mainHandler.post {
                             if (!isStale()) onStarted()
+                        }
+                        pulseJob?.cancel()
+                        pulseJob = playerScope.launch {
+                            var step = 0
+                            while (isActive && !isStale()) {
+                                val level = (0.34f + 0.24f * sin(step * 0.65)).toFloat().coerceIn(0.15f, 0.72f)
+                                mainHandler.post {
+                                    if (!isStale()) onAudioLevel(level)
+                                }
+                                step++
+                                delay(75L)
+                            }
                         }
                     }
                 },
@@ -291,122 +282,109 @@ object VoicePreviewPlayer {
             )
         }
 
-        val cachedPcm = synchronized(guideAudioCache) { guideAudioCache[effectiveCacheKey] }
-        if (cachedPcm != null && cachedPcm.isNotEmpty()) {
-            activeJob = playerScope.launch {
-                try {
-                    val track = createSpeechTrack()
-                    if (!setActiveTrackSafely(session, track)) return@launch
-                    mainHandler.post {
-                        if (!isStale()) onStarted()
+        val voiceSource = VoiceConfigManager.getVoiceSourceMode(appCtx)
+        val apiKey = resolveApiKey(appCtx)
+        if (voiceSource == VoiceSourceMode.NATURAL_HD && isValidGeminiKey(apiKey)) {
+            val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+            val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
+            val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+            val textToSpeak = when (language) {
+                ZoyaLanguage.ENGLISH -> englishText?.takeIf { it.isNotBlank() } ?: spokenText
+                ZoyaLanguage.BANGLA, ZoyaLanguage.BANGLISH -> bengaliText?.takeIf { it.isNotBlank() } ?: spokenText
+                ZoyaLanguage.HINDI -> spokenText
+            }
+            val genId = dualTtsEngine.currentGenerationId()
+            previewJob = playerScope.launch {
+                val res = runCatching {
+                    dualTtsEngine.synthesizeSingleClip(
+                        context = appCtx,
+                        apiKey = apiKey,
+                        spokenText = textToSpeak,
+                        expectedGenerationId = genId,
+                        qualityMode = VoiceConfigManager.getTtsQualityMode(appCtx),
+                        voiceOption = selectedOption,
+                        personality = personality,
+                        language = language
+                    )
+                }.getOrNull()
+
+                if (isStale()) return@launch
+                if (res != null && res.pcm24kBytes.isNotEmpty()) {
+                    mainHandler.post { if (!isStale()) onStarted() }
+                    val played = playPcm24kWithMeter(res.pcm24kBytes, onAudioLevel, ::isStale)
+                    if (played || isStale()) {
+                        finishOnce()
+                        return@launch
                     }
-                    playPcmBuffered(session, cachedPcm, ::isStale, onAudioLevel)
-                    delay(260L)
-                } catch (e: Exception) {
-                    Log.w("VoicePreviewPlayer", "Cached preview playback failed: ${e.message}")
-                } finally {
-                    finishOnce()
+                }
+                if (!isStale()) {
+                    launchOfflineFallback()
                 }
             }
-            return
+        } else {
+            launchOfflineFallback()
         }
+    }
 
-        val apiKey = resolveAnyGeminiKey(appCtx)
-        if (!isValidGeminiKey(apiKey)) {
-            triggerOfflineFallbackTts()
-            return
-        }
-
-        val ttsGen = dualTtsEngine.currentGenerationId()
-        activeJob = playerScope.launch {
-            try {
-                val result = dualTtsEngine.synthesizeSingleClip(
-                    context = appCtx,
-                    apiKey = apiKey,
-                    spokenText = spokenText,
-                    expectedGenerationId = ttsGen,
-                    qualityMode = qualityMode,
-                    voiceOption = selectedOption,
-                    personality = personality,
-                    language = language
+    private fun playPcm24kWithMeter(
+        pcmBytes: ByteArray,
+        onAudioLevel: (Float) -> Unit,
+        isStale: () -> Boolean
+    ): Boolean {
+        return runCatching {
+            val sampleRate = VoiceDualTtsEngine.OUTPUT_SAMPLE_RATE
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 9600) else 9600
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
                 )
-
-                val pcm = result?.pcm24kBytes
-                if (pcm != null && pcm.isNotEmpty() && !isStale()) {
-                    synchronized(guideAudioCache) { guideAudioCache[effectiveCacheKey] = pcm }
-                    val track = createSpeechTrack()
-                    if (!setActiveTrackSafely(session, track)) return@launch
-                    mainHandler.post {
-                        if (!isStale()) onStarted()
-                    }
-                    playPcmBuffered(session, pcm, ::isStale, onAudioLevel)
-                    delay(260L)
-                    finishOnce()
-                    return@launch
-                }
-
-                if (!isStale()) {
-                    mainHandler.post { triggerOfflineFallbackTts() }
-                }
-            } catch (e: Exception) {
-                Log.w("VoicePreviewPlayer", "Dual TTS preview error: ${e.message}")
-                if (!isStale()) {
-                    mainHandler.post { triggerOfflineFallbackTts() }
-                }
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufSize)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                runCatching { track.release() }
+                return false
             }
-        }
-    }
+            activeTrack = track
+            track.setVolume(1.0f)
+            track.play()
 
-    private fun playPcmBuffered(
-        session: Long,
-        pcm: ByteArray,
-        isStale: () -> Boolean,
-        onAudioLevel: (Float) -> Unit
-    ) {
-        val chunkSize = 2400
-        var offset = 0
-        while (offset < pcm.size && !isStale()) {
-            val len = minOf(chunkSize, pcm.size - offset)
-            if (!writePcmSafely(session, pcm, offset, len)) break
-            val level = AudioPcmUtils.computePcm16BytesLevel(pcm, offset, len)
-            mainHandler.post {
-                if (!isStale()) onAudioLevel(level)
+            val chunkSize = 2400
+            var offset = 0
+            while (offset < pcmBytes.size && !isStale()) {
+                val len = minOf(chunkSize, pcmBytes.size - offset)
+                val level = AudioPcmUtils.computePcm16BytesLevel(pcmBytes, offset, len)
+                mainHandler.post { if (!isStale()) onAudioLevel(level) }
+                val written = track.write(pcmBytes, offset, len, AudioTrack.WRITE_BLOCKING)
+                if (written <= 0) break
+                offset += written
             }
-            offset += len
-        }
-    }
-
-    private fun createSpeechTrack(): AudioTrack {
-        val sampleRate = VoiceDualTtsEngine.OUTPUT_SAMPLE_RATE
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        val bufferBytes = if (minBuf > 0) maxOf(minBuf * 4, 24000) else 24000
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(bufferBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-
-        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            if (!isStale()) {
+                val tailMs = ((pcmBytes.size.toLong() * 1000L) / (sampleRate * 2)).coerceIn(80L, 450L)
+                Thread.sleep(minOf(tailMs, 180L))
+            }
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
             runCatching { track.release() }
-            throw IllegalStateException("AudioTrack failed to initialize")
-        }
-        return track
+            if (activeTrack === track) activeTrack = null
+            true
+        }.getOrDefault(false)
     }
 
     fun testNamePronunciation(
@@ -422,23 +400,20 @@ object VoicePreviewPlayer {
             onError("Pehle apna naam ya phonetic spelling likho.")
             return
         }
-        val apiKey = resolveApiKey(context)
-        if (!isValidGeminiKey(apiKey)) {
-            onError("Pehle Personal me valid Gemini API key ('AIza...' ya 'AQ.') save karo.")
-            return
-        }
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val voiceName = ZoyaVoices.normalizeVoiceName(
             prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
                 ?: prefs.getString("selected_voice", "Aoede")
         )
-        val sampleLine = "হ্যালো $target! আমি জোয়া, তোমার সাথে কথা বলতে পেরে খুব ভালো লাগছে!"
+        val banglaLine = "হ্যালো $target! আমি জোয়া, তোমার সাথে কথা বলতে পেরে খুব ভালো লাগছে!"
+        val englishLine = "Hello $target! I am Zoya, nice talking to you!"
         speakGuideText(
             context = context,
-            cacheKey = "name_test_v3_${voiceName}_$target",
-            spokenText = sampleLine,
+            cacheKey = "name_test_local_${voiceName}_$target",
+            spokenText = banglaLine,
             voiceName = voiceName,
-            bengaliText = sampleLine,
+            bengaliText = banglaLine,
+            englishText = englishLine,
             onStarted = onStarted,
             onFinished = onFinished
         )
@@ -451,24 +426,25 @@ object VoicePreviewPlayer {
         onFinished: () -> Unit,
         onError: (String) -> Unit
     ) {
-        val apiKey = resolveApiKey(context)
-        if (!isValidGeminiKey(apiKey)) {
-            onError("Pehle Personal me valid Gemini API key ('AIza...' ya 'AQ.') save karo.")
-            return
-        }
         val option = ZoyaVoices.findByVoiceName(voiceName)
         val spokenUser = VoiceConfigManager.getSpokenUserName(context)
-        val previewLine = if (spokenUser.isNotEmpty()) {
+        val previewBangla = if (spokenUser.isNotEmpty()) {
             "হাই $spokenUser! ${option.previewLine}"
         } else {
             option.previewLine
         }
+        val previewEnglish = if (spokenUser.isNotEmpty()) {
+            "Hi $spokenUser! I am Zoya speaking with the ${option.voiceName} voice preset."
+        } else {
+            "Hi! I am Zoya speaking with the ${option.voiceName} voice preset."
+        }
         speakGuideText(
             context = context,
-            cacheKey = "voice_preview_v3_${option.voiceName}_$spokenUser",
-            spokenText = previewLine,
+            cacheKey = "voice_preview_local_${option.voiceName}_$spokenUser",
+            spokenText = previewBangla,
             voiceName = option.voiceName,
-            bengaliText = previewLine,
+            bengaliText = previewBangla,
+            englishText = previewEnglish,
             onStarted = onStarted,
             onFinished = onFinished
         )

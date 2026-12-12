@@ -45,16 +45,20 @@ import com.example.screenshare.ZoyaScreenShareManager
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.math.ln
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -83,6 +87,8 @@ class ZoyaForegroundService : Service() {
 
     private var micThread: Thread? = null
     private var playbackThread: Thread? = null
+    @Volatile
+    private var speakingOrbJob: Job? = null
 
     lateinit var liveSessionManager: LiveSessionManager
     private lateinit var toolEngine: ToolExecutionEngine
@@ -128,6 +134,8 @@ class ZoyaForegroundService : Service() {
     private val totalPlaybackFramesWritten = AtomicLong(0L)
     private val playbackHeadOffset = AtomicLong(0L)
     private var consecutiveBargeInFrames = 0
+    @Volatile
+    private var speakingStartedAtMs = 0L
 
     @Volatile
     private var isPausedByUser = false
@@ -203,12 +211,16 @@ class ZoyaForegroundService : Service() {
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS -> {
                 flushAudioOutputImmediately()
                 if (::liveSessionManager.isInitialized) {
                     liveSessionManager.interruptCurrentPlayback()
                 }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                // Only interrupt on permanent focus loss; transient duck/focus events from system TTS
+                // or notifications should not cut off Zoya mid-sentence.
+                flushAudioOutputImmediately()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 synchronized(audioTrackLock) {
@@ -389,8 +401,29 @@ class ZoyaForegroundService : Service() {
                     val prevState = currentState
                     currentState = state
                     _stateFlow.value = state
-                    if (state == ZoyaState.IDLE) {
-                        _audioLevelFlow.value = 0f
+                    if (state == ZoyaState.SPEAKING) {
+                        if (prevState != ZoyaState.SPEAKING) {
+                            speakingStartedAtMs = System.currentTimeMillis()
+                        }
+                        if (speakingOrbJob?.isActive != true) {
+                            speakingOrbJob = scope.launch {
+                                var step = 0
+                                while (isActive && currentState == ZoyaState.SPEAKING) {
+                                    if (!isWritingAudio) {
+                                        val level = (0.34f + 0.24f * sin(step * 0.60)).toFloat().coerceIn(0.16f, 0.72f)
+                                        _audioLevelFlow.value = level
+                                    }
+                                    step++
+                                    delay(75L)
+                                }
+                            }
+                        }
+                    } else {
+                        speakingOrbJob?.cancel()
+                        speakingOrbJob = null
+                        if (state == ZoyaState.IDLE || prevState == ZoyaState.SPEAKING) {
+                            _audioLevelFlow.value = 0f
+                        }
                     }
                     if (prevState == ZoyaState.SPEAKING && state == ZoyaState.LISTENING) {
                         utteranceSegmenter.reset(clearPreRoll = true)
@@ -754,14 +787,23 @@ class ZoyaForegroundService : Service() {
             val headset = isHeadsetConnected()
             val hasAec = echoCanceler?.enabled == true
             val antiInterruptShield = VoiceConfigManager.isAntiInterruptShieldEnabled(this)
-            val requiredFrames = if (headset) 2 else if (antiInterruptShield) 4 else 3
-            val bargeInThreshold = when {
+            val withinInitialEchoGrace = !headset &&
+                speakingStartedAtMs > 0L &&
+                (System.currentTimeMillis() - speakingStartedAtMs) < 350L
+            val requiredFrames = when {
+                headset -> 2
+                withinInitialEchoGrace -> 6
+                antiInterruptShield -> 4
+                else -> 3
+            }
+            val baseThreshold = when {
                 headset -> 420.0
                 antiInterruptShield && hasAec -> 1650.0
                 antiInterruptShield -> 2100.0
                 hasAec -> 1250.0
                 else -> 1500.0
             }
+            val bargeInThreshold = if (withinInitialEchoGrace) maxOf(baseThreshold, 2800.0) else baseThreshold
 
             if (isHumanSpeechBand && rms >= bargeInThreshold) {
                 consecutiveBargeInFrames++
@@ -1129,6 +1171,8 @@ class ZoyaForegroundService : Service() {
         isWritingAudio = false
         lastPlaybackActivityMs = 0L
         totalPlaybackFramesWritten.set(0L)
+        speakingOrbJob?.cancel()
+        speakingOrbJob = null
         currentState = ZoyaState.IDLE
         _stateFlow.value = ZoyaState.IDLE
         _audioLevelFlow.value = 0f

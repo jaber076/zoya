@@ -153,138 +153,445 @@ object AudioPcmUtils {
     }
 
     /**
-     * One-shot device TextToSpeech helper used when offline or before a Gemini API key is saved
-     * (e.g., initial onboarding guidance, Touch Guard / Intruder offline alerts).
+     * Cleans Markdown, bracketed stage directions, links, and emojis so speech sounds natural
+     * in Bangla, Banglish, and English without robotic artifact pronunciation.
+     */
+    fun sanitizeTextForSpeech(rawText: String): String {
+        var s = rawText
+            .replace(Regex("```[\\s\\S]*?```"), " ")
+            .replace(Regex("`([^`]*)`"), "$1")
+            .replace(Regex("\\[[^\\]]{1,48}]"), " ")
+            .replace(Regex("\\*\\*([^*]*)\\*\\*"), "$1")
+            .replace(Regex("\\*([^*]*)\\*"), "$1")
+            .replace(Regex("(^|\\s)#{1,6}\\s*"), "$1")
+            .replace(Regex("https?://([^/\\s]+)\\S*"), "$1")
+            .replace(Regex("[•▪◦]"), ", ")
+            .replace(Regex("[*_~<>|]"), " ")
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val isEmojiBlock = cp in 0x1F300..0x1FAFF || cp in 0x2600..0x27BF
+            if (!isEmojiBlock) {
+                sb.appendCodePoint(cp)
+            } else {
+                sb.append(' ')
+            }
+            i += charCount
+        }
+        s = sb.toString()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return s
+    }
+
+    fun containsBengaliScript(text: String): Boolean = text.any { it in '\u0980'..'\u09FF' }
+
+    fun containsDevanagariScript(text: String): Boolean = text.any { it in '\u0900'..'\u097F' }
+
+    /**
+     * Converts Bengali Unicode text into speakable Banglish Latin text when the device
+     * lacks an installed offline Bengali TTS voice pack, preventing silent English-TTS skips.
+     */
+    fun transliterateBengaliForSpeech(input: String): String {
+        if (!containsBengaliScript(input)) return input
+        val independentVowels = mapOf(
+            'অ' to "o", 'আ' to "aa", 'ই' to "i", 'ঈ' to "ee",
+            'উ' to "u", 'ঊ' to "oo", 'ঋ' to "ri",
+            'এ' to "e", 'ঐ' to "oi", 'ও' to "o", 'ঔ' to "ou"
+        )
+        val vowelSigns = mapOf(
+            'া' to "a", 'ি' to "i", 'ী' to "ee",
+            'ু' to "u", 'ূ' to "oo", 'ৃ' to "ri",
+            'ে' to "e", 'ৈ' to "oi", 'ো' to "o", 'ৌ' to "ou"
+        )
+        val consonants = mapOf(
+            'ক' to "k", 'খ' to "kh", 'গ' to "g", 'ঘ' to "gh", 'ঙ' to "ng",
+            'চ' to "ch", 'ছ' to "chh", 'জ' to "j", 'ঝ' to "jh", 'ঞ' to "n",
+            'ট' to "t", 'ঠ' to "th", 'ড' to "d", 'ঢ' to "dh", 'ণ' to "n",
+            'ত' to "t", 'থ' to "th", 'দ' to "d", 'ধ' to "dh", 'ন' to "n",
+            'প' to "p", 'ফ' to "f", 'ব' to "b", 'ভ' to "bh", 'ম' to "m",
+            'য' to "j", 'য়' to "y", 'র' to "r", 'ড়' to "r", 'ঢ়' to "rh",
+            'ল' to "l", 'শ' to "sh", 'ষ' to "sh", 'স' to "s", 'হ' to "h",
+            'ৎ' to "t"
+        )
+        val digits = mapOf(
+            '০' to '0', '১' to '1', '২' to '2', '৩' to '3', '৪' to '4',
+            '৫' to '5', '৬' to '6', '৭' to '7', '৮' to '8', '৯' to '9'
+        )
+
+        val out = StringBuilder(input.length * 2)
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            val next = if (i + 1 < input.length) input[i + 1] else '\u0000'
+            when {
+                ch in digits -> out.append(digits[ch])
+                ch == '।' -> out.append('.')
+                ch == 'ং' -> out.append("ng")
+                ch == 'ঃ' -> out.append("h")
+                ch == 'ঁ' -> {} // nasalization silent in Latin TTS
+                ch == '্' -> {
+                    if (next == 'য') {
+                        out.append('y')
+                        i++
+                    }
+                }
+                ch in independentVowels -> out.append(independentVowels[ch])
+                ch in vowelSigns -> out.append(vowelSigns[ch])
+                ch in consonants -> {
+                    val mapped = consonants[ch].orEmpty()
+                    out.append(mapped)
+                    val nextIsSignOrVirama = next in vowelSigns || next == '্' || next == 'ং' || next == 'ঁ'
+                    if (!nextIsSignOrVirama && (next in consonants || next in independentVowels)) {
+                        out.append('o')
+                    }
+                }
+                else -> out.append(ch)
+            }
+            i++
+        }
+        return out.toString()
+            .replace("জোয়া", "Zoya")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun isVoiceActuallyPlayableOffline(v: android.speech.tts.Voice): Boolean {
+        if (v.isNetworkConnectionRequired) return false
+        val features = runCatching { v.features }.getOrNull().orEmpty()
+        return android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features
+    }
+
+    fun resolveDeviceTtsLocaleAndText(
+        tts: TextToSpeech,
+        langKey: ZoyaLanguage,
+        cleanDefault: String,
+        cleanBengali: String? = null,
+        cleanEnglish: String? = null
+    ): Pair<Locale, String> {
+        val availableVoices = runCatching { tts.voices }.getOrNull().orEmpty()
+
+        fun isLocalePlayable(loc: Locale): Boolean {
+            val avail = runCatching { tts.isLanguageAvailable(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (avail < TextToSpeech.LANG_AVAILABLE) return false
+            if (availableVoices.isEmpty()) return true
+            val matching = availableVoices.filter { v ->
+                v.locale.language.equals(loc.language, ignoreCase = true) &&
+                    (loc.country.isEmpty() || v.locale.country.isEmpty() || v.locale.country.equals(loc.country, ignoreCase = true))
+            }
+            if (matching.isEmpty()) return true
+            return matching.any { isVoiceActuallyPlayableOffline(it) }
+        }
+
+        fun firstPlayable(vararg candidates: Locale): Locale? {
+            for (loc in candidates) {
+                if (isLocalePlayable(loc)) return loc
+            }
+            return null
+        }
+
+        val bnCandidateText = when {
+            !cleanBengali.isNullOrEmpty() -> cleanBengali
+            containsBengaliScript(cleanDefault) -> cleanDefault
+            else -> null
+        }
+        val rawEnCandidate = cleanEnglish ?: cleanDefault
+        val bnLocale = firstPlayable(Locale("bn", "BD"), Locale("bn", "IN"), Locale("bn"))
+        val hiLocale = firstPlayable(Locale("hi", "IN"), Locale("hi"))
+        val banglishLocale = firstPlayable(Locale("en", "IN"), Locale.US, Locale.getDefault()) ?: Locale.US
+        val englishLocale = firstPlayable(Locale.US, Locale("en", "IN"), Locale.getDefault()) ?: Locale.US
+
+        fun speakableLatin(text: String): String {
+            return if (containsBengaliScript(text)) transliterateBengaliForSpeech(text) else text
+        }
+
+        val defaultHasBengali = containsBengaliScript(cleanDefault)
+        val defaultHasHindi = containsDevanagariScript(cleanDefault)
+
+        return when {
+            langKey == ZoyaLanguage.BANGLA -> {
+                if (bnCandidateText != null && bnLocale != null) {
+                    bnLocale to bnCandidateText
+                } else {
+                    banglishLocale to speakableLatin(rawEnCandidate)
+                }
+            }
+            langKey == ZoyaLanguage.HINDI || defaultHasHindi -> {
+                if (defaultHasBengali && bnCandidateText != null && bnLocale != null) {
+                    bnLocale to bnCandidateText
+                } else if (hiLocale != null && !containsBengaliScript(cleanDefault)) {
+                    hiLocale to cleanDefault
+                } else {
+                    banglishLocale to speakableLatin(rawEnCandidate)
+                }
+            }
+            langKey == ZoyaLanguage.ENGLISH -> {
+                if (defaultHasBengali && bnCandidateText != null && bnLocale != null) {
+                    bnLocale to bnCandidateText
+                } else {
+                    englishLocale to speakableLatin(rawEnCandidate)
+                }
+            }
+            else -> {
+                if (bnCandidateText != null && bnLocale != null) {
+                    bnLocale to bnCandidateText
+                } else {
+                    banglishLocale to speakableLatin(rawEnCandidate)
+                }
+            }
+        }
+    }
+
+    private val femaleVoiceTokens = listOf(
+        "female", "-f-", "_f_", "sfg", "tpf", "tpc", "iob", "ena", "enc", "ban", "bnb", "woman", "girl"
+    )
+    private val maleVoiceTokens = listOf(
+        "male", "-m-", "_m_", "iom", "iol", "tpd", "sfb", "enb", "end", "man", "boy"
+    )
+
+    fun isGoogleTtsInstalled(context: Context): Boolean {
+        return runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo("com.google.android.tts", 0)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Initializes TextToSpeech preferring Google Speech Services (`com.google.android.tts`) when
+     * installed (to avoid robotic AOSP Pico/eSpeak voices on phones & emulators), automatically
+     * falling back to the system default TTS engine if unavailable.
+     */
+    fun createPreferredTextToSpeech(
+        context: Context,
+        onReady: (tts: TextToSpeech?, success: Boolean) -> Unit
+    ): TextToSpeech {
+        val appCtx = context.applicationContext
+        val preferGoogle = isGoogleTtsInstalled(appCtx)
+        var primaryRef: TextToSpeech? = null
+        val fallbackHolder = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>(null)
+
+        val listener = TextToSpeech.OnInitListener { status ->
+            val current = primaryRef
+            if (status == TextToSpeech.SUCCESS && current != null) {
+                onReady(current, true)
+                return@OnInitListener
+            }
+            runCatching { current?.shutdown() }
+            if (preferGoogle) {
+                var defaultRef: TextToSpeech? = null
+                defaultRef = TextToSpeech(appCtx) { fbStatus ->
+                    val fbTts = defaultRef
+                    if (fbStatus == TextToSpeech.SUCCESS && fbTts != null) {
+                        onReady(fbTts, true)
+                    } else {
+                        runCatching { fbTts?.shutdown() }
+                        onReady(null, false)
+                    }
+                }
+                fallbackHolder.set(defaultRef)
+            } else {
+                onReady(null, false)
+            }
+        }
+
+        primaryRef = if (preferGoogle) {
+            TextToSpeech(appCtx, listener, "com.google.android.tts")
+        } else {
+            TextToSpeech(appCtx, listener)
+        }
+        return primaryRef
+    }
+
+    private fun scoreFemaleOfflineVoice(v: android.speech.tts.Voice, targetLocale: Locale): Int {
+        if (!isVoiceActuallyPlayableOffline(v)) return Int.MIN_VALUE
+        if (!v.locale.language.equals(targetLocale.language, ignoreCase = true)) return Int.MIN_VALUE
+
+        val lowerName = v.name.lowercase(Locale.ROOT)
+        val isExplicitMale = maleVoiceTokens.any { token ->
+            if (token == "male") {
+                lowerName.contains("male") && !lowerName.contains("female")
+            } else {
+                lowerName.contains(token)
+            }
+        }
+        val isFemale = femaleVoiceTokens.any { lowerName.contains(it) }
+
+        var score = 0
+        if (targetLocale.country.isEmpty() || v.locale.country.equals(targetLocale.country, ignoreCase = true)) {
+            score += 400
+        }
+        if (isFemale) score += 1000
+        if (isExplicitMale) score -= 900
+        score += when {
+            v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> 300
+            v.quality >= android.speech.tts.Voice.QUALITY_HIGH -> 200
+            v.quality >= android.speech.tts.Voice.QUALITY_NORMAL -> 100
+            else -> 0
+        }
+        if (v.latency <= android.speech.tts.Voice.LATENCY_NORMAL) {
+            score += 40
+        }
+        return score
+    }
+
+    fun configureDeviceTtsVoiceAndTone(
+        context: Context,
+        tts: TextToSpeech,
+        locale: Locale,
+        voiceOption: ZoyaVoiceOption? = null
+    ) {
+        val langResult = runCatching { tts.setLanguage(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+        if (langResult < TextToSpeech.LANG_AVAILABLE) {
+            val usRes = runCatching { tts.setLanguage(Locale.US) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (usRes < TextToSpeech.LANG_AVAILABLE) {
+                runCatching { tts.setLanguage(Locale.getDefault()) }
+            }
+        }
+
+        val selectedVoice = voiceOption ?: run {
+            val prefs = context.applicationContext.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+            val rawName = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
+                ?: prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" }
+                ?: "Aoede"
+            ZoyaVoices.findByVoiceName(rawName)
+        }
+        val pitch = selectedVoice.devicePitch.coerceIn(0.88f, 1.16f)
+        val speed = (VoiceConfigManager.getTtsRateMultiplier(context) * selectedVoice.deviceRateFactor)
+            .coerceIn(0.82f, 1.25f)
+        tts.setPitch(pitch)
+        tts.setSpeechRate(speed)
+
+        // Pick highest-quality installed offline female voice for the active locale
+        runCatching {
+            val activeLocale = tts.voice?.locale ?: locale
+            val bestVoice = tts.voices
+                ?.mapNotNull { v ->
+                    val s = scoreFemaleOfflineVoice(v, activeLocale)
+                    if (s > Int.MIN_VALUE) v to s else null
+                }
+                ?.maxByOrNull { it.second }
+                ?.first
+            if (bestVoice != null) {
+                tts.voice = bestVoice
+            }
+        }
+    }
+
+    /**
+     * One-shot on-device TextToSpeech helper for voice previews, onboarding guides,
+     * and standalone spoken alerts.
      */
     fun speakOneShotTts(
         context: Context,
         text: String,
         bengaliText: String? = null,
         englishText: String? = null,
+        voiceName: String? = null,
+        onTtsCreated: (TextToSpeech) -> Unit = {},
         onStarted: () -> Unit = {},
         onFinished: () -> Unit = {}
     ): TextToSpeech? {
         val appCtx = context.applicationContext
-        val cleanDefault = VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, text.trim())
+        val cleanDefault = VoiceConfigManager.applyPhoneticNameToTtsText(
+            appCtx,
+            sanitizeTextForSpeech(text)
+        )
         val cleanBengali = bengaliText?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, it)
+            VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, sanitizeTextForSpeech(it))
         }
         val cleanEnglish = englishText?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, it)
+            VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, sanitizeTextForSpeech(it))
         }
         if (cleanDefault.isEmpty() && cleanBengali.isNullOrEmpty() && cleanEnglish.isNullOrEmpty()) {
             onFinished()
             return null
         }
 
-        var ttsRef: TextToSpeech? = null
         val utteranceId = "zoya_tts_${UUID.randomUUID()}"
-
-        ttsRef = TextToSpeech(appCtx) { status ->
-            val tts = ttsRef
-            if (status != TextToSpeech.SUCCESS || tts == null) {
-                runCatching { tts?.shutdown() }
-                onFinished()
-                return@TextToSpeech
-            }
-            runCatching {
-                tts.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-                val langKey = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-                val chosenText: String
-                val chosenLocale: Locale
-                when (langKey) {
-                    ZoyaLanguage.BANGLA -> {
-                        val bnLocale = Locale("bn", "BD")
-                        val bnAvail = tts.isLanguageAvailable(bnLocale)
-                        if (bnAvail >= TextToSpeech.LANG_AVAILABLE && !cleanBengali.isNullOrEmpty()) {
-                            chosenLocale = bnLocale
-                            chosenText = cleanBengali
-                        } else {
-                            chosenLocale = Locale.US
-                            chosenText = cleanEnglish ?: cleanDefault
-                        }
-                    }
-                    ZoyaLanguage.HINDI -> {
-                        chosenLocale = Locale("hi", "IN")
-                        chosenText = cleanDefault
-                    }
-                    ZoyaLanguage.ENGLISH -> {
-                        chosenLocale = Locale.US
-                        chosenText = cleanEnglish ?: cleanDefault
-                    }
-                    ZoyaLanguage.BANGLISH -> {
-                        val bnLocale = Locale("bn", "BD")
-                        val bnAvail = tts.isLanguageAvailable(bnLocale)
-                        if (!cleanBengali.isNullOrEmpty() && bnAvail >= TextToSpeech.LANG_AVAILABLE) {
-                            chosenLocale = bnLocale
-                            chosenText = cleanBengali
-                        } else {
-                            chosenLocale = Locale.US
-                            chosenText = cleanEnglish ?: cleanDefault
-                        }
-                    }
-                }
-
-                tts.language = chosenLocale
-                tts.setPitch(1.06f)
-                tts.setSpeechRate(VoiceConfigManager.getTtsRateMultiplier(appCtx))
-                runCatching {
-                    val femaleVoice = tts.voices?.firstOrNull { v ->
-                        !v.isNetworkConnectionRequired &&
-                            v.locale.language == chosenLocale.language &&
-                            (v.name.contains("female", ignoreCase = true) ||
-                                v.name.contains("-f-", ignoreCase = true) ||
-                                v.name.endsWith("-f", ignoreCase = true) ||
-                                v.name.contains("sfg", ignoreCase = true) ||
-                                v.name.contains("iom", ignoreCase = true))
-                    }
-                    if (femaleVoice != null) {
-                        tts.voice = femaleVoice
-                    }
-                }
-
-                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {
-                        onStarted()
-                    }
-
-                    override fun onDone(id: String?) {
-                        runCatching { tts.shutdown() }
-                        onFinished()
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) {
-                        runCatching { tts.shutdown() }
-                        onFinished()
-                    }
-
-                    override fun onError(id: String?, errorCode: Int) {
-                        runCatching { tts.shutdown() }
-                        onFinished()
-                    }
-                })
-
-                val params = Bundle().apply {
-                    putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
-                }
-                val res = tts.speak(chosenText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-                if (res != TextToSpeech.SUCCESS) {
-                    runCatching { tts.shutdown() }
-                    onFinished()
-                }
-            }.onFailure {
-                runCatching { tts.shutdown() }
+        val finishedOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun notifyFinishedOnce(ttsToShutdown: TextToSpeech?) {
+            if (finishedOnce.compareAndSet(false, true)) {
+                runCatching { ttsToShutdown?.shutdown() }
                 onFinished()
             }
         }
-        return ttsRef
+
+        val directRef = java.util.concurrent.atomic.AtomicReference<TextToSpeech?>(null)
+        val initBlock = {
+            val created = createPreferredTextToSpeech(appCtx) { tts, ok ->
+                if (!ok || tts == null) {
+                    android.util.Log.e("ZoyaDeviceTts", "One-shot TextToSpeech init failed across available engines")
+                    notifyFinishedOnce(tts)
+                    return@createPreferredTextToSpeech
+                }
+                directRef.set(tts)
+                onTtsCreated(tts)
+                runCatching {
+                    tts.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+                    val langKey = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+                    val (chosenLocale, chosenText) = resolveDeviceTtsLocaleAndText(
+                        tts = tts,
+                        langKey = langKey,
+                        cleanDefault = cleanDefault,
+                        cleanBengali = cleanBengali,
+                        cleanEnglish = cleanEnglish
+                    )
+                    val voiceOpt = voiceName?.let { ZoyaVoices.findByVoiceName(it) }
+                    configureDeviceTtsVoiceAndTone(appCtx, tts, chosenLocale, voiceOpt)
+
+                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {
+                            onStarted()
+                        }
+
+                        override fun onDone(id: String?) {
+                            notifyFinishedOnce(tts)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            android.util.Log.w("ZoyaDeviceTts", "One-shot TTS playback error")
+                            notifyFinishedOnce(tts)
+                        }
+
+                        override fun onError(id: String?, errorCode: Int) {
+                            android.util.Log.w("ZoyaDeviceTts", "One-shot TTS playback errorCode=$errorCode")
+                            notifyFinishedOnce(tts)
+                        }
+                    })
+
+                    val params = Bundle().apply {
+                        putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+                    }
+                    val res = tts.speak(chosenText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+                    if (res != TextToSpeech.SUCCESS) {
+                        android.util.Log.w("ZoyaDeviceTts", "One-shot tts.speak returned $res")
+                        notifyFinishedOnce(tts)
+                    }
+                }.onFailure { err ->
+                    android.util.Log.e("ZoyaDeviceTts", "One-shot TTS failure: ${err.message}", err)
+                    notifyFinishedOnce(tts)
+                }
+            }
+            directRef.set(created)
+            onTtsCreated(created)
+        }
+
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            initBlock()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post(initBlock)
+        }
+        return directRef.get()
     }
 
     fun buildGeminiBidiWebSocketRequest(versionPath: String, apiKey: String): Request {

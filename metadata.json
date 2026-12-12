@@ -1,5 +1,5 @@
 {
-  "name": "Remix Zoya Assistant",
+  "name": "Zoya Assistant",
   "description": "A real-time, background-running voice assistant named Zoya using Gemini Live.",
   "requestFramePermissions": [],
   "majorCapabilities": [

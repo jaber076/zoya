@@ -20,6 +20,7 @@ import com.example.live.VoiceConfigManager
 import com.example.live.VoiceDualTtsEngine
 import com.example.live.VoiceLlmEngine
 import com.example.live.VoiceSentenceChunker
+import com.example.live.VoiceSourceMode
 import com.example.live.VoiceSttEngine
 import com.example.live.VoiceUtteranceSegmenter
 import com.example.live.ZoyaLanguage
@@ -111,7 +112,12 @@ class VoiceSystemTest {
     }
 
     @Test
-    fun `tts quality setting persists and defaults to fast flash tts`() {
+    fun `tts quality and voice source settings persist cleanly`() {
+        assertEquals(VoiceSourceMode.NATURAL_HD, VoiceConfigManager.getVoiceSourceMode(context))
+        VoiceConfigManager.setVoiceSourceMode(context, VoiceSourceMode.DEVICE_OFFLINE)
+        assertEquals(VoiceSourceMode.DEVICE_OFFLINE, VoiceConfigManager.getVoiceSourceMode(context))
+        VoiceConfigManager.setVoiceSourceMode(context, VoiceSourceMode.NATURAL_HD)
+
         assertEquals(TtsQualityMode.FAST, VoiceConfigManager.getTtsQualityMode(context))
         assertEquals("gemini-2.5-flash-preview-tts", VoiceConfigManager.getTtsQualityMode(context).modelId)
 
@@ -255,17 +261,22 @@ class VoiceSystemTest {
         // Phonetic name + markdown cleanup check
         VoiceConfigManager.setUserName(context, "Jabed")
         VoiceConfigManager.setUserPhoneticName(context, "Jaa-bed")
-        val prompt = engine.buildConsistentSpeechPrompt(
-            context = context,
-            spokenText = "**Hello** Jabed! [smiling]",
-            voiceOption = ZoyaVoices.findByVoiceName("Aoede"),
-            personality = ZoyaPersonality.GIRLFRIEND,
-            language = ZoyaLanguage.BANGLISH,
-            tone = EmotionalTone.HAPPY
-        )
-        assertTrue(prompt.contains("Jaa-bed"))
-        assertFalse(prompt.contains("**"))
-        assertFalse(prompt.contains("[smiling]"))
+        val cleaned = AudioPcmUtils.sanitizeTextForSpeech("**Hello** Jabed! [smiling] 😊")
+        val phoneticOut = VoiceConfigManager.applyPhoneticNameToTtsText(context, cleaned)
+        assertTrue(phoneticOut.contains("Jaa-bed"))
+        assertFalse(phoneticOut.contains("**"))
+        assertFalse(phoneticOut.contains("[smiling]"))
+        assertFalse(phoneticOut.contains("😊"))
+
+        // Verify local voice tone presets preserve the 5 named options with distinct pitch/rate tuning
+        assertEquals(5, ZoyaVoices.all.size)
+        assertTrue(ZoyaVoices.findByVoiceName("Leda").devicePitch > ZoyaVoices.findByVoiceName("Despina").devicePitch)
+
+        // Verify Bengali script transliterates cleanly to speakable Latin fallback when offline bn pack is unavailable
+        val transliterated = AudioPcmUtils.transliterateBengaliForSpeech("হ্যালো! আমি জোয়া।")
+        assertTrue(transliterated.isNotBlank())
+        assertFalse(AudioPcmUtils.containsBengaliScript(transliterated))
+        assertTrue(transliterated.contains("Zoya", ignoreCase = true) || transliterated.contains("joya", ignoreCase = true))
     }
 
     @Test
@@ -430,9 +441,28 @@ class VoiceSystemTest {
             }
         )
 
-        val tts = VoiceDualTtsEngine(
+        val spokenSentences = CopyOnWriteArrayList<String>()
+        val fakeDeviceTts = object : FallbackTtsSpeaker {
+            override suspend fun speakBlocking(
+                context: Context,
+                text: String,
+                language: ZoyaLanguage,
+                onStarted: () -> Unit,
+                isCancelled: () -> Boolean
+            ) {
+                spokenSentences.add(text)
+                onStarted()
+                delay(25L)
+            }
+
+            override fun stop() {
+                interruptCount.incrementAndGet()
+            }
+        }
+
+        val dualTts = VoiceDualTtsEngine(
             executor = TtsHttpExecutor { _, _, _, _, _ ->
-                TtsHttpResponse(200, fakeTtsJsonResponse(ByteArray(2400) { 7 }))
+                TtsHttpResponse(200, fakeTtsJsonResponse(ByteArray(4800) { (it and 0x5F).toByte() }))
             }
         )
 
@@ -444,7 +474,8 @@ class VoiceSystemTest {
             isAudioPlaybackBusy = { false },
             sttEngine = stt,
             llmEngine = llm,
-            ttsEngine = tts
+            fallbackSpeaker = fakeDeviceTts,
+            dualTtsEngine = dualTts
         )
 
         // Simulate an online Android device in Robolectric's ConnectivityManager
@@ -455,7 +486,6 @@ class VoiceSystemTest {
             org.robolectric.Shadows.shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
             org.robolectric.Shadows.shadowOf(cm).setNetworkCapabilities(network, caps)
         } else {
-            // Ensure activeNetwork exists with NET_CAPABILITY_INTERNET
             val shadowCm = org.robolectric.Shadows.shadowOf(cm)
             val net = org.robolectric.shadows.ShadowNetwork.newInstance(100)
             val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
@@ -469,6 +499,7 @@ class VoiceSystemTest {
         session.startSession()
         delay(220L) // Let initial greeting settle cleanly
 
+        spokenSentences.clear()
         emittedAudioChunks.clear()
         val speechUtterance = ByteArray(8000) { 42 }
         session.processUserUtterancePcm16(speechUtterance)
@@ -479,17 +510,32 @@ class VoiceSystemTest {
             delay(30L)
         }
 
-        // Confirm Brain memory was included in system instruction, audio output ran, and transcript updated
+        // Confirm Brain memory was included, Natural HD Cloud TTS emitted PCM chunks, and transcript updated
         assertTrue(capturedSystemInstruction.contains("Black coffee without sugar"))
         assertTrue(emittedAudioChunks.isNotEmpty())
+        assertTrue(spokenSentences.isEmpty())
+        assertEquals(VoiceDualTtsEngine.MODEL_FAST_TTS, session.activeTtsModel.value)
         val msgs = session.messages.value
         assertTrue(msgs.any { it.contains("You: হ্যালো জোয়া, আমার কি পছন্দ?") })
         assertTrue(msgs.any { it.contains("Zoya:") && it.contains("ব্ল্যাক কফি") })
 
-        // Test immediate interruption resets to LISTENING cleanly and fires onInterrupt
+        // Verify Offline Device TTS mode routes directly to fallbackSpeaker with zero cloud audio
+        VoiceConfigManager.setVoiceSourceMode(context, VoiceSourceMode.DEVICE_OFFLINE)
+        spokenSentences.clear()
+        emittedAudioChunks.clear()
+        session.processUserUtterancePcm16(speechUtterance)
+        val offlineDeadline = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < offlineDeadline && spokenSentences.isEmpty()) {
+            delay(30L)
+        }
+        assertTrue(spokenSentences.any { it.contains("ব্ল্যাক কফি") })
+        assertTrue(emittedAudioChunks.isEmpty())
+        assertEquals("device-tts", session.activeTtsModel.value)
+
+        // Test immediate interruption resets to LISTENING cleanly and fires stop/onInterrupt
         val prevInterrupts = interruptCount.get()
         session.interruptCurrentPlayback()
-        assertEquals(prevInterrupts + 1, interruptCount.get())
+        assertTrue(interruptCount.get() >= prevInterrupts + 2)
         assertEquals(ZoyaState.LISTENING, session.zoyaState.value)
 
         session.destroy()
@@ -662,10 +708,9 @@ class VoiceSystemTest {
             }
         )
 
-        // Cloud TTS fails with 429 quota -> fallback device TTS must speak instead of silence
-        val failingCloudTts = VoiceDualTtsEngine(
+        val failingDualTts = VoiceDualTtsEngine(
             executor = TtsHttpExecutor { _, _, _, _, _ ->
-                TtsHttpResponse(429, """{"error":{"message":"Quota exceeded"}}""")
+                TtsHttpResponse(503, """{"error":{"message":"TTS unavailable"}}""")
             }
         )
 
@@ -677,8 +722,8 @@ class VoiceSystemTest {
             isAudioPlaybackBusy = { false },
             sttEngine = stt,
             llmEngine = llm,
-            ttsEngine = failingCloudTts,
-            fallbackSpeaker = fakeFallback
+            fallbackSpeaker = fakeFallback,
+            dualTtsEngine = failingDualTts
         )
 
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager

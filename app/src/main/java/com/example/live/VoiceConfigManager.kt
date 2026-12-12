@@ -54,9 +54,32 @@ enum class TtsQualityMode(
     }
 }
 
+enum class VoiceSourceMode(
+    val key: String,
+    val label: String,
+    val description: String
+) {
+    NATURAL_HD(
+        key = "natural_hd",
+        label = "Natural HD (Zoya AI)",
+        description = "Real human-like Bangla & Banglish female voice"
+    ),
+    DEVICE_OFFLINE(
+        key = "device_offline",
+        label = "Offline Device TTS",
+        description = "Phone built-in TTS (works offline, sounds robotic)"
+    );
+
+    companion object {
+        fun fromKey(key: String?): VoiceSourceMode {
+            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: NATURAL_HD
+        }
+    }
+}
+
 /**
  * Centralizes user name phonetic pronunciation overrides for TTS & Zoya Voice Engine,
- * plus active-listening patience, speech rate, TTS quality engine (Flash vs Pro), and
+ * plus active-listening patience, speech rate, voice source mode, TTS quality engine, and
  * anti-interruption shield settings.
  */
 object VoiceConfigManager {
@@ -68,6 +91,7 @@ object VoiceConfigManager {
     const val KEY_ANTI_INTERRUPT_SHIELD = "zoya_anti_interrupt_shield"
     const val KEY_TTS_SPEED_PRESET = "zoya_tts_speed_preset"
     const val KEY_TTS_QUALITY_MODE = "zoya_tts_quality_mode"
+    const val KEY_VOICE_SOURCE_MODE = "zoya_voice_source_mode"
 
     private val asciiWordPattern = Regex("^[A-Za-z0-9_ ]+$")
 
@@ -199,6 +223,21 @@ object VoiceConfigManager {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_TTS_QUALITY_MODE, mode.key)
+            .apply()
+    }
+
+    fun getVoiceSourceMode(context: Context): VoiceSourceMode {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_VOICE_SOURCE_MODE, VoiceSourceMode.NATURAL_HD.key)
+        return VoiceSourceMode.fromKey(raw)
+    }
+
+    fun setVoiceSourceMode(context: Context, mode: VoiceSourceMode) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VOICE_SOURCE_MODE, mode.key)
             .apply()
     }
 }
