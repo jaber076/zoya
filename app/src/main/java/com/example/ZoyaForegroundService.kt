@@ -34,9 +34,8 @@ import com.example.features.ZoyaSmartFeaturesManager
 import com.example.license.ZoyaLicenseController
 import com.example.live.AudioPcmUtils
 import com.example.live.LiveSessionManager
+import com.example.live.MicrophoneAudioProcessor
 import com.example.live.VoiceConfigManager
-import com.example.live.VoiceUtteranceSegmenter
-import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import com.example.live.ZoyaWakeWordEngine
 import com.example.notifications.ZoyaNotificationHelper
@@ -93,15 +92,10 @@ class ZoyaForegroundService : Service() {
     lateinit var liveSessionManager: LiveSessionManager
     private lateinit var toolEngine: ToolExecutionEngine
 
-    private val utteranceSegmenter = VoiceUtteranceSegmenter(
+    private val micProcessor = MicrophoneAudioProcessor(
         sampleRate = 16000,
         frameSize = 320,
-        maxUtteranceMs = 12_000L,
-        silenceWindowMsProvider = {
-            val rawPersonality = getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-                .getString("personality_mode", null)
-            VoiceConfigManager.getSilenceWindowMs(this, ZoyaPersonality.fromKey(rawPersonality))
-        }
+        continuousStreamMode = true
     )
 
     @Volatile
@@ -426,7 +420,7 @@ class ZoyaForegroundService : Service() {
                         }
                     }
                     if (prevState == ZoyaState.SPEAKING && state == ZoyaState.LISTENING) {
-                        utteranceSegmenter.reset(clearPreRoll = true)
+                        micProcessor.softResetGateOnly(clearPreRoll = true)
                     }
                     if (pendingSleepAfterSpeech) {
                         if (state == ZoyaState.SPEAKING) {
@@ -594,7 +588,7 @@ class ZoyaForegroundService : Service() {
                                 }
                             }
                         }
-                        utteranceSegmenter.reset(clearPreRoll = true)
+                        micProcessor.softResetGateOnly(clearPreRoll = true)
                         liveSessionManager.onAudioPlaybackDrained()
                     }
                 } catch (_: InterruptedException) {
@@ -636,11 +630,11 @@ class ZoyaForegroundService : Service() {
                 }
             }
         }
-        utteranceSegmenter.reset(clearPreRoll = true)
+        micProcessor.softResetGateOnly(clearPreRoll = true)
     }
 
     // =========================================================================
-    // 16 kHz 16-bit PCM Mono Microphone Capture + VoiceUtteranceSegmenter DSP
+    // 16 kHz 16-bit PCM Mono Microphone Capture + Continuous Gemini Live Stream
     // =========================================================================
 
     private fun startMicrophoneCaptureLoop() {
@@ -656,7 +650,7 @@ class ZoyaForegroundService : Service() {
             }
 
             try {
-                utteranceSegmenter.reset(clearPreRoll = true)
+                micProcessor.reset()
                 val minBuf = AudioRecord.getMinBufferSize(inputSampleRate, inChannelConfig, pcmEncoding)
                 val bufferBytes = if (minBuf > 0) maxOf(minBuf, captureChunkSamples * 6) else 2560
 
@@ -811,29 +805,30 @@ class ZoyaForegroundService : Service() {
                     consecutiveBargeInFrames = 0
                     flushAudioOutputImmediately()
                     liveSessionManager.interruptCurrentPlayback()
-                    _audioLevelFlow.value = utteranceSegmenter.seedBargeInFrame(chunk, length)
+                    micProcessor.softResetGateOnly(clearPreRoll = false)
+                    val out = micProcessor.process(chunk, length)
+                    _audioLevelFlow.value = out.normalizedLevel.coerceAtLeast(0.28f)
+                    for (frame in out.framesToSend) {
+                        liveSessionManager.sendPcm16Chunk(frame, frame.size)
+                    }
                     return
                 }
             } else {
                 consecutiveBargeInFrames = 0
             }
 
-            // While Zoya is actively speaking over speaker, prevent speaker echo from entering utterance buffer
+            // While Zoya is actively speaking over speaker, prevent speaker echo from entering Gemini Live
             if (!headset) {
-                utteranceSegmenter.reset(clearPreRoll = true)
+                micProcessor.softResetGateOnly(clearPreRoll = true)
                 return
             }
         }
 
         consecutiveBargeInFrames = 0
-        val segResult = utteranceSegmenter.processFrame(chunk, length)
-        if (state != ZoyaState.LISTENING && state != ZoyaState.SPEAKING) {
-            liveSessionManager.markListeningIfThinking()
-        }
-        _audioLevelFlow.value = segResult.normalizedLevel
-        val completedUtterance = segResult.completedUtterancePcm16
-        if (completedUtterance != null) {
-            liveSessionManager.processUserUtterancePcm16(completedUtterance)
+        val out = micProcessor.process(chunk, length)
+        _audioLevelFlow.value = out.normalizedLevel
+        for (frame in out.framesToSend) {
+            liveSessionManager.sendPcm16Chunk(frame, frame.size)
         }
     }
 

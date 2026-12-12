@@ -87,6 +87,92 @@ object AudioPcmUtils {
         out.write(buf, 0, needed)
     }
 
+    fun stripWavHeaderAndNormalizeTo24kPcm(rawBytes: ByteArray, mimeType: String): ByteArray {
+        if (rawBytes.size < 4) return ByteArray(0)
+        var sourceSampleRate = parseSampleRateFromMime(mimeType) ?: 24000
+        var pcmStart = 0
+        var pcmLen = rawBytes.size
+
+        if (rawBytes.size > 44 &&
+            rawBytes[0] == 'R'.code.toByte() &&
+            rawBytes[1] == 'I'.code.toByte() &&
+            rawBytes[2] == 'F'.code.toByte() &&
+            rawBytes[3] == 'F'.code.toByte()
+        ) {
+            runCatching {
+                val headerBuf = ByteBuffer.wrap(rawBytes, 0, minOf(rawBytes.size, 64)).order(ByteOrder.LITTLE_ENDIAN)
+                val sr = headerBuf.getInt(24)
+                if (sr in 8000..48000) {
+                    sourceSampleRate = sr
+                }
+                var pos = 12
+                while (pos + 8 <= rawBytes.size) {
+                    val id0 = rawBytes[pos].toInt().toChar()
+                    val id1 = rawBytes[pos + 1].toInt().toChar()
+                    val id2 = rawBytes[pos + 2].toInt().toChar()
+                    val id3 = rawBytes[pos + 3].toInt().toChar()
+                    val chunkSize = ByteBuffer.wrap(rawBytes, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    val safeSize = chunkSize.coerceAtLeast(0)
+                    if (id0 == 'd' && id1 == 'a' && id2 == 't' && id3 == 'a') {
+                        pcmStart = pos + 8
+                        pcmLen = minOf(safeSize, rawBytes.size - pcmStart).coerceAtLeast(0)
+                        break
+                    }
+                    pos += 8 + safeSize + (safeSize and 1)
+                }
+            }
+        }
+
+        val alignedLen = pcmLen - (pcmLen and 1)
+        if (alignedLen <= 0 || pcmStart + alignedLen > rawBytes.size) return ByteArray(0)
+
+        val pcm = if (pcmStart == 0 && alignedLen == rawBytes.size) {
+            rawBytes
+        } else {
+            rawBytes.copyOfRange(pcmStart, pcmStart + alignedLen)
+        }
+
+        return if (sourceSampleRate == 24000) {
+            pcm
+        } else {
+            resamplePcm16Mono(pcm, sourceSampleRate, 24000)
+        }
+    }
+
+    private fun parseSampleRateFromMime(mimeType: String): Int? {
+        val m = Regex("rate=(\\d{4,6})", RegexOption.IGNORE_CASE).find(mimeType)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return m?.takeIf { it in 8000..48000 }
+    }
+
+    fun resamplePcm16Mono(pcmBytes: ByteArray, srcRate: Int, dstRate: Int): ByteArray {
+        if (srcRate <= 0 || dstRate <= 0 || srcRate == dstRate || pcmBytes.size < 4) return pcmBytes
+        val srcSamples = pcmBytes.size / 2
+        val dstSamples = ((srcSamples.toLong() * dstRate) / srcRate).toInt().coerceAtLeast(1)
+        val out = ByteArray(dstSamples * 2)
+        val ratio = (srcSamples - 1).toDouble() / (dstSamples - 1).coerceAtLeast(1)
+
+        for (i in 0 until dstSamples) {
+            val srcPos = i * ratio
+            val idx0 = srcPos.toInt().coerceIn(0, srcSamples - 1)
+            val idx1 = (idx0 + 1).coerceIn(0, srcSamples - 1)
+            val frac = srcPos - idx0
+
+            val lo0 = pcmBytes[idx0 * 2].toInt() and 0xFF
+            val hi0 = pcmBytes[idx0 * 2 + 1].toInt() shl 8
+            val s0 = (hi0 or lo0).toShort().toDouble()
+
+            val lo1 = pcmBytes[idx1 * 2].toInt() and 0xFF
+            val hi1 = pcmBytes[idx1 * 2 + 1].toInt() shl 8
+            val s1 = (hi1 or lo1).toShort().toDouble()
+
+            val interpolated = (s0 + (s1 - s0) * frac).toInt().coerceIn(-32768, 32767)
+            out[i * 2] = (interpolated and 0xFF).toByte()
+            out[i * 2 + 1] = (interpolated shr 8).toByte()
+        }
+        return out
+    }
+
     fun applyTurnStartSoftFadeIn(pcmBytes: ByteArray, sampleRate: Int = 24000) {
         // 5ms fade-in to eliminate initial speaker pop/click without cutting speech attack
         val fadeSamples = minOf((sampleRate * 5) / 1000, pcmBytes.size / 2)

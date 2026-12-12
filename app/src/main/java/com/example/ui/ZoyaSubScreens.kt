@@ -86,11 +86,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ZoyaForegroundService
 import com.example.live.ListeningPatienceMode
-import com.example.live.TtsQualityMode
 import com.example.live.TtsSpeedPreset
 import com.example.live.VoiceConfigManager
 import com.example.live.VoicePreviewPlayer
-import com.example.live.VoiceSourceMode
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
@@ -138,8 +136,6 @@ fun VoiceEngineScreen(
         mutableStateOf(VoiceConfigManager.isAntiInterruptShieldEnabled(context))
     }
     var ttsSpeedPreset by remember { mutableStateOf(VoiceConfigManager.getTtsSpeedPreset(context)) }
-    var voiceSourceMode by remember { mutableStateOf(VoiceConfigManager.getVoiceSourceMode(context)) }
-    var ttsQualityMode by remember { mutableStateOf(VoiceConfigManager.getTtsQualityMode(context)) }
 
     BackHandler {
         VoicePreviewPlayer.stopPreview()
@@ -420,84 +416,8 @@ fun VoiceEngineScreen(
                                     }
                                 }
 
-                                // Section 3: Voice Source & Quality (Natural Human Voice vs Offline Device TTS)
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = ObsidianSurface.copy(alpha = 0.80f),
-                                    border = BorderStroke(1.dp, PearlWhite.copy(alpha = 0.10f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "Voice Source & Quality",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = PearlWhite
-                                        )
-                                        Text(
-                                            text = voiceSourceMode.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SilverMuted
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            VoiceSourceMode.entries.forEach { mode ->
-                                                SelectableSoftChip(
-                                                    label = mode.label,
-                                                    selected = voiceSourceMode == mode,
-                                                    onClick = {
-                                                        voiceSourceMode = mode
-                                                        VoiceConfigManager.setVoiceSourceMode(context, mode)
-                                                        VoicePreviewPlayer.stopPreview()
-                                                        previewingVoice = null
-                                                        ZoyaForegroundService.activeService?.refreshSession()
-                                                    },
-                                                    modifier = Modifier.testTag("voice_source_${mode.key}")
-                                                )
-                                            }
-                                        }
-
-                                        AnimatedVisibility(visible = voiceSourceMode == VoiceSourceMode.NATURAL_HD) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text(
-                                                    text = "Natural Voice Engine",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = SilverMuted
-                                                )
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    TtsQualityMode.entries.forEach { q ->
-                                                        SelectableSoftChip(
-                                                            label = q.label,
-                                                            selected = ttsQualityMode == q,
-                                                            onClick = {
-                                                                ttsQualityMode = q
-                                                                VoiceConfigManager.setTtsQualityMode(context, q)
-                                                                ZoyaForegroundService.activeService?.refreshSession()
-                                                            },
-                                                            modifier = Modifier.testTag("tts_quality_${q.key}")
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
                                 Text(
-                                    text = if (voiceSourceMode == VoiceSourceMode.NATURAL_HD) {
-                                        "Zoya Natural Voices (Non-Robotic HD)"
-                                    } else {
-                                        "Device Voice Tone & Style (Offline TTS)"
-                                    },
+                                    text = "Zoya Natural Voices (Gemini Live HD)",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = SilverMuted,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -554,11 +474,7 @@ fun VoiceEngineScreen(
                                     )
                             )
                             Text(
-                                text = if (voiceSourceMode == VoiceSourceMode.NATURAL_HD) {
-                                    "Natural HD voice active — offline TTS auto-backup ready."
-                                } else {
-                                    "Offline device voice tone, speed aur listening live apply hote hain."
-                                },
+                                text = "Gemini Live real-time voice active — changes apply live.",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = PearlWhite
                             )

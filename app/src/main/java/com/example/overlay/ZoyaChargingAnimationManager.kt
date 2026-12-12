@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -19,12 +20,16 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Log
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import java.util.Locale
 import com.example.ZoyaForegroundService
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaState
@@ -336,7 +341,7 @@ object ZoyaChargingAnimationManager {
 }
 
 /**
- * Hardware-accelerated 90fps Quantum Energy Reactor Charging Overlay displayed system-wide
+ * Hardware-accelerated 90fps Cyber-Reactor Gaming HyperCharge HUD displayed system-wide
  * when a charger is connected while the user is outside Zoya.
  */
 private class ZoyaChargingOverlayView(
@@ -352,76 +357,149 @@ private class ZoyaChargingOverlayView(
     private var lastFrameNanos = 0L
     private var elapsedSec = 0f
 
-    private val accentPrimary = if (state.isFull) Color.rgb(52, 211, 153) else Color.rgb(56, 189, 248)
-    private val accentSecondary = if (state.isFull) Color.rgb(16, 185, 129) else Color.rgb(52, 211, 153)
-    private val accentGlow = Color.rgb(34, 211, 238)
+    private val accentPrimary = if (state.isFull) Color.rgb(52, 211, 153) else Color.rgb(59, 158, 255)
+    private val accentSecondary = if (state.isFull) Color.rgb(45, 212, 191) else Color.rgb(52, 211, 153)
+    private val accentHighlight = if (state.isFull) Color.rgb(246, 210, 139) else Color.rgb(124, 212, 255)
 
     private val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+        color = Color.argb(12, Color.red(accentHighlight), Color.green(accentHighlight), Color.blue(accentHighlight))
+    }
+    private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        strokeCap = Paint.Cap.SQUARE
+    }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scannerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
     private val ringBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 10f * density
-        color = Color.argb(38, 255, 255, 255)
+        color = Color.argb(28, 255, 255, 255)
+    }
+    private val sweepGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 20f * density
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(60, Color.red(accentSecondary), Color.green(accentSecondary), Color.blue(accentSecondary))
     }
     private val progressArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 10f * density
+        strokeWidth = 9.5f * density
         strokeCap = Paint.Cap.ROUND
     }
     private val orbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2.2f * density
-        strokeCap = Paint.Cap.ROUND
     }
     private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+        strokeWidth = 2f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val tipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val boltHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(46, Color.red(accentSecondary), Color.green(accentSecondary), Color.blue(accentSecondary))
     }
     private val boltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = accentSecondary
+        color = accentHighlight
+    }
+    private val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentHighlight
+        textSize = 10.5f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        letterSpacing = 0.16f
     }
     private val percentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 48f * density
+        color = Color.rgb(246, 249, 255)
+        textSize = 46f * density
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = accentSecondary
-        textSize = 13f * density
+        textSize = 11.5f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        letterSpacing = 0.15f
+    }
+    private val chipBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(215, 19, 27, 54)
+    }
+    private val chipBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+    }
+    private val chipLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(150, 164, 200)
+        textSize = 9.5f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        letterSpacing = 0.12f
+    }
+    private val chipValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 12.5f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    private val hudPlateBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(225, 27, 38, 74)
+    }
+    private val hudPlateBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.3f * density
+    }
+    private val hudStatusLeftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(150, 164, 200)
+        textSize = 10f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
+        letterSpacing = 0.12f
+    }
+    private val hudStatusRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentHighlight
+        textSize = 10f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.RIGHT
+        letterSpacing = 0.12f
+    }
+    private val quoteTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(246, 249, 255)
+        textSize = 14f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(175, 150, 164, 200)
+        textSize = 10.5f * density
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
         letterSpacing = 0.14f
     }
-    private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.argb(195, 16, 22, 38)
-    }
-    private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.2f * density
-        color = Color.argb(110, 52, 211, 153)
-    }
-    private val quotePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(241, 245, 249)
-        textSize = 15f * density
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER
-    }
-    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(135, 203, 213, 225)
-        textSize = 12f * density
-        textAlign = Paint.Align.CENTER
-    }
 
     private val arcRect = RectF()
     private val orbitRect = RectF()
-    private val pillRect = RectF()
     private val boltPath = Path()
+    private val chamferPath = Path()
+    private val chipPath = Path()
 
     private var cachedCx = 0f
     private var cachedCy = 0f
     private var cachedRingR = 0f
+    private var quoteLayout: StaticLayout? = null
+    private var lastPlateWidthPx = 0
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -442,27 +520,50 @@ private class ZoyaChargingOverlayView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         cachedCx = w * 0.5f
-        cachedCy = h * 0.45f
-        cachedRingR = min(w, h) * 0.27f
+        cachedCy = h * 0.41f
+        cachedRingR = min(w, h) * 0.255f
 
         glowPaint.shader = RadialGradient(
             cachedCx,
             cachedCy,
             cachedRingR * 1.9f,
             intArrayOf(
-                Color.argb(115, Color.red(accentSecondary), Color.green(accentSecondary), Color.blue(accentSecondary)),
-                Color.argb(45, Color.red(accentPrimary), Color.green(accentPrimary), Color.blue(accentPrimary)),
+                Color.argb(110, Color.red(accentSecondary), Color.green(accentSecondary), Color.blue(accentSecondary)),
+                Color.argb(46, Color.red(accentPrimary), Color.green(accentPrimary), Color.blue(accentPrimary)),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.52f, 1f),
+            floatArrayOf(0f, 0.54f, 1f),
             Shader.TileMode.CLAMP
+        )
+        scannerPaint.shader = SweepGradient(
+            cachedCx,
+            cachedCy,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.TRANSPARENT,
+                Color.argb(38, Color.red(accentSecondary), Color.green(accentSecondary), Color.blue(accentSecondary)),
+                Color.argb(74, Color.red(accentHighlight), Color.green(accentHighlight), Color.blue(accentHighlight))
+            ),
+            floatArrayOf(0f, 0.72f, 0.94f, 1f)
         )
         progressArcPaint.shader = SweepGradient(
             cachedCx,
             cachedCy,
-            intArrayOf(accentPrimary, accentSecondary, accentGlow, accentPrimary),
-            floatArrayOf(0f, 0.4f, 0.78f, 1f)
+            intArrayOf(accentPrimary, accentSecondary, accentHighlight, accentPrimary),
+            floatArrayOf(0f, 0.38f, 0.78f, 1f)
         )
+
+        val maxW = min((w * 0.88f).toInt(), (368f * density).toInt())
+        val textW = (maxW - (36f * density).toInt()).coerceAtLeast(120)
+        if (textW != lastPlateWidthPx || quoteLayout == null) {
+            lastPlateWidthPx = textW
+            quoteLayout = StaticLayout.Builder
+                .obtain(state.zoyaLine, 0, state.zoyaLine.length, quoteTextPaint, textW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(2f * density, 1.0f)
+                .setMaxLines(3)
+                .build()
+        }
     }
 
     override fun doFrame(frameTimeNanos: Long) {
@@ -476,6 +577,17 @@ private class ZoyaChargingOverlayView(
         choreographer.postFrameCallback(this)
     }
 
+    private fun buildChamferRect(path: Path, left: Float, top: Float, right: Float, bottom: Float, cut: Float) {
+        path.reset()
+        path.moveTo(left + cut, top)
+        path.lineTo(right, top)
+        path.lineTo(right, bottom - cut)
+        path.lineTo(right - cut, bottom)
+        path.lineTo(left, bottom)
+        path.lineTo(left, top + cut)
+        path.close()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = cachedCx
@@ -483,103 +595,255 @@ private class ZoyaChargingOverlayView(
         val ringR = cachedRingR
         if (ringR <= 0f) return
 
-        // Smooth fade-in (0.35s) and gentle fade-out at end (after 6.1s)
-        val enterAlpha = (elapsedSec / 0.35f).coerceIn(0f, 1f)
-        val exitAlpha = if (elapsedSec > 6.1f) ((6.8f - elapsedSec) / 0.7f).coerceIn(0f, 1f) else 1f
-        val masterAlpha = enterAlpha * exitAlpha
-        val scale = 0.90f + 0.10f * enterAlpha
+        val enterT = (elapsedSec / 0.32f).coerceIn(0f, 1f)
+        val exitT = if (elapsedSec > 6.1f) ((6.8f - elapsedSec) / 0.7f).coerceIn(0f, 1f) else 1f
+        val masterAlpha = enterT * exitT
+        val easeOut = 1f - (1f - enterT) * (1f - enterT)
+        val scale = 0.92f + 0.08f * easeOut
 
-        // 1. Deep obsidian translucent scrim
-        backdropPaint.color = Color.argb((226 * masterAlpha).toInt(), 5, 9, 20)
+        // 1. Deep cyber obsidian scrim + subtle tactical grid
+        backdropPaint.color = Color.argb((240 * masterAlpha).toInt(), 5, 8, 20)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backdropPaint)
+
+        val step = 34f * density
+        gridPaint.alpha = (14 * masterAlpha).toInt()
+        var gx = step
+        while (gx < width) {
+            canvas.drawLine(gx, 0f, gx, height.toFloat(), gridPaint)
+            gx += step
+        }
+        var gy = step
+        while (gy < height) {
+            canvas.drawLine(0f, gy, width.toFloat(), gy, gridPaint)
+            gy += step
+        }
+
+        // Corner HUD reticles
+        val m = 20f * density
+        val bLen = 24f * density
+        bracketPaint.color = Color.argb((130 * masterAlpha).toInt(), Color.red(accentSecondary), Color.green(accentSecondary), Color.blue(accentSecondary))
+        canvas.drawLine(m, m, m + bLen, m, bracketPaint)
+        canvas.drawLine(m, m, m, m + bLen, bracketPaint)
+        canvas.drawLine(width - m, m, width - m - bLen, m, bracketPaint)
+        canvas.drawLine(width - m, m, width - m, m + bLen, bracketPaint)
+        canvas.drawLine(m, height - m, m + bLen, height - m, bracketPaint)
+        canvas.drawLine(m, height - m, m, height - m - bLen, bracketPaint)
+        canvas.drawLine(width - m, height - m, width - m - bLen, height - m, bracketPaint)
+        canvas.drawLine(width - m, height - m, width - m, height - m - bLen, bracketPaint)
 
         canvas.save()
         canvas.scale(scale, scale, cx, cy)
 
-        // 2. Pulsing volumetric energy aura
-        val pulse = 1f + 0.06f * sin(elapsedSec * 4.2f)
-        glowPaint.alpha = (255 * masterAlpha).toInt()
-        canvas.drawCircle(cx, cy, ringR * 1.75f * pulse, glowPaint)
+        // Top Gaming Header
+        headerPaint.alpha = (230 * masterAlpha).toInt()
+        val headerStr = if (state.isFull) "ZOYA HYPERCORE // MAX OUTPUT" else "ZOYA HYPERCORE // TURBO LINK"
+        canvas.drawText(headerStr, cx, cy - ringR * 1.48f, headerPaint)
 
-        // 3. Inward-flowing luminous charging particles
-        for (i in 0 until 18) {
-            val phase = (elapsedSec * 0.75f + i / 18f) % 1f
-            val angle = (i * 0.85f) + elapsedSec * 0.55f
-            val dist = ringR * (1.72f - phase * 0.70f)
-            val px = cx + cos(angle) * dist
-            val py = cy + sin(angle) * dist
-            val pAlpha = (sin(phase * PI.toFloat()) * 210f * masterAlpha).toInt().coerceIn(0, 255)
-            particlePaint.color = if (i % 2 == 0) {
-                Color.argb(pAlpha, 52, 211, 153)
+        // 2. Pulsing reactor bloom halo
+        val pulse = 1f + 0.06f * sin(elapsedSec * 4.4f)
+        glowPaint.alpha = (255 * masterAlpha).toInt()
+        canvas.drawCircle(cx, cy, ringR * 1.65f * pulse, glowPaint)
+
+        // 3. Rotating radar sweep wedge inside core
+        canvas.save()
+        canvas.rotate((elapsedSec * 128f) % 360f, cx, cy)
+        scannerPaint.alpha = (255 * masterAlpha).toInt()
+        canvas.drawCircle(cx, cy, ringR * 0.88f, scannerPaint)
+        canvas.restore()
+
+        val progressT = (elapsedSec / 0.90f).coerceIn(0f, 1f)
+        val easedProgress = 1f - (1f - progressT) * (1f - progressT) * (1f - progressT)
+        val animPct = state.batteryPercent * easedProgress
+        val sweepDeg = (animPct / 100f) * 360f
+
+        // 4. 40 Precision laser tachometer ticks
+        val totalTicks = 40
+        val litTicks = ((animPct / 100f) * totalTicks).toInt()
+        val tickInnerR = ringR * 1.15f
+        for (t in 0 until totalTicks) {
+            val deg = -90f + (t * (360f / totalTicks))
+            val rad = deg * (PI / 180.0).toFloat()
+            val isMajor = t % 5 == 0
+            val tickLen = (if (isMajor) 9f else 5f) * density
+            val rOut = tickInnerR + tickLen
+            val x1 = cx + cos(rad) * tickInnerR
+            val y1 = cy + sin(rad) * tickInnerR
+            val x2 = cx + cos(rad) * rOut
+            val y2 = cy + sin(rad) * rOut
+            if (t <= litTicks) {
+                val c = if (state.isFull && isMajor) accentHighlight else accentSecondary
+                tickPaint.color = Color.argb((235 * masterAlpha).toInt(), Color.red(c), Color.green(c), Color.blue(c))
             } else {
-                Color.argb(pAlpha, 56, 189, 248)
+                tickPaint.color = Color.argb((36 * masterAlpha).toInt(), 246, 249, 255)
             }
-            canvas.drawCircle(px, py, (2.2f + (1f - phase) * 2.2f) * density, particlePaint)
+            tickPaint.strokeWidth = (if (isMajor) 2.2f else 1.4f) * density
+            canvas.drawLine(x1, y1, x2, y2, tickPaint)
         }
 
-        // 4. Outer counter-rotating holographic orbit rings
-        val outerR = ringR * 1.18f
-        orbitRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
-        orbitPaint.color = Color.argb((140 * masterAlpha).toInt(), 56, 189, 248)
-        canvas.drawArc(orbitRect, elapsedSec * 72f, 110f, false, orbitPaint)
-        canvas.drawArc(orbitRect, elapsedSec * 72f + 180f, 95f, false, orbitPaint)
+        // 5. Outer 4-segment rotating armor shroud arcs
+        val spinAngle = (elapsedSec * 85f) % 360f
+        val armorR = ringR * 1.32f
+        orbitRect.set(cx - armorR, cy - armorR, cx + armorR, cy + armorR)
+        orbitPaint.strokeCap = Paint.Cap.BUTT
+        orbitPaint.strokeWidth = 2.4f * density
+        for (seg in 0 until 4) {
+            val a = if (seg % 2 == 0) 158 else 78
+            orbitPaint.color = Color.argb((a * masterAlpha).toInt(), Color.red(accentHighlight), Color.green(accentHighlight), Color.blue(accentHighlight))
+            canvas.drawArc(orbitRect, spinAngle + seg * 90f, 46f, false, orbitPaint)
+        }
 
-        val innerOrbitR = ringR * 0.86f
-        orbitRect.set(cx - innerOrbitR, cy - innerOrbitR, cx + innerOrbitR, cy + innerOrbitR)
-        orbitPaint.color = Color.argb((125 * masterAlpha).toInt(), 52, 211, 153)
-        canvas.drawArc(orbitRect, -elapsedSec * 96f, 130f, false, orbitPaint)
+        // 6. Inner 3-segment counter-rotating gyro ring
+        val innerR = ringR * 0.80f
+        orbitRect.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+        orbitPaint.strokeCap = Paint.Cap.ROUND
+        orbitPaint.strokeWidth = 1.8f * density
+        orbitPaint.color = Color.argb((118 * masterAlpha).toInt(), Color.red(accentPrimary), Color.green(accentPrimary), Color.blue(accentPrimary))
+        for (seg in 0 until 3) {
+            canvas.drawArc(orbitRect, -spinAngle * 1.45f + seg * 120f, 68f, false, orbitPaint)
+        }
 
-        // 5. Main Battery Percentage Progress Ring
+        // 7. Spiraling warp particles + streak trails
+        for (i in 0 until 20) {
+            val p = (elapsedSec * 0.72f + i / 20f) % 1f
+            val spiralAngle = (i * 0.92f) + (spinAngle * 0.02f) + (p * 0.45f)
+            val distHead = ringR * (1.52f - p * 0.56f)
+            val distTail = distHead + (10f * density * (1f - p * 0.4f))
+            val pAlpha = (sin(p * PI.toFloat()) * 220f * masterAlpha).toInt().coerceIn(0, 255)
+            val col = when {
+                i % 5 == 0 -> accentHighlight
+                i % 2 == 0 -> accentSecondary
+                else -> accentPrimary
+            }
+            particlePaint.color = Color.argb(pAlpha, Color.red(col), Color.green(col), Color.blue(col))
+            val hx = cx + cos(spiralAngle) * distHead
+            val hy = cy + sin(spiralAngle) * distHead
+            val tx = cx + cos(spiralAngle - 0.05f) * distTail
+            val ty = cy + sin(spiralAngle - 0.05f) * distTail
+            canvas.drawLine(tx, ty, hx, hy, particlePaint)
+            canvas.drawCircle(hx, hy, (2.0f + (1f - p) * 1.5f) * density, particlePaint)
+        }
+
+        // 8. Main progress track + soft glow + sweep arc + tip plasma orb
         arcRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
-        ringBgPaint.alpha = (42 * masterAlpha).toInt()
+        ringBgPaint.alpha = (28 * masterAlpha).toInt()
         canvas.drawCircle(cx, cy, ringR, ringBgPaint)
 
-        val animPct = (state.batteryPercent * (elapsedSec / 0.85f).coerceIn(0f, 1f))
-        val sweep = (animPct / 100f) * 360f
-        progressArcPaint.alpha = (255 * masterAlpha).toInt()
-        canvas.drawArc(arcRect, -90f, sweep, false, progressArcPaint)
+        sweepGlowPaint.alpha = (64 * masterAlpha).toInt()
+        canvas.drawArc(arcRect, -90f, sweepDeg, false, sweepGlowPaint)
 
-        // 6. Central Lightning Bolt
-        val boltSize = 18f * density * (1f + 0.08f * sin(elapsedSec * 5.2f))
+        progressArcPaint.alpha = (255 * masterAlpha).toInt()
+        canvas.drawArc(arcRect, -90f, sweepDeg, false, progressArcPaint)
+
+        val tipRad = ((-90f + sweepDeg) * (PI / 180.0)).toFloat()
+        val tipX = cx + cos(tipRad) * ringR
+        val tipY = cy + sin(tipRad) * ringR
+        tipPaint.color = Color.argb((115 * masterAlpha).toInt(), Color.red(accentHighlight), Color.green(accentHighlight), Color.blue(accentHighlight))
+        canvas.drawCircle(tipX, tipY, 9.5f * density, tipPaint)
+        tipPaint.color = Color.argb((255 * masterAlpha).toInt(), 246, 249, 255)
+        canvas.drawCircle(tipX, tipY, 4.2f * density, tipPaint)
+
+        // 9. Central Bolt + Halo + Percentage + Mode Badge
         val by = cy - 42f * density
+        boltHaloPaint.alpha = (46 * masterAlpha).toInt()
+        canvas.drawCircle(cx, by, 17f * density * pulse, boltHaloPaint)
+
+        val boltSize = 14f * density * pulse
         boltPath.reset()
         boltPath.moveTo(cx + 2f * density, by - boltSize)
         boltPath.lineTo(cx - boltSize * 0.58f, by + 2f * density)
         boltPath.lineTo(cx - 1f * density, by + 2f * density)
-        boltPath.lineTo(cx - 4f * density, by + boltSize)
+        boltPath.lineTo(cx - 3.5f * density, by + boltSize)
         boltPath.lineTo(cx + boltSize * 0.62f, by - 3f * density)
         boltPath.lineTo(cx + 1f * density, by - 3f * density)
         boltPath.close()
         boltPaint.alpha = (255 * masterAlpha).toInt()
         canvas.drawPath(boltPath, boltPaint)
 
-        // 7. Battery Percent & Status Text
         percentPaint.alpha = (255 * masterAlpha).toInt()
-        canvas.drawText("${state.batteryPercent}%", cx, cy + 20f * density, percentPaint)
+        canvas.drawText("${state.batteryPercent}%", cx, cy + 19f * density, percentPaint)
 
         val badgeLabel = when {
-            state.isFull -> "FULL CHARGED"
-            state.isFastCharging -> "FAST CHARGING • ${String.format("%.1f", state.temperatureC)}°C"
-            else -> "CHARGING • ${String.format("%.1f", state.temperatureC)}°C"
+            state.isFull -> "OVERDRIVE 100%"
+            state.isFastCharging -> "HYPER CHARGE"
+            else -> "ACTIVE CHARGE"
         }
-        badgePaint.alpha = (235 * masterAlpha).toInt()
-        canvas.drawText(badgeLabel, cx, cy + 48f * density, badgePaint)
+        badgePaint.alpha = (240 * masterAlpha).toInt()
+        canvas.drawText(badgeLabel, cx, cy + 44f * density, badgePaint)
 
-        // 8. Zoya Voice Reaction Glass Pill
-        val pillWidth = min(width * 0.86f, 340f * density)
-        val pillHeight = 56f * density
-        val pillTop = cy + ringR + 46f * density
-        pillRect.set(cx - pillWidth * 0.5f, pillTop, cx + pillWidth * 0.5f, pillTop + pillHeight)
-        pillBgPaint.alpha = (205 * masterAlpha).toInt()
-        pillBorderPaint.alpha = (120 * masterAlpha).toInt()
-        canvas.drawRoundRect(pillRect, 28f * density, 28f * density, pillBgPaint)
-        canvas.drawRoundRect(pillRect, 28f * density, 28f * density, pillBorderPaint)
+        // 10. Gaming Telemetry Micro-Strip (TEMP | POWER | CORE)
+        val panelWidth = min(width * 0.88f, 368f * density)
+        val panelLeft = cx - panelWidth * 0.5f
+        val chipGap = 8f * density
+        val chipW = (panelWidth - chipGap * 2f) / 3f
+        val chipH = 44f * density
+        val chipTop = cy + ringR + 36f * density
+        val chipCut = 8f * density
 
-        quotePaint.alpha = (245 * masterAlpha).toInt()
-        canvas.drawText(state.zoyaLine, cx, pillTop + 33f * density, quotePaint)
+        val labels = arrayOf("TEMP", "POWER", "CORE")
+        val values = arrayOf(
+            String.format(Locale.US, "%.1f°C", state.temperatureC),
+            when {
+                state.isFull -> "MAXED"
+                state.isFastCharging -> "TURBO"
+                else -> "STEADY"
+            },
+            if (state.isFull) "READY" else "BOOST"
+        )
+        val accents = intArrayOf(accentHighlight, accentSecondary, accentPrimary)
 
-        hintPaint.alpha = (145 * masterAlpha).toInt()
-        canvas.drawText("Tap anywhere to dismiss", cx, pillTop + pillHeight + 28f * density, hintPaint)
+        chipBgPaint.alpha = (218 * masterAlpha).toInt()
+        chipLabelPaint.alpha = (230 * masterAlpha).toInt()
+        for (idx in 0 until 3) {
+            val cLeft = panelLeft + idx * (chipW + chipGap)
+            buildChamferRect(chipPath, cLeft, chipTop, cLeft + chipW, chipTop + chipH, chipCut)
+            canvas.drawPath(chipPath, chipBgPaint)
+            val cAccent = accents[idx]
+            chipBorderPaint.color = Color.argb((95 * masterAlpha).toInt(), Color.red(cAccent), Color.green(cAccent), Color.blue(cAccent))
+            canvas.drawPath(chipPath, chipBorderPaint)
+
+            val cCenterX = cLeft + chipW * 0.5f
+            canvas.drawText(labels[idx], cCenterX, chipTop + 17f * density, chipLabelPaint)
+            chipValuePaint.color = Color.argb((255 * masterAlpha).toInt(), Color.red(cAccent), Color.green(cAccent), Color.blue(cAccent))
+            canvas.drawText(values[idx], cCenterX, chipTop + 34f * density, chipValuePaint)
+        }
+
+        // 11. Chamfered Cyber-Gaming Zoya Dialogue Plate
+        val layout = quoteLayout
+        val quoteH = (layout?.height ?: (22f * density).toInt()).toFloat()
+        val plateTop = chipTop + chipH + 14f * density
+        val plateH = 38f * density + quoteH + 16f * density
+        buildChamferRect(chipPath, panelLeft, plateTop, panelLeft + panelWidth, plateTop + plateH, 14f * density)
+
+        hudPlateBgPaint.alpha = (228 * masterAlpha).toInt()
+        canvas.drawPath(chipPath, hudPlateBgPaint)
+        hudPlateBorderPaint.shader = LinearGradient(
+            panelLeft,
+            plateTop,
+            panelLeft + panelWidth,
+            plateTop,
+            intArrayOf(accentPrimary, accentSecondary, accentHighlight),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        hudPlateBorderPaint.alpha = (215 * masterAlpha).toInt()
+        canvas.drawPath(chipPath, hudPlateBorderPaint)
+
+        hudStatusLeftPaint.alpha = (230 * masterAlpha).toInt()
+        hudStatusRightPaint.alpha = (240 * masterAlpha).toInt()
+        canvas.drawText("ZOYA // LIVE STATUS", panelLeft + 18f * density, plateTop + 22f * density, hudStatusLeftPaint)
+        canvas.drawText(if (state.isFull) "FULL" else "CHARGING", panelLeft + panelWidth - 18f * density, plateTop + 22f * density, hudStatusRightPaint)
+
+        if (layout != null) {
+            canvas.save()
+            quoteTextPaint.alpha = (250 * masterAlpha).toInt()
+            canvas.translate(panelLeft + 18f * density, plateTop + 34f * density)
+            layout.draw(canvas)
+            canvas.restore()
+        }
+
+        hintPaint.alpha = (180 * masterAlpha).toInt()
+        val hintLabel = if (state.isPreview) "PREVIEW MODE • TAP ANYWHERE TO CLOSE" else "TAP ANYWHERE TO DISMISS"
+        canvas.drawText(hintLabel, cx, plateTop + plateH + 26f * density, hintPaint)
 
         canvas.restore()
     }

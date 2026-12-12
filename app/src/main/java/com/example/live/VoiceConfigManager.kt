@@ -36,51 +36,9 @@ enum class TtsSpeedPreset(
     }
 }
 
-enum class TtsQualityMode(
-    val key: String,
-    val label: String,
-    val modelId: String
-) {
-    FAST("fast", "Fast (Flash TTS)", "gemini-2.5-flash-preview-tts"),
-    PREMIUM("premium", "Premium (Pro TTS)", "gemini-2.5-pro-preview-tts");
-
-    companion object {
-        const val FAST_MODEL_ID = "gemini-2.5-flash-preview-tts"
-        const val PREMIUM_MODEL_ID = "gemini-2.5-pro-preview-tts"
-
-        fun fromKey(key: String?): TtsQualityMode {
-            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: FAST
-        }
-    }
-}
-
-enum class VoiceSourceMode(
-    val key: String,
-    val label: String,
-    val description: String
-) {
-    NATURAL_HD(
-        key = "natural_hd",
-        label = "Natural HD (Zoya AI)",
-        description = "Real human-like Bangla & Banglish female voice"
-    ),
-    DEVICE_OFFLINE(
-        key = "device_offline",
-        label = "Offline Device TTS",
-        description = "Phone built-in TTS (works offline, sounds robotic)"
-    );
-
-    companion object {
-        fun fromKey(key: String?): VoiceSourceMode {
-            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: NATURAL_HD
-        }
-    }
-}
-
 /**
- * Centralizes user name phonetic pronunciation overrides for TTS & Zoya Voice Engine,
- * plus active-listening patience, speech rate, voice source mode, TTS quality engine, and
- * anti-interruption shield settings.
+ * Centralizes user name phonetic pronunciation overrides for TTS & Gemini Live Voice Engine,
+ * plus active-listening patience, speech rate, and anti-interruption shield settings.
  */
 object VoiceConfigManager {
     private const val PREFS_NAME = "ZoyaPrefs"
@@ -90,8 +48,6 @@ object VoiceConfigManager {
     const val KEY_LISTENING_PATIENCE = "zoya_listening_patience"
     const val KEY_ANTI_INTERRUPT_SHIELD = "zoya_anti_interrupt_shield"
     const val KEY_TTS_SPEED_PRESET = "zoya_tts_speed_preset"
-    const val KEY_TTS_QUALITY_MODE = "zoya_tts_quality_mode"
-    const val KEY_VOICE_SOURCE_MODE = "zoya_voice_source_mode"
 
     private val asciiWordPattern = Regex("^[A-Za-z0-9_ ]+$")
 
@@ -209,35 +165,5 @@ object VoiceConfigManager {
 
     fun getTtsRateMultiplier(context: Context): Float {
         return getTtsSpeedPreset(context).rateMultiplier
-    }
-
-    fun getTtsQualityMode(context: Context): TtsQualityMode {
-        val raw = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_TTS_QUALITY_MODE, TtsQualityMode.FAST.key)
-        return TtsQualityMode.fromKey(raw)
-    }
-
-    fun setTtsQualityMode(context: Context, mode: TtsQualityMode) {
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_TTS_QUALITY_MODE, mode.key)
-            .apply()
-    }
-
-    fun getVoiceSourceMode(context: Context): VoiceSourceMode {
-        val raw = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_VOICE_SOURCE_MODE, VoiceSourceMode.NATURAL_HD.key)
-        return VoiceSourceMode.fromKey(raw)
-    }
-
-    fun setVoiceSourceMode(context: Context, mode: VoiceSourceMode) {
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_VOICE_SOURCE_MODE, mode.key)
-            .apply()
     }
 }

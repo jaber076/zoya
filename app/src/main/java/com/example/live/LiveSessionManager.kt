@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.provider.ContactsContract
+import android.util.Base64
 import android.util.Log
 import com.example.brain.BrainCategory
 import com.example.brain.BrainMemory
@@ -13,7 +14,6 @@ import com.example.brain.ZoyaBrainRepository
 import com.example.features.ZoyaRomanticFeaturesManager
 import com.example.tools.ContactNameMatcher
 import com.example.tools.ToolExecutionEngine
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,21 +25,29 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-
-import android.media.AudioAttributes
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 
 enum class ZoyaState {
     IDLE,
@@ -47,337 +55,19 @@ enum class ZoyaState {
     SPEAKING
 }
 
-interface FallbackTtsSpeaker {
-    suspend fun speakBlocking(
-        context: Context,
-        text: String,
-        language: ZoyaLanguage,
-        onStarted: () -> Unit,
-        isCancelled: () -> Boolean
-    )
-
-    fun stop()
-
-    fun warmUp(context: Context) {}
-
-    fun shutdown() {
-        stop()
-    }
-}
-
-class AndroidFallbackTtsSpeaker(
-    private val onAudioOut: ((ByteArray) -> Unit)? = null,
-    private val onUnavailable: (() -> Unit)? = null
-) : FallbackTtsSpeaker {
-    private val ttsLock = Any()
-    private val speakMutex = Mutex()
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var persistentTts: TextToSpeech? = null
-    private var initDeferred: CompletableDeferred<Boolean>? = null
-    private val activeUtteranceId = AtomicReference<String?>(null)
-    private val activeCompletionRef = AtomicReference<CompletableDeferred<Boolean>?>(null)
-    private val activeOnStartedRef = AtomicReference<(() -> Unit)?>(null)
-    private val activeCancelledCheckRef = AtomicReference<(() -> Boolean)?>(null)
-    private val startedSignaled = AtomicBoolean(false)
-    private val reportedUnavailable = AtomicBoolean(false)
-
-    override fun warmUp(context: Context) {
-        val appCtx = context.applicationContext
-        synchronized(ttsLock) {
-            if (persistentTts != null && initDeferred?.isCompleted == true) {
-                return
-            }
-            if (initDeferred == null || initDeferred?.isCompleted == true) {
-                ensureTtsInitializedLocked(appCtx)
-            }
-        }
-    }
-
-    private fun ensureTtsInitializedLocked(appCtx: Context): CompletableDeferred<Boolean> {
-        val existing = persistentTts
-        val existingDeferred = initDeferred
-        if (existing != null && existingDeferred != null) {
-            return existingDeferred
-        }
-        val ready = CompletableDeferred<Boolean>()
-        initDeferred = ready
-
-        val createTts = Runnable {
-            val initialRef = AudioPcmUtils.createPreferredTextToSpeech(appCtx) { ttsInstance, ok ->
-                if (ok && ttsInstance != null) {
-                    runCatching {
-                        ttsInstance.setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
-                        ttsInstance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {
-                                val expected = activeUtteranceId.get()
-                                if (expected != null && utteranceId == expected) {
-                                    val isCancelled = activeCancelledCheckRef.get()?.invoke() == true
-                                    if (!isCancelled && startedSignaled.compareAndSet(false, true)) {
-                                        activeOnStartedRef.get()?.invoke()
-                                    }
-                                }
-                            }
-
-                            override fun onDone(utteranceId: String?) {
-                                if (utteranceId == activeUtteranceId.get()) {
-                                    activeUtteranceId.set(null)
-                                    activeCompletionRef.getAndSet(null)?.complete(true)
-                                }
-                            }
-
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String?) {
-                                Log.w("ZoyaDeviceTts", "Persistent TTS onError for $utteranceId")
-                                if (utteranceId == activeUtteranceId.get()) {
-                                    activeUtteranceId.set(null)
-                                    activeCompletionRef.getAndSet(null)?.complete(false)
-                                }
-                            }
-
-                            override fun onError(utteranceId: String?, errorCode: Int) {
-                                Log.w("ZoyaDeviceTts", "Persistent TTS onError code=$errorCode for $utteranceId")
-                                if (utteranceId == activeUtteranceId.get()) {
-                                    activeUtteranceId.set(null)
-                                    activeCompletionRef.getAndSet(null)?.complete(false)
-                                }
-                            }
-                        })
-                    }
-                    synchronized(ttsLock) {
-                        if (initDeferred === ready) {
-                            persistentTts = ttsInstance
-                        } else {
-                            runCatching { ttsInstance.shutdown() }
-                        }
-                    }
-                } else {
-                    Log.e("ZoyaDeviceTts", "Persistent TTS init failed across available engines")
-                    synchronized(ttsLock) {
-                        persistentTts = null
-                        initDeferred = null
-                    }
-                    runCatching { ttsInstance?.shutdown() }
-                    if (reportedUnavailable.compareAndSet(false, true)) {
-                        onUnavailable?.invoke()
-                    }
-                }
-                ready.complete(ok)
-            }
-            synchronized(ttsLock) {
-                if (initDeferred === ready && persistentTts == null) {
-                    persistentTts = initialRef
-                }
-            }
-        }
-
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            createTts.run()
-        } else {
-            mainHandler.post(createTts)
-        }
-        return ready
-    }
-
-    override suspend fun speakBlocking(
-        context: Context,
-        text: String,
-        language: ZoyaLanguage,
-        onStarted: () -> Unit,
-        isCancelled: () -> Boolean
-    ) {
-        val appCtx = context.applicationContext
-        val sanitized = AudioPcmUtils.sanitizeTextForSpeech(text)
-        val clean = VoiceConfigManager.applyPhoneticNameToTtsText(appCtx, sanitized)
-        if (clean.isEmpty() || isCancelled()) return
-
-        speakMutex.withLock {
-            if (isCancelled()) return
-
-            val ready = synchronized(ttsLock) {
-                ensureTtsInitializedLocked(appCtx)
-            }
-            val initialized = withTimeoutOrNull(4_000L) { ready.await() } == true
-            val activeTts = synchronized(ttsLock) { persistentTts }
-            if (!initialized || activeTts == null || isCancelled()) {
-                if (!initialized) {
-                    synchronized(ttsLock) {
-                        runCatching { persistentTts?.shutdown() }
-                        persistentTts = null
-                        initDeferred = null
-                    }
-                    if (reportedUnavailable.compareAndSet(false, true)) {
-                        onUnavailable?.invoke()
-                    }
-                }
-                return
-            }
-
-            val hasBengaliScript = AudioPcmUtils.containsBengaliScript(clean)
-            val (chosenLocale, chosenText) = AudioPcmUtils.resolveDeviceTtsLocaleAndText(
-                tts = activeTts,
-                langKey = language,
-                cleanDefault = clean,
-                cleanBengali = if (hasBengaliScript) clean else null,
-                cleanEnglish = if (!hasBengaliScript) clean else null
-            )
-            AudioPcmUtils.configureDeviceTtsVoiceAndTone(appCtx, activeTts, chosenLocale)
-
-            // Prefer synthesizeToFile -> 24kHz PCM -> ZoyaAudioOut Track so playback cannot be silenced
-            // by external-process VoIP/VOICE_COMMUNICATION audio-focus suppression on emulators/OEMs.
-            val pcmSink = onAudioOut
-            if (pcmSink != null && trySynthesizeToAudioOut(appCtx, activeTts, chosenText, pcmSink, onStarted, isCancelled)) {
-                return
-            }
-
-            if (isCancelled()) return
-
-            val done = CompletableDeferred<Boolean>()
-            val utteranceId = "zoya_live_${UUID.randomUUID()}"
-            startedSignaled.set(false)
-            activeOnStartedRef.set(onStarted)
-            activeCancelledCheckRef.set(isCancelled)
-            activeCompletionRef.set(done)
-            activeUtteranceId.set(utteranceId)
-
-            val params = Bundle().apply {
-                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
-            }
-            val res = runCatching {
-                activeTts.speak(chosenText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-            }.getOrDefault(TextToSpeech.ERROR)
-
-            if (res != TextToSpeech.SUCCESS) {
-                Log.w("ZoyaDeviceTts", "activeTts.speak failed (res=$res); resetting persistent TTS")
-                activeUtteranceId.compareAndSet(utteranceId, null)
-                activeCompletionRef.compareAndSet(done, null)
-                done.complete(false)
-                synchronized(ttsLock) {
-                    runCatching { persistentTts?.shutdown() }
-                    persistentTts = null
-                    initDeferred = null
-                }
-                return
-            }
-
-            if (!isCancelled() && startedSignaled.compareAndSet(false, true)) {
-                onStarted()
-            }
-
-            try {
-                withTimeoutOrNull(18_000L) {
-                    done.await()
-                }
-            } finally {
-                activeUtteranceId.compareAndSet(utteranceId, null)
-                activeCompletionRef.compareAndSet(done, null)
-                activeOnStartedRef.set(null)
-                activeCancelledCheckRef.set(null)
-                if (isCancelled()) {
-                    runCatching { activeTts.stop() }
-                }
-            }
-        }
-    }
-
-    private suspend fun trySynthesizeToAudioOut(
-        appCtx: Context,
-        activeTts: TextToSpeech,
-        chosenText: String,
-        pcmSink: (ByteArray) -> Unit,
-        onStarted: () -> Unit,
-        isCancelled: () -> Boolean
-    ): Boolean {
-        val tempFile = runCatching {
-            java.io.File.createTempFile("zoya_tts_", ".wav", appCtx.cacheDir)
-        }.getOrNull() ?: return false
-
-        val done = CompletableDeferred<Boolean>()
-        val utteranceId = "zoya_synth_${UUID.randomUUID()}"
-        startedSignaled.set(false)
-        activeOnStartedRef.set(null)
-        activeCancelledCheckRef.set(isCancelled)
-        activeCompletionRef.set(done)
-        activeUtteranceId.set(utteranceId)
-
-        return try {
-            val synthRes = runCatching {
-                activeTts.synthesizeToFile(chosenText, Bundle(), tempFile, utteranceId)
-            }.getOrDefault(TextToSpeech.ERROR)
-
-            if (synthRes != TextToSpeech.SUCCESS) {
-                return false
-            }
-
-            val ok = withTimeoutOrNull(7_500L) { done.await() } == true
-            if (!ok || isCancelled() || !tempFile.exists() || tempFile.length() <= 64L) {
-                return false
-            }
-
-            val wavBytes = runCatching { tempFile.readBytes() }.getOrNull() ?: return false
-            val pcm24k = VoiceDualTtsEngine.stripWavHeaderAndNormalizeTo24kPcm(wavBytes, "audio/wav")
-            if (pcm24k.size < 320 || isCancelled()) {
-                return false
-            }
-
-            if (startedSignaled.compareAndSet(false, true)) {
-                onStarted()
-            }
-            var offset = 0
-            val chunkSize = 2400
-            while (offset < pcm24k.size && !isCancelled()) {
-                val len = minOf(chunkSize, pcm24k.size - offset)
-                val slice = if (offset == 0 && len == pcm24k.size) pcm24k else pcm24k.copyOfRange(offset, offset + len)
-                pcmSink(slice)
-                offset += len
-            }
-            true
-        } catch (_: Exception) {
-            false
-        } finally {
-            activeUtteranceId.compareAndSet(utteranceId, null)
-            activeCompletionRef.compareAndSet(done, null)
-            activeOnStartedRef.set(null)
-            activeCancelledCheckRef.set(null)
-            runCatching { tempFile.delete() }
-        }
-    }
-
-    override fun stop() {
-        activeUtteranceId.set(null)
-        activeOnStartedRef.set(null)
-        activeCancelledCheckRef.set(null)
-        activeCompletionRef.getAndSet(null)?.complete(false)
-        synchronized(ttsLock) {
-            runCatching { persistentTts?.stop() }
-        }
-    }
-
-    override fun shutdown() {
-        stop()
-        synchronized(ttsLock) {
-            runCatching { persistentTts?.shutdown() }
-            persistentTts = null
-            initDeferred = null
-        }
-    }
-}
+data class LiveEndpointCandidate(
+    val versionPath: String,
+    val modelName: String,
+    val compatMode: Boolean = false
+)
 
 /**
- * Modular, Low-Latency Zoya Voice Session Orchestrator:
- *   Mic VAD (VoiceUtteranceSegmenter)
- *     -> STT (`gemini-3.5-transcribe` via VoiceSttEngine)
- *     -> Streaming LLM + Tools (`gemini-3.8-flash` SSE via VoiceLlmEngine)
- *     -> Hybrid Natural HD Voice (`VoiceDualTtsEngine` with `Aoede`/`Leda`/etc.)
- *        OR Offline Device TextToSpeech (`AndroidFallbackTtsSpeaker` automatic fallback)
- *
- * Guarantees:
- * - Active conversation uses strictly LISTENING and SPEAKING states (no Thinking/Idle flicker).
- * - Instant user interruption cancels STT/LLM/TTS calls and AudioTrack immediately.
+ * Original Real-Time Gemini Live Bidirectional WebSocket Session (`BidiGenerateContent`):
+ * - Streams 16 kHz mono PCM16 microphone audio + camera/screen JPEG frames directly over WebSocket.
+ * - Receives 24 kHz native Gemini Live audio (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Despina`),
+ *   input/output transcriptions, native interruption (`serverContent.interrupted`), and direct
+ *   device tool calls (`DualModelRouter.allLiveToolsJson`).
+ * - Keeps active states strictly LISTENING and SPEAKING (IDLE only when stopped/paused).
  */
 class LiveSessionManager(
     private val context: Context,
@@ -386,15 +76,48 @@ class LiveSessionManager(
     private val onInterrupt: () -> Unit = {},
     private val isAudioPlaybackBusy: () -> Boolean = { false },
     private val onUserSpeechTranscribed: (String) -> Unit = {},
-    private val sttEngine: VoiceSttEngine = VoiceSttEngine(),
-    private val llmEngine: VoiceLlmEngine = VoiceLlmEngine(context.applicationContext),
-    private val fallbackSpeaker: FallbackTtsSpeaker = AndroidFallbackTtsSpeaker(onAudioOut = onAudioOut),
-    private val dualTtsEngine: VoiceDualTtsEngine = VoiceDualTtsEngine()
+    private val httpClient: OkHttpClient = defaultLiveClient,
+    private val webSocketFactory: ((Request, WebSocketListener) -> WebSocket)? = null
 ) {
     companion object {
-        private const val TAG = "ZoyaVoiceSession"
+        private const val TAG = "ZoyaLiveSession"
         private const val MAX_TRANSCRIPT_MESSAGES = 80
-        private const val TURN_TIMEOUT_MS = 38_000L
+        private const val PCM_BATCH_MAX_BYTES = 1280 // 40ms @ 16kHz mono PCM16
+        private const val PCM_BATCH_MAX_AGE_MS = 38L
+        private const val VIDEO_FRAME_MIN_INTERVAL_MS = 750L
+
+        internal val LIVE_CANDIDATES: List<LiveEndpointCandidate> = listOf(
+            LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
+            LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
+            LiveEndpointCandidate("v1beta", "models/gemini-3.8-live", compatMode = false),
+            LiveEndpointCandidate("v1alpha", "models/gemini-3.8-live", compatMode = false),
+            LiveEndpointCandidate("v1beta", "models/gemini-3.1-flash-live-preview", compatMode = false),
+            LiveEndpointCandidate("v1beta", "models/gemini-2.0-flash-live-001", compatMode = false),
+            LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = true),
+            LiveEndpointCandidate("v1beta", "models/gemini-2.0-flash-live-001", compatMode = true)
+        )
+
+        private val defaultLiveClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
+                .build()
+        }
+
+        private val json = Json { ignoreUnknownKeys = true }
+
+        @Volatile
+        private var cachedWorkingKey: String = ""
+
+        @Volatile
+        private var cachedWorkingCandidateIdx: Int = 0
+
+        internal fun resetEndpointCacheForTest() {
+            cachedWorkingKey = ""
+            cachedWorkingCandidateIdx = 0
+        }
     }
 
     private val appContext = context.applicationContext
@@ -410,26 +133,31 @@ class LiveSessionManager(
     private val _messages = MutableStateFlow<List<String>>(emptyList())
     val messages: StateFlow<List<String>> = _messages.asStateFlow()
 
-    private val _activeTtsModel = MutableStateFlow("device-tts")
-    val activeTtsModel: StateFlow<String> = _activeTtsModel.asStateFlow()
+    private val _activeLiveModel = MutableStateFlow("gemini-live")
+    val activeLiveModel: StateFlow<String> = _activeLiveModel.asStateFlow()
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val brainRepository = ZoyaBrainRepository(appContext)
 
-    private val turnSequence = AtomicLong(0L)
+    private val sessionGeneration = AtomicLong(0L)
+    private val playbackGeneration = AtomicLong(0L)
     private val sessionActiveFlag = AtomicBoolean(false)
     private val micStreamingFlag = AtomicBoolean(false)
     private val isTurnStreamingFlag = AtomicBoolean(false)
     private val hasSentInitialGreeting = AtomicBoolean(false)
+    private val isConnectingFlag = AtomicBoolean(false)
 
     @Volatile
     private var destroyed = false
 
     @Volatile
-    private var activeTurnJob: Job? = null
+    private var activeWebSocket: WebSocket? = null
 
     @Volatile
-    private var warmupJob: Job? = null
+    private var connectJob: Job? = null
+
+    @Volatile
+    private var reconnectJob: Job? = null
 
     @Volatile
     private var cachedSessionMemories: List<BrainMemory> = emptyList()
@@ -437,14 +165,25 @@ class LiveSessionManager(
     @Volatile
     private var cachedContactVocabulary: List<String> = emptyList()
 
-    // Fallback utterance accumulator if a caller feeds raw 16kHz PCM frames via sendPcm16Chunk
-    private var fallbackSegmenter: VoiceUtteranceSegmenter? = null
+    @Volatile
+    private var lastVideoFrameSentAtMs = 0L
 
-    // Transcript & active turn tracking for seamless interruption preservation
+    private val pendingTextQueue = ConcurrentLinkedQueue<String>()
+    private val cancelledToolIds = ConcurrentHashMap.newKeySet<String>()
+
+    // 16kHz PCM batching buffer to avoid flooding WebSocket frames while keeping latency <= 40ms
+    private val pcmSendLock = Any()
+    private val pcmBatchBuffer = ByteArrayOutputStream(PCM_BATCH_MAX_BYTES * 2)
+    private var pcmScratch = ByteArray(640)
+    private var lastPcmFlushAtMs = 0L
+
+    // Transcript tracking for streaming user & assistant turns
     private val transcriptLock = Any()
+    private val currentUserTranscript = StringBuilder()
     private val currentAssistantTranscript = StringBuilder()
+    private var activeUserTranscriptIndex: Int = -1
     private var activeAssistantTranscriptIndex: Int = -1
-    private var activeTurnUserDisplayText: String = ""
+    private var sawOutputTranscriptionInTurn = false
 
     init {
         scope.launch {
@@ -469,20 +208,16 @@ class LiveSessionManager(
 
     fun isServerTurnStreaming(): Boolean = isTurnStreamingFlag.get()
 
-    fun isConnectionWarmAndReady(): Boolean = sessionActiveFlag.get() && _isSessionReady.value
+    fun isConnectionWarmAndReady(): Boolean =
+        sessionActiveFlag.get() && _isSessionReady.value && activeWebSocket != null
 
     fun warmUpSession() {
         if (destroyed) return
+        val apiKey = VoicePreviewPlayer.resolveApiKey(appContext)
+        if (!VoicePreviewPlayer.isValidGeminiKey(apiKey)) return
         sessionActiveFlag.set(true)
-        fallbackSpeaker.warmUp(appContext)
-        warmupJob?.cancel()
-        warmupJob = scope.launch {
-            preloadContextData()
-            val apiKey = VoicePreviewPlayer.resolveApiKey(appContext)
-            if (VoicePreviewPlayer.isValidGeminiKey(apiKey) && !destroyed && sessionActiveFlag.get()) {
-                _isSessionReady.value = true
-            }
-        }
+        if (isConnectionWarmAndReady() || isConnectingFlag.get()) return
+        openLiveConnection(apiKey, resetGreeting = false)
     }
 
     fun startSession() {
@@ -495,33 +230,44 @@ class LiveSessionManager(
             _zoyaState.value = ZoyaState.IDLE
             return
         }
+        if (!isNetworkConnected()) {
+            Log.w(TAG, "Offline: cannot connect Gemini Live")
+            appendFinalMessage("System: Internet connection needed for Gemini Live voice.")
+            _isSessionReady.value = false
+            _zoyaState.value = ZoyaState.IDLE
+            return
+        }
 
         sessionActiveFlag.set(true)
         micStreamingFlag.set(true)
-        _isSessionReady.value = true
         if (_zoyaState.value != ZoyaState.SPEAKING) {
             _zoyaState.value = ZoyaState.LISTENING
         }
-        fallbackSpeaker.warmUp(appContext)
 
-        scope.launch {
-            preloadContextData()
+        if (isConnectionWarmAndReady()) {
+            if (hasSentInitialGreeting.compareAndSet(false, true) && pendingTextQueue.isEmpty()) {
+                sendInitialGreetingOverSocket(activeWebSocket)
+            } else {
+                flushPendingTextMessages(activeWebSocket)
+            }
+            return
         }
 
-        warmupJob?.cancel()
-        warmupJob = scope.launch {
-            if (!destroyed && sessionActiveFlag.get() && micStreamingFlag.get()) {
-                if (hasSentInitialGreeting.compareAndSet(false, true)) {
-                    triggerInitialGreeting()
-                }
-            }
+        if (!isConnectingFlag.get()) {
+            openLiveConnection(apiKey, resetGreeting = false)
         }
     }
 
     fun pauseMicKeepSessionWarm() {
         micStreamingFlag.set(false)
-        cancelOngoingTurnInternal(preservePartialContext = true, resetToIdle = true)
-        fallbackSegmenter?.reset(clearPreRoll = true)
+        clearPcmBatchBuffer()
+        playbackGeneration.incrementAndGet()
+        isTurnStreamingFlag.set(false)
+        onInterrupt()
+        finalizeOpenTranscripts()
+        if (_zoyaState.value != ZoyaState.IDLE) {
+            _zoyaState.value = ZoyaState.IDLE
+        }
     }
 
     fun stopSession() {
@@ -529,29 +275,29 @@ class LiveSessionManager(
         micStreamingFlag.set(false)
         hasSentInitialGreeting.set(false)
         _isSessionReady.value = false
-        warmupJob?.cancel()
-        warmupJob = null
-        cancelOngoingTurnInternal(preservePartialContext = false, resetToIdle = true)
-        fallbackSegmenter?.reset(clearPreRoll = true)
+        isTurnStreamingFlag.set(false)
+        pendingTextQueue.clear()
+        clearPcmBatchBuffer()
+        closeWebSocketInternal(resetToIdle = true)
     }
 
     fun restartSessionWithUpdatedSettings() {
         val wasActive = sessionActiveFlag.get()
         val wasMicActive = micStreamingFlag.get()
         val keepGreetingDone = hasSentInitialGreeting.get()
-        cancelOngoingTurnInternal(preservePartialContext = true, resetToIdle = false)
-        fallbackSegmenter?.reset(clearPreRoll = true)
-        scope.launch {
-            preloadContextData()
-        }
+        clearPcmBatchBuffer()
+        closeWebSocketInternal(resetToIdle = false)
+
         if (!destroyed && (wasActive || wasMicActive)) {
-            sessionActiveFlag.set(true)
-            micStreamingFlag.set(wasMicActive)
-            hasSentInitialGreeting.set(keepGreetingDone)
             val apiKey = VoicePreviewPlayer.resolveApiKey(appContext)
-            _isSessionReady.value = VoicePreviewPlayer.isValidGeminiKey(apiKey)
-            if (wasMicActive && _isSessionReady.value) {
-                _zoyaState.value = ZoyaState.LISTENING
+            if (VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
+                sessionActiveFlag.set(true)
+                micStreamingFlag.set(wasMicActive)
+                hasSentInitialGreeting.set(keepGreetingDone)
+                if (wasMicActive) {
+                    _zoyaState.value = ZoyaState.LISTENING
+                }
+                openLiveConnection(apiKey, resetGreeting = false)
             }
         }
     }
@@ -559,9 +305,6 @@ class LiveSessionManager(
     fun destroy() {
         destroyed = true
         stopSession()
-        fallbackSpeaker.shutdown()
-        llmEngine.clearVisionFrame()
-        llmEngine.clearHistory()
         scope.cancel()
     }
 
@@ -578,11 +321,13 @@ class LiveSessionManager(
     }
 
     /**
-     * Immediately interrupts Zoya's active TTS/LLM/STT turn, cancels HTTP calls and AudioTrack
-     * output, preserves partial conversational context, and returns Zoya to LISTENING state.
+     * Immediately interrupts local AudioTrack playback so user speech takes over cleanly.
      */
     fun interruptCurrentPlayback() {
-        cancelOngoingTurnInternal(preservePartialContext = true, resetToIdle = false)
+        playbackGeneration.incrementAndGet()
+        isTurnStreamingFlag.set(false)
+        onInterrupt()
+        finalizeOpenTranscripts()
         if (!destroyed && sessionActiveFlag.get() && micStreamingFlag.get()) {
             _zoyaState.value = ZoyaState.LISTENING
         }
@@ -597,180 +342,92 @@ class LiveSessionManager(
     }
 
     /**
-     * Processes a complete 16kHz mono PCM16 user speech utterance captured by VAD
-     * (`VoiceUtteranceSegmenter`).
+     * Streams continuous 16 kHz mono PCM16 frames directly to Gemini Live WebSocket.
      */
-    fun processUserUtterancePcm16(pcm16Bytes: ByteArray) {
-        if (destroyed || pcm16Bytes.size < 3200 || !sessionActiveFlag.get() || !micStreamingFlag.get()) {
-            return
-        }
-        val apiKey = VoicePreviewPlayer.resolveApiKey(appContext)
-        if (!VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
-            appendFinalMessage("System: Valid Gemini API key required in Settings.")
-            _zoyaState.value = ZoyaState.IDLE
-            return
-        }
-        if (!isNetworkConnected()) {
-            Log.w(TAG, "Offline: skipping voice turn cleanly")
-            _zoyaState.value = if (micStreamingFlag.get()) ZoyaState.LISTENING else ZoyaState.IDLE
-            return
-        }
+    fun sendPcm16Chunk(pcmSamples: ShortArray, length: Int) {
+        if (destroyed || length <= 0 || !sessionActiveFlag.get() || !micStreamingFlag.get()) return
+        val ws = activeWebSocket ?: return
+        if (!_isSessionReady.value) return
 
-        val turnId = prepareNewTurn()
-        val ttsGenId = dualTtsEngine.currentGenerationId()
-        val language = readPreferredLanguage()
-        val personality = readPersonality()
-        val voiceOption = readSelectedVoiceOption()
-
-        activeTurnJob = scope.launch {
-            isTurnStreamingFlag.set(true)
-            var currentUserText = ""
-            try {
-                if (turnSequence.get() != turnId || destroyed) return@launch
-                if (_zoyaState.value != ZoyaState.SPEAKING) {
-                    _zoyaState.value = ZoyaState.LISTENING
-                }
-
-                val sttResult = withTimeoutOrNull(12_000L) {
-                    sttEngine.transcribePcm16(
-                        apiKey = apiKey,
-                        pcm16Bytes = pcm16Bytes,
-                        sampleRate = 16000,
-                        language = language,
-                        contactHints = cachedContactVocabulary,
-                        wakeWordMode = false,
-                        recentContext = _messages.value.takeLast(3)
-                    )
-                }
-
-                if (turnSequence.get() != turnId || destroyed) return@launch
-
-                if (sttResult == null) {
-                    Log.w(TAG, "All STT models failed on turn=$turnId; speaking recovery prompt")
-                    val sttErrLine = buildRecoveryLine(language, isNetworkOrApiError = true)
-                    speakSentenceHybrid(
-                        turnId = turnId,
-                        ttsGenId = ttsGenId,
-                        apiKey = apiKey,
-                        sentence = sttErrLine,
-                        language = language,
-                        personality = personality,
-                        voiceOption = voiceOption
-                    )
-                    return@launch
-                }
-
-                val userText = sttResult.text.trim()
-                if (userText.isEmpty()) {
-                    Log.d(TAG, "STT filtered noise/silence (model=${sttResult.modelUsed})")
-                    return@launch
-                }
-
-                currentUserText = userText
-                synchronized(transcriptLock) {
-                    activeTurnUserDisplayText = userText
-                }
-                appendFinalMessage("You: $userText")
-                onUserSpeechTranscribed(userText)
-
-                val detectedTone = EmotionalContextHandler.detectTone(userText)
-                if (detectedTone != EmotionalTone.NEUTRAL) {
-                    _emotionalTone.value = detectedTone
-                }
-
-                val enrichedPrompt = EmotionalContextHandler.enrichTextTurnWithEmotionalContext(
-                    userText = userText,
-                    detectedTone = detectedTone,
-                    personality = personality,
-                    language = language
-                )
-
-                val systemPrompt = buildVoiceSystemInstruction(personality, language, voiceOption)
-
-                val llmOutput = withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    llmEngine.generateStreamingTurn(
-                        apiKey = apiKey,
-                        systemInstruction = systemPrompt,
-                        userDisplayText = userText,
-                        enrichedPromptText = enrichedPrompt,
-                        toolEngine = toolEngine,
-                        recentMessages = _messages.value.takeLast(6),
-                        allowTools = true,
-                        isCancelled = { turnSequence.get() != turnId || destroyed },
-                        onTextDelta = { delta ->
-                            if (turnSequence.get() == turnId && !destroyed) {
-                                appendAssistantStreamingDelta(delta)
-                            }
-                        },
-                        onSentenceReady = { sentence ->
-                            speakSentenceHybrid(
-                                turnId = turnId,
-                                ttsGenId = ttsGenId,
-                                apiKey = apiKey,
-                                sentence = sentence,
-                                language = language,
-                                personality = personality,
-                                voiceOption = voiceOption
-                            )
-                        }
-                    )
-                }
-
-                if (turnSequence.get() == turnId && llmOutput == null && currentUserText.isNotEmpty() && !destroyed) {
-                    Log.w(TAG, "LLM returned null for turn=$turnId; speaking audible recovery")
-                    val recovery = buildRecoveryLine(language, isNetworkOrApiError = true)
-                    appendAssistantStreamingDelta(recovery)
-                    speakSentenceHybrid(
-                        turnId = turnId,
-                        ttsGenId = ttsGenId,
-                        apiKey = apiKey,
-                        sentence = recovery,
-                        language = language,
-                        personality = personality,
-                        voiceOption = voiceOption
-                    )
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.e(TAG, "Voice turn failure: ${e.message}", e)
-            } finally {
-                isTurnStreamingFlag.set(false)
-                if (turnSequence.get() == turnId) {
-                    finalizeOpenTranscripts()
-                    if (!isAudioPlaybackBusy()) {
-                        _zoyaState.value = if (!destroyed && sessionActiveFlag.get() && micStreamingFlag.get()) {
-                            ZoyaState.LISTENING
-                        } else {
-                            ZoyaState.IDLE
-                        }
-                    }
-                }
+        val bytesToSend: ByteArray? = synchronized(pcmSendLock) {
+            val needed = length * 2
+            if (pcmScratch.size < needed) {
+                pcmScratch = ByteArray(needed)
             }
+            AudioPcmUtils.shortsToLittleEndianBytes(pcmSamples, length, pcmScratch, 0)
+            pcmBatchBuffer.write(pcmScratch, 0, needed)
+
+            val now = System.currentTimeMillis()
+            if (lastPcmFlushAtMs == 0L) {
+                lastPcmFlushAtMs = now
+            }
+            if (pcmBatchBuffer.size() >= PCM_BATCH_MAX_BYTES || (now - lastPcmFlushAtMs) >= PCM_BATCH_MAX_AGE_MS) {
+                lastPcmFlushAtMs = now
+                pcmBatchBuffer.toByteArray().also { pcmBatchBuffer.reset() }
+            } else {
+                null
+            }
+        }
+
+        if (bytesToSend != null && bytesToSend.isNotEmpty()) {
+            sendPcmBytesOverWebSocket(ws, bytesToSend)
         }
     }
 
     /**
-     * Backwards-compatible raw 16kHz PCM16 frame entry point. Segments frames internally via
-     * [VoiceUtteranceSegmenter] if audio isn't already segmented upstream.
+     * Backwards-compatible PCM16 utterance sender: streams raw 16kHz PCM16 directly over
+     * Gemini Live WebSocket `realtimeInput.mediaChunks`.
      */
-    fun sendPcm16Chunk(pcmSamples: ShortArray, length: Int) {
-        if (!micStreamingFlag.get() || !_isSessionReady.value || length <= 0 || destroyed) return
-        val segmenter = fallbackSegmenter ?: VoiceUtteranceSegmenter(
-            silenceWindowMsProvider = {
-                VoiceConfigManager.getSilenceWindowMs(appContext, readPersonality())
-            }
-        ).also { fallbackSegmenter = it }
-        val result = segmenter.processFrame(pcmSamples, length)
-        val completed = result.completedUtterancePcm16
-        if (completed != null) {
-            processUserUtterancePcm16(completed)
+    fun processUserUtterancePcm16(pcm16Bytes: ByteArray) {
+        if (destroyed || pcm16Bytes.isEmpty() || !sessionActiveFlag.get() || !micStreamingFlag.get()) return
+        val ws = activeWebSocket ?: return
+        if (!_isSessionReady.value) return
+
+        val chunkSize = 3200
+        var offset = 0
+        while (offset < pcm16Bytes.size) {
+            val len = minOf(chunkSize, pcm16Bytes.size - offset)
+            val slice = if (offset == 0 && len == pcm16Bytes.size) pcm16Bytes else pcm16Bytes.copyOfRange(offset, offset + len)
+            sendPcmBytesOverWebSocket(ws, slice)
+            offset += len
         }
     }
 
+    private fun sendPcmBytesOverWebSocket(ws: WebSocket, pcm16Bytes: ByteArray) {
+        val b64 = Base64.encodeToString(pcm16Bytes, Base64.NO_WRAP)
+        val msg = buildJsonObject {
+            putJsonObject("realtimeInput") {
+                putJsonArray("mediaChunks") {
+                    add(buildJsonObject {
+                        put("mimeType", "audio/pcm;rate=16000")
+                        put("data", b64)
+                    })
+                }
+            }
+        }.toString()
+        runCatching { ws.send(msg) }
+    }
+
     fun sendVideoFrame(jpegBytes: ByteArray) {
-        if (!sessionActiveFlag.get() || jpegBytes.isEmpty() || destroyed) return
-        llmEngine.attachVisionFrame(jpegBytes)
+        if (destroyed || !sessionActiveFlag.get() || jpegBytes.isEmpty()) return
+        val ws = activeWebSocket ?: return
+        if (!_isSessionReady.value) return
+        val now = System.currentTimeMillis()
+        if ((now - lastVideoFrameSentAtMs) < VIDEO_FRAME_MIN_INTERVAL_MS) return
+        lastVideoFrameSentAtMs = now
+
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val msg = buildJsonObject {
+            putJsonObject("realtimeInput") {
+                putJsonArray("mediaChunks") {
+                    add(buildJsonObject {
+                        put("mimeType", "image/jpeg")
+                        put("data", b64)
+                    })
+                }
+            }
+        }.toString()
+        runCatching { ws.send(msg) }
     }
 
     fun sendTextMessage(text: String) {
@@ -778,15 +435,11 @@ class LiveSessionManager(
         if (clean.isEmpty() || destroyed) return
         val apiKey = VoicePreviewPlayer.resolveApiKey(appContext)
         if (!VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
-            startSession()
+            appendFinalMessage("System: Valid Gemini API key required in Settings.")
             return
         }
-        if (!sessionActiveFlag.get()) {
-            sessionActiveFlag.set(true)
-            _isSessionReady.value = true
-        }
         if (!isNetworkConnected()) {
-            appendFinalMessage("System: Offline — cannot process voice message right now.")
+            appendFinalMessage("System: Offline — internet needed for Gemini Live.")
             return
         }
 
@@ -796,10 +449,6 @@ class LiveSessionManager(
 
         val personality = readPersonality()
         val language = readPreferredLanguage()
-        val voiceOption = readSelectedVoiceOption()
-
-        val turnId = prepareNewTurn()
-        val ttsGenId = dualTtsEngine.currentGenerationId()
         val detectedTone = if (isInternalSystemPrompt) EmotionalTone.NEUTRAL else EmotionalContextHandler.detectTone(clean)
         if (!isInternalSystemPrompt && detectedTone != EmotionalTone.NEUTRAL) {
             _emotionalTone.value = detectedTone
@@ -809,9 +458,6 @@ class LiveSessionManager(
             clean
         } else {
             appendFinalMessage("You: $clean")
-            synchronized(transcriptLock) {
-                activeTurnUserDisplayText = clean
-            }
             EmotionalContextHandler.enrichTextTurnWithEmotionalContext(
                 userText = clean,
                 detectedTone = detectedTone,
@@ -820,198 +466,491 @@ class LiveSessionManager(
             )
         }
 
-        activeTurnJob = scope.launch {
-            isTurnStreamingFlag.set(true)
-            try {
-                if (turnSequence.get() != turnId || destroyed) return@launch
-                if (_zoyaState.value != ZoyaState.SPEAKING) {
-                    _zoyaState.value = ZoyaState.LISTENING
-                }
+        val ws = activeWebSocket
+        if (ws != null && _isSessionReady.value) {
+            sendClientTextTurn(ws, payloadText)
+        } else {
+            pendingTextQueue.offer(payloadText)
+            sessionActiveFlag.set(true)
+            if (!isConnectingFlag.get()) {
+                openLiveConnection(apiKey, resetGreeting = false)
+            }
+        }
+    }
 
-                val systemPrompt = buildVoiceSystemInstruction(personality, language, voiceOption)
+    private fun openLiveConnection(apiKey: String, resetGreeting: Boolean) {
+        if (destroyed) return
+        if (resetGreeting) {
+            hasSentInitialGreeting.set(false)
+        }
+        val gen = sessionGeneration.incrementAndGet()
+        reconnectJob?.cancel()
+        connectJob?.cancel()
+        closeSocketOnly()
+        isConnectingFlag.set(true)
+        _isSessionReady.value = false
 
-                val llmOut = withTimeoutOrNull(TURN_TIMEOUT_MS) {
-                    llmEngine.generateStreamingTurn(
-                        apiKey = apiKey,
-                        systemInstruction = systemPrompt,
-                        userDisplayText = if (isInternalSystemPrompt) "[System]" else clean,
-                        enrichedPromptText = payloadText,
-                        toolEngine = toolEngine,
-                        recentMessages = _messages.value.takeLast(6),
-                        allowTools = !isInternalSystemPrompt,
-                        isCancelled = { turnSequence.get() != turnId || destroyed },
-                        onTextDelta = { delta ->
-                            if (turnSequence.get() == turnId && !destroyed) {
-                                appendAssistantStreamingDelta(delta)
-                            }
-                        },
-                        onSentenceReady = { sentence ->
-                            speakSentenceHybrid(
-                                turnId = turnId,
-                                ttsGenId = ttsGenId,
-                                apiKey = apiKey,
-                                sentence = sentence,
-                                language = language,
-                                personality = personality,
-                                voiceOption = voiceOption
-                            )
-                        }
-                    )
-                }
+        connectJob = scope.launch {
+            preloadContextData()
+            if (destroyed || sessionGeneration.get() != gen || !sessionActiveFlag.get()) {
+                isConnectingFlag.set(false)
+                return@launch
+            }
 
-                if (turnSequence.get() == turnId && llmOut == null && !destroyed) {
-                    val recovery = buildRecoveryLine(language, isNetworkOrApiError = true)
-                    appendAssistantStreamingDelta(recovery)
-                    speakSentenceHybrid(
-                        turnId = turnId,
-                        ttsGenId = ttsGenId,
-                        apiKey = apiKey,
-                        sentence = recovery,
-                        language = language,
-                        personality = personality,
-                        voiceOption = voiceOption
-                    )
+            val orderedIndices = buildList {
+                if (cachedWorkingKey == apiKey && cachedWorkingCandidateIdx in LIVE_CANDIDATES.indices) {
+                    add(cachedWorkingCandidateIdx)
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                Log.e(TAG, "sendTextMessage turn error: ${e.message}", e)
-            } finally {
-                isTurnStreamingFlag.set(false)
-                if (turnSequence.get() == turnId) {
-                    finalizeOpenTranscripts()
-                    if (!isAudioPlaybackBusy()) {
-                        _zoyaState.value = if (!destroyed && sessionActiveFlag.get() && micStreamingFlag.get()) {
-                            ZoyaState.LISTENING
-                        } else {
-                            ZoyaState.IDLE
-                        }
-                    }
+                for (i in LIVE_CANDIDATES.indices) {
+                    if (i !in this) add(i)
+                }
+            }
+
+            for (idx in orderedIndices) {
+                if (destroyed || sessionGeneration.get() != gen || !sessionActiveFlag.get()) {
+                    isConnectingFlag.set(false)
+                    return@launch
+                }
+                val candidate = LIVE_CANDIDATES[idx]
+                val connected = tryConnectCandidate(gen, apiKey, idx, candidate)
+                if (connected) {
+                    isConnectingFlag.set(false)
+                    return@launch
+                }
+            }
+
+            isConnectingFlag.set(false)
+            if (!destroyed && sessionGeneration.get() == gen && sessionActiveFlag.get()) {
+                Log.e(TAG, "All Gemini Live WebSocket endpoints failed to connect")
+                appendFinalMessage("System: Gemini Live connect korte parchena. Internet ba API key check koro.")
+                _isSessionReady.value = false
+                if (!micStreamingFlag.get()) {
+                    _zoyaState.value = ZoyaState.IDLE
                 }
             }
         }
     }
 
-    private suspend fun triggerInitialGreeting() {
-        val turnId = turnSequence.incrementAndGet()
-        val ttsGenId = dualTtsEngine.cancelAndAdvanceGeneration()
+    private suspend fun tryConnectCandidate(
+        gen: Long,
+        apiKey: String,
+        candidateIdx: Int,
+        candidate: LiveEndpointCandidate
+    ): Boolean {
+        val handshakeDone = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val setupCompleted = AtomicBoolean(false)
+
+        val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(candidate.versionPath, apiKey)
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (destroyed || sessionGeneration.get() != gen || !sessionActiveFlag.get()) {
+                    runCatching { webSocket.cancel() }
+                    if (!handshakeDone.isCompleted) handshakeDone.complete(false)
+                    return
+                }
+                activeWebSocket = webSocket
+                val setupPayload = buildLiveSetupPayload(candidate)
+                val sent = runCatching { webSocket.send(setupPayload) }.getOrDefault(false)
+                if (!sent) {
+                    runCatching { webSocket.cancel() }
+                    if (!handshakeDone.isCompleted) handshakeDone.complete(false)
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleIncomingMessage(gen, apiKey, candidateIdx, candidate, webSocket, text, setupCompleted, handshakeDone)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                handleIncomingMessage(gen, apiKey, candidateIdx, candidate, webSocket, bytes.utf8(), setupCompleted, handshakeDone)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                Log.w(TAG, "Gemini Live WS closing (${candidate.modelName}/${candidate.versionPath}): $code $reason")
+                runCatching { webSocket.close(1000, null) }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                handleSocketDisconnected(gen, apiKey, candidate, webSocket, setupCompleted.get(), "closed $code $reason", handshakeDone)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val errDetail = t.message ?: response?.message ?: "network error"
+                handleSocketDisconnected(gen, apiKey, candidate, webSocket, setupCompleted.get(), errDetail, handshakeDone)
+            }
+        }
+
+        val ws = try {
+            webSocketFactory?.invoke(request, listener) ?: httpClient.newWebSocket(request, listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed opening WebSocket (${candidate.modelName}): ${e.message}")
+            return false
+        }
+        activeWebSocket = ws
+
+        val ok = withTimeoutOrNull(7_000L) { handshakeDone.await() } == true
+        if (!ok && activeWebSocket === ws && !setupCompleted.get()) {
+            activeWebSocket = null
+            runCatching { ws.cancel() }
+        }
+        return ok
+    }
+
+    private fun handleSocketDisconnected(
+        gen: Long,
+        apiKey: String,
+        candidate: LiveEndpointCandidate,
+        webSocket: WebSocket,
+        wasSetupComplete: Boolean,
+        detail: String,
+        handshakeDone: kotlinx.coroutines.CompletableDeferred<Boolean>
+    ) {
+        if (activeWebSocket === webSocket) {
+            activeWebSocket = null
+        }
+        if (!handshakeDone.isCompleted) {
+            Log.w(TAG, "Gemini Live handshake failed (${candidate.versionPath}/${candidate.modelName}, compat=${candidate.compatMode}): $detail")
+            handshakeDone.complete(false)
+            return
+        }
+        if (destroyed || sessionGeneration.get() != gen) return
+
+        Log.w(TAG, "Gemini Live disconnected mid-session (${candidate.modelName}): $detail")
+        _isSessionReady.value = false
+        isTurnStreamingFlag.set(false)
+        clearPcmBatchBuffer()
+        finalizeOpenTranscripts()
+
+        if (wasSetupComplete && sessionActiveFlag.get() && !destroyed) {
+            scheduleAutoReconnect(gen, apiKey)
+        }
+    }
+
+    private fun scheduleAutoReconnect(gen: Long, apiKey: String) {
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            delay(750L)
+            if (!destroyed && sessionGeneration.get() == gen && sessionActiveFlag.get() && !isConnectionWarmAndReady()) {
+                if (isNetworkConnected() && VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
+                    Log.i(TAG, "Auto-reconnecting Gemini Live WebSocket...")
+                    openLiveConnection(apiKey, resetGreeting = false)
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingMessage(
+        gen: Long,
+        apiKey: String,
+        candidateIdx: Int,
+        candidate: LiveEndpointCandidate,
+        webSocket: WebSocket,
+        raw: String,
+        setupCompleted: AtomicBoolean,
+        handshakeDone: kotlinx.coroutines.CompletableDeferred<Boolean>
+    ) {
+        if (destroyed || sessionGeneration.get() != gen) return
+
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+
+        if (root.containsKey("setupComplete")) {
+            setupCompleted.set(true)
+            cachedWorkingKey = apiKey
+            cachedWorkingCandidateIdx = candidateIdx
+            _activeLiveModel.value = candidate.modelName.removePrefix("models/")
+            _isSessionReady.value = true
+            if (_zoyaState.value != ZoyaState.SPEAKING) {
+                _zoyaState.value = if (micStreamingFlag.get()) ZoyaState.LISTENING else ZoyaState.IDLE
+            }
+            if (!handshakeDone.isCompleted) {
+                handshakeDone.complete(true)
+            }
+            Log.i(TAG, "Gemini Live ready: ${candidate.modelName} (${candidate.versionPath}, compat=${candidate.compatMode})")
+
+            if (pendingTextQueue.isNotEmpty()) {
+                flushPendingTextMessages(webSocket)
+            } else if (micStreamingFlag.get() && hasSentInitialGreeting.compareAndSet(false, true)) {
+                sendInitialGreetingOverSocket(webSocket)
+            }
+            return
+        }
+
+        // Handle toolCallCancellation first
+        root["toolCallCancellation"]?.jsonObject?.get("ids")?.jsonArray?.forEach { idEl ->
+            idEl.jsonPrimitive.contentOrNull?.let { cancelledToolIds.add(it) }
+        }
+
+        // Handle toolCall from Gemini Live
+        val toolCallObj = root["toolCall"]?.jsonObject
+        if (toolCallObj != null) {
+            val functionCalls = toolCallObj["functionCalls"]?.jsonArray.orEmpty()
+            if (functionCalls.isNotEmpty()) {
+                handleToolCalls(gen, webSocket, functionCalls.map { it.jsonObject })
+            }
+        }
+
+        // Handle serverContent (audio, transcriptions, interrupted, turnComplete)
+        val serverContent = root["serverContent"]?.jsonObject ?: return
+
+        val isInterrupted = serverContent["interrupted"]?.jsonPrimitive?.contentOrNull == "true"
+        if (isInterrupted) {
+            playbackGeneration.incrementAndGet()
+            isTurnStreamingFlag.set(false)
+            onInterrupt()
+            finalizeOpenTranscripts()
+            if (micStreamingFlag.get()) {
+                _zoyaState.value = ZoyaState.LISTENING
+            }
+        }
+
+        // User speech transcription
+        val inputTrans = serverContent["inputTranscription"]?.jsonObject
+        val userDelta = inputTrans?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (userDelta.isNotEmpty()) {
+            appendUserStreamingTranscription(userDelta)
+        }
+
+        // Assistant speech transcription
+        val outputTrans = serverContent["outputTranscription"]?.jsonObject
+        val outDelta = outputTrans?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (outDelta.isNotEmpty()) {
+            sawOutputTranscriptionInTurn = true
+            appendAssistantStreamingDelta(outDelta)
+        }
+
+        // Audio & optional text parts in modelTurn
+        val parts = serverContent["modelTurn"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+        if (parts.isNotEmpty()) {
+            val activePlayGen = playbackGeneration.get()
+            for (partEl in parts) {
+                val part = partEl.jsonObject
+                val isThought = part["thought"]?.jsonPrimitive?.contentOrNull == "true"
+                if (isThought) continue
+
+                val inline = part["inlineData"]?.jsonObject
+                if (inline != null) {
+                    val mime = inline["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val b64 = inline["data"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (b64.isNotEmpty() && mime.startsWith("audio", ignoreCase = true)) {
+                        val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                        if (decoded != null && decoded.isNotEmpty()) {
+                            val pcm24k = AudioPcmUtils.stripWavHeaderAndNormalizeTo24kPcm(decoded, mime)
+                            if (pcm24k.isNotEmpty() &&
+                                !destroyed &&
+                                sessionGeneration.get() == gen &&
+                                playbackGeneration.get() == activePlayGen
+                            ) {
+                                isTurnStreamingFlag.set(true)
+                                if (_zoyaState.value != ZoyaState.SPEAKING) {
+                                    _zoyaState.value = ZoyaState.SPEAKING
+                                }
+                                onAudioOut(pcm24k)
+                            }
+                        }
+                    }
+                } else if (!sawOutputTranscriptionInTurn) {
+                    val textPart = part["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (textPart.isNotEmpty()) {
+                        appendAssistantStreamingDelta(textPart)
+                    }
+                }
+            }
+        }
+
+        val turnComplete = serverContent["turnComplete"]?.jsonPrimitive?.contentOrNull == "true" ||
+            serverContent["generationComplete"]?.jsonPrimitive?.contentOrNull == "true"
+        if (turnComplete) {
+            isTurnStreamingFlag.set(false)
+            finalizeOpenTranscripts()
+            if (!isAudioPlaybackBusy()) {
+                _zoyaState.value = if (!destroyed && sessionActiveFlag.get() && micStreamingFlag.get()) {
+                    ZoyaState.LISTENING
+                } else {
+                    ZoyaState.IDLE
+                }
+            }
+        }
+    }
+
+    private fun handleToolCalls(
+        gen: Long,
+        webSocket: WebSocket,
+        calls: List<JsonObject>
+    ) {
+        val apiKey = VoicePreviewPlayer.resolveApiKey(appContext)
+        scope.launch {
+            val responses = mutableListOf<JsonObject>()
+            for (fc in calls) {
+                if (destroyed || sessionGeneration.get() != gen) return@launch
+                val callId = fc["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val fnName = fc["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                if (callId.isNotEmpty() && cancelledToolIds.remove(callId)) {
+                    continue
+                }
+                val args = fc["args"]?.jsonObject ?: buildJsonObject {}
+
+                val resultText = if (fnName == "delegatePhoneTask") {
+                    val taskCommand = args["taskCommand"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    runCatching {
+                        DualModelRouter.executeActionTask(
+                            context = appContext,
+                            apiKey = apiKey,
+                            taskCommand = taskCommand,
+                            toolEngine = toolEngine,
+                            recentContext = _messages.value.takeLast(4)
+                        )
+                    }.getOrElse { "Task error: ${it.message}" }
+                } else {
+                    runCatching { toolEngine.execute(fnName, args) }
+                        .getOrElse { "Error executing $fnName: ${it.message}" }
+                }
+
+                if (callId.isNotEmpty() && cancelledToolIds.remove(callId)) {
+                    continue
+                }
+                val compact = resultText.replace(Regex("\\s+"), " ").trim().take(360)
+                responses.add(buildJsonObject {
+                    if (callId.isNotEmpty()) put("id", callId)
+                    put("name", fnName)
+                    putJsonObject("response") {
+                        put("result", compact)
+                    }
+                })
+            }
+
+            if (responses.isNotEmpty() && !destroyed && sessionGeneration.get() == gen) {
+                val reply = buildJsonObject {
+                    putJsonObject("toolResponse") {
+                        putJsonArray("functionResponses") {
+                            responses.forEach { add(it) }
+                        }
+                    }
+                }.toString()
+                runCatching { webSocket.send(reply) }
+            }
+        }
+    }
+
+    private fun flushPendingTextMessages(ws: WebSocket?) {
+        val socket = ws ?: return
+        while (true) {
+            val msg = pendingTextQueue.poll() ?: break
+            sendClientTextTurn(socket, msg)
+        }
+    }
+
+    private fun sendInitialGreetingOverSocket(ws: WebSocket?) {
+        val socket = ws ?: return
+        val personality = readPersonality()
+        val language = readPreferredLanguage()
+        val spokenUser = VoiceConfigManager.getSpokenUserName(appContext)
+        val greetingHint = buildInitialGreetingLine(personality, language, spokenUser)
+        val prompt = "[Session started. Say this brief warm greeting naturally in 1 short sentence without extra commentary: \"$greetingHint\"]"
+        sendClientTextTurn(socket, prompt)
+    }
+
+    private fun sendClientTextTurn(ws: WebSocket, text: String) {
+        val payload = buildJsonObject {
+            putJsonObject("clientContent") {
+                putJsonArray("turns") {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") {
+                            add(buildJsonObject { put("text", text) })
+                        }
+                    })
+                }
+                put("turnComplete", true)
+            }
+        }.toString()
+        runCatching { ws.send(payload) }
+    }
+
+    internal fun buildLiveSetupPayload(candidate: LiveEndpointCandidate): String {
         val personality = readPersonality()
         val language = readPreferredLanguage()
         val voiceOption = readSelectedVoiceOption()
-        val spokenUser = VoiceConfigManager.getSpokenUserName(appContext)
-        val greeting = buildInitialGreetingLine(personality, language, spokenUser)
-        val apiKey = VoicePreviewPlayer.resolveApiKey(appContext)
+        val systemInstruction = buildVoiceSystemInstruction(personality, language, voiceOption)
+        val silenceMs = VoiceConfigManager.getSilenceWindowMs(appContext, personality).toInt()
+        val lowEndSensitivity = VoiceConfigManager.isEndOfSpeechLowSensitivity(appContext)
+        val is38Live = candidate.modelName.contains("3.8-live", ignoreCase = true)
 
-        isTurnStreamingFlag.set(true)
-        try {
-            appendAssistantStreamingDelta(greeting)
-            speakSentenceHybrid(
-                turnId = turnId,
-                ttsGenId = ttsGenId,
-                apiKey = apiKey,
-                sentence = greeting,
-                language = language,
-                personality = personality,
-                voiceOption = voiceOption
-            )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.w(TAG, "Initial greeting warning: ${e.message}")
-        } finally {
-            isTurnStreamingFlag.set(false)
-            if (turnSequence.get() == turnId) {
-                finalizeOpenTranscripts()
-                if (!isAudioPlaybackBusy()) {
-                    _zoyaState.value = if (!destroyed && sessionActiveFlag.get() && micStreamingFlag.get()) {
-                        ZoyaState.LISTENING
-                    } else {
-                        ZoyaState.IDLE
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun speakSentenceHybrid(
-        turnId: Long,
-        ttsGenId: Long,
-        apiKey: String,
-        sentence: String,
-        language: ZoyaLanguage,
-        personality: ZoyaPersonality,
-        voiceOption: ZoyaVoiceOption
-    ) {
-        if (turnSequence.get() != turnId || destroyed || sentence.isBlank()) return
-
-        val sourceMode = VoiceConfigManager.getVoiceSourceMode(appContext)
-        val canUseCloud = sourceMode == VoiceSourceMode.NATURAL_HD &&
-            isNetworkConnected() &&
-            VoicePreviewPlayer.isValidGeminiKey(apiKey)
-
-        if (canUseCloud) {
-            val cloudResult = dualTtsEngine.synthesizeAndEmit(
-                context = appContext,
-                apiKey = apiKey,
-                spokenText = sentence,
-                expectedGenerationId = ttsGenId,
-                qualityMode = VoiceConfigManager.getTtsQualityMode(appContext),
-                voiceOption = voiceOption,
-                personality = personality,
-                language = language,
-                tone = _emotionalTone.value,
-                onFirstAudioReady = { modelUsed, _ ->
-                    if (turnSequence.get() == turnId && !destroyed) {
-                        _activeTtsModel.value = modelUsed
-                        if (_zoyaState.value != ZoyaState.SPEAKING) {
-                            _zoyaState.value = ZoyaState.SPEAKING
+        return buildJsonObject {
+            putJsonObject("setup") {
+                put("model", candidate.modelName)
+                putJsonObject("generationConfig") {
+                    putJsonArray("responseModalities") { add("AUDIO") }
+                    put("temperature", 0.78)
+                    putJsonObject("speechConfig") {
+                        putJsonObject("voiceConfig") {
+                            putJsonObject("prebuiltVoiceConfig") {
+                                put("voiceName", voiceOption.voiceName)
+                            }
                         }
                     }
-                },
-                onPcmChunk = { pcm ->
-                    if (turnSequence.get() == turnId && !destroyed && dualTtsEngine.currentGenerationId() == ttsGenId) {
-                        onAudioOut(pcm)
+                    if (!candidate.compatMode && !is38Live) {
+                        putJsonObject("thinkingConfig") {
+                            put("thinkingBudget", 0)
+                        }
                     }
                 }
-            )
-            if (cloudResult != null) {
-                return
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") {
+                        add(buildJsonObject { put("text", systemInstruction) })
+                    }
+                }
+                putJsonArray("tools") {
+                    add(DualModelRouter.allLiveToolsJson)
+                }
+                if (!candidate.compatMode) {
+                    putJsonObject("realtimeInputConfig") {
+                        putJsonObject("automaticActivityDetection") {
+                            put("disabled", false)
+                            put("startOfSpeechSensitivity", "START_OF_SPEECH_SENSITIVITY_HIGH")
+                            put(
+                                "endOfSpeechSensitivity",
+                                if (lowEndSensitivity) "END_OF_SPEECH_SENSITIVITY_LOW" else "END_OF_SPEECH_SENSITIVITY_HIGH"
+                            )
+                            put("prefixPaddingMs", 120)
+                            put("silenceDurationMs", silenceMs)
+                        }
+                    }
+                    putJsonObject("inputAudioTranscription") {}
+                    putJsonObject("outputAudioTranscription") {}
+                }
             }
-        }
-
-        if (turnSequence.get() != turnId || destroyed) return
-
-        fallbackSpeaker.speakBlocking(
-            context = appContext,
-            text = sentence,
-            language = language,
-            onStarted = {
-                if (turnSequence.get() == turnId && !destroyed) {
-                    _activeTtsModel.value = "device-tts"
-                    if (_zoyaState.value != ZoyaState.SPEAKING) {
-                        _zoyaState.value = ZoyaState.SPEAKING
-                    }
-                }
-            },
-            isCancelled = { turnSequence.get() != turnId || destroyed }
-        )
+        }.toString()
     }
 
-    private fun buildRecoveryLine(language: ZoyaLanguage, isNetworkOrApiError: Boolean): String {
-        return if (!isNetworkOrApiError) {
-            when (language) {
-                ZoyaLanguage.BANGLA -> "আবার একটু বলবে?"
-                ZoyaLanguage.ENGLISH -> "Could you say that again?"
-                ZoyaLanguage.HINDI -> "फिर से बोलो ना?"
-                ZoyaLanguage.BANGLISH -> "Ektu abar bolbe?"
-            }
-        } else {
-            when (language) {
-                ZoyaLanguage.BANGLA -> "নেটওয়ার্ক বা সার্ভারে একটু সমস্যা হচ্ছে, আবার একটু বলবে?"
-                ZoyaLanguage.ENGLISH -> "Sorry, I had a quick connection issue. Could you repeat that?"
-                ZoyaLanguage.HINDI -> "अभी नेटवर्क में थोड़ी दिक्कत है, एक बार फिर से बोलो?"
-                ZoyaLanguage.BANGLISH -> "Network ba server-e ektu somossha hocche, abar ektu bolbe?"
-            }
+    private fun closeWebSocketInternal(resetToIdle: Boolean) {
+        sessionGeneration.incrementAndGet()
+        playbackGeneration.incrementAndGet()
+        isConnectingFlag.set(false)
+        reconnectJob?.cancel()
+        reconnectJob = null
+        connectJob?.cancel()
+        connectJob = null
+        closeSocketOnly()
+        onInterrupt()
+        finalizeOpenTranscripts()
+        if (resetToIdle) {
+            _zoyaState.value = ZoyaState.IDLE
+        }
+    }
+
+    private fun closeSocketOnly() {
+        val ws = activeWebSocket
+        activeWebSocket = null
+        if (ws != null) {
+            runCatching { ws.close(1000, "Session ended") }
+            runCatching { ws.cancel() }
+        }
+    }
+
+    private fun clearPcmBatchBuffer() {
+        synchronized(pcmSendLock) {
+            pcmBatchBuffer.reset()
+            lastPcmFlushAtMs = 0L
         }
     }
 
@@ -1041,48 +980,6 @@ class LiveSessionManager(
                 ZoyaPersonality.PROFESSIONAL -> "Hello$namePart, ami ready achi. Bolun ki help korbo?"
                 ZoyaPersonality.FRIENDLY -> "Hey$namePart! Bolo ajke ki kora jay?"
             }
-        }
-    }
-
-    private fun prepareNewTurn(): Long {
-        val nextTurn = turnSequence.incrementAndGet()
-        isTurnStreamingFlag.set(false)
-        dualTtsEngine.cancelAndAdvanceGeneration()
-        sttEngine.cancelActive()
-        llmEngine.cancelActive()
-        fallbackSpeaker.stop()
-        runCatching { activeTurnJob?.cancel() }
-        activeTurnJob = null
-        onInterrupt()
-        finalizeOpenTranscripts()
-        return nextTurn
-    }
-
-    private fun cancelOngoingTurnInternal(preservePartialContext: Boolean, resetToIdle: Boolean) {
-        turnSequence.incrementAndGet()
-        isTurnStreamingFlag.set(false)
-        dualTtsEngine.cancelAndAdvanceGeneration()
-        sttEngine.cancelActive()
-        llmEngine.cancelActive()
-        fallbackSpeaker.stop()
-        runCatching { activeTurnJob?.cancel() }
-        activeTurnJob = null
-
-        if (preservePartialContext) {
-            val (userPart, modelPart) = synchronized(transcriptLock) {
-                val u = activeTurnUserDisplayText.trim()
-                val m = currentAssistantTranscript.toString().trim()
-                u to m
-            }
-            if (userPart.isNotEmpty() || modelPart.isNotEmpty()) {
-                llmEngine.recordInterruptedExchange(userPart, modelPart)
-            }
-        }
-
-        onInterrupt()
-        finalizeOpenTranscripts()
-        if (resetToIdle) {
-            _zoyaState.value = ZoyaState.IDLE
         }
     }
 
@@ -1133,9 +1030,9 @@ class LiveSessionManager(
         }
 
         val paceNote = when (speedPreset) {
-            TtsSpeedPreset.RELAXED -> "Keep sentences slightly relaxed and gentle. ${voiceOption.vocalStylePrompt}"
-            TtsSpeedPreset.NATURAL -> "Keep sentences natural and conversational. ${voiceOption.vocalStylePrompt}"
-            TtsSpeedPreset.BRISK -> "Keep replies crisp and concise. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.RELAXED -> "Speak at a slightly relaxed, gentle pace. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.NATURAL -> "Speak naturally and conversationally. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.BRISK -> "Speak crisply and concisely. ${voiceOption.vocalStylePrompt}"
         }
 
         val genderNote = if (userGender.equals("Ladki", ignoreCase = true)) {
@@ -1175,9 +1072,9 @@ class LiveSessionManager(
         return "$personalityDirective " +
             "You were created by Jaber Sir. Current time of day: $timeContext. " +
             "$userProfileNote" +
-            "VOICE CALL DELIVERY: Reply cleanly for spoken voice output—never output markdown asterisks, bullet lists, code blocks, emojis, or bracketed stage directions. " +
+            "VOICE CALL DELIVERY: Reply cleanly in natural spoken dialogue—never say markdown asterisks, bullet symbols, code, or bracketed stage directions. " +
             "Understand Bangla, Banglish, English, and Hindi seamlessly (including Bangladeshi numbers, currency, and colloquial phrasing). ${language.promptInstruction} Adapt immediately if the user switches languages. " +
-            "ACCURACY & HONESTY RULE: Understand intent precisely from recent dialogue context. Never pretend or claim you executed a phone action, sent a message, changed a setting, or saved a memory unless a tool was actually executed and returned success. If a screen image or camera frame is attached, describe ONLY what is genuinely visible in it. If a request is genuinely unclear, ask one short 5-8 word clarifying question instead of guessing. " +
+            "ACCURACY & HONESTY RULE: Never pretend or claim you executed a phone action, sent a message, changed a setting, or saved a memory unless a tool was actually executed and returned success. If a screen/camera frame is shared, describe ONLY what is genuinely visible. " +
             "Keep spoken answers to 1-2 short natural sentences unless the user explicitly asks for a detailed explanation. $paceNote " +
             "STRICT CONTACT RULE: Never guess or swap a spoken contact name with another person; pass the exact spoken name to tools." +
             contactVocabularySection +
@@ -1227,6 +1124,32 @@ class LiveSessionManager(
         }.getOrDefault(true)
     }
 
+    private fun appendUserStreamingTranscription(delta: String) {
+        var finalCompletedUserText: String? = null
+        synchronized(transcriptLock) {
+            val currentList = _messages.value.toMutableList()
+            currentUserTranscript.append(delta)
+            val clean = currentUserTranscript.toString().replace(Regex("\\s+"), " ").trim()
+            if (clean.isEmpty()) return
+            val formatted = "You: $clean"
+            if (activeUserTranscriptIndex in currentList.indices) {
+                currentList[activeUserTranscriptIndex] = formatted
+            } else {
+                currentList.add(formatted)
+                activeUserTranscriptIndex = currentList.lastIndex
+            }
+            trimMessageListLocked(currentList)
+            _messages.value = currentList
+            finalCompletedUserText = clean
+        }
+        finalCompletedUserText?.let { txt ->
+            val tone = EmotionalContextHandler.detectTone(txt)
+            if (tone != EmotionalTone.NEUTRAL) {
+                _emotionalTone.value = tone
+            }
+        }
+    }
+
     private fun appendAssistantStreamingDelta(delta: String) {
         if (delta.isEmpty()) return
         synchronized(transcriptLock) {
@@ -1239,23 +1162,38 @@ class LiveSessionManager(
                 currentList.add(formatted)
                 activeAssistantTranscriptIndex = currentList.lastIndex
             }
-            if (currentList.size > MAX_TRANSCRIPT_MESSAGES) {
-                val dropCount = currentList.size - MAX_TRANSCRIPT_MESSAGES
-                repeat(dropCount) { currentList.removeAt(0) }
-                if (activeAssistantTranscriptIndex != -1) {
-                    activeAssistantTranscriptIndex = (activeAssistantTranscriptIndex - dropCount).coerceAtLeast(-1)
-                }
-            }
+            trimMessageListLocked(currentList)
             _messages.value = currentList
         }
     }
 
-    private fun finalizeOpenTranscripts() {
-        synchronized(transcriptLock) {
-            currentAssistantTranscript.clear()
-            activeAssistantTranscriptIndex = -1
-            activeTurnUserDisplayText = ""
+    private fun trimMessageListLocked(currentList: MutableList<String>) {
+        if (currentList.size > MAX_TRANSCRIPT_MESSAGES) {
+            val dropCount = currentList.size - MAX_TRANSCRIPT_MESSAGES
+            repeat(dropCount) { currentList.removeAt(0) }
+            if (activeUserTranscriptIndex != -1) {
+                activeUserTranscriptIndex = (activeUserTranscriptIndex - dropCount).coerceAtLeast(-1)
+            }
+            if (activeAssistantTranscriptIndex != -1) {
+                activeAssistantTranscriptIndex = (activeAssistantTranscriptIndex - dropCount).coerceAtLeast(-1)
+            }
         }
+    }
+
+    private fun finalizeOpenTranscripts() {
+        var finalizedUser: String? = null
+        synchronized(transcriptLock) {
+            val u = currentUserTranscript.toString().replace(Regex("\\s+"), " ").trim()
+            if (u.isNotEmpty()) {
+                finalizedUser = u
+            }
+            currentUserTranscript.clear()
+            currentAssistantTranscript.clear()
+            activeUserTranscriptIndex = -1
+            activeAssistantTranscriptIndex = -1
+            sawOutputTranscriptionInTurn = false
+        }
+        finalizedUser?.let { onUserSpeechTranscribed(it) }
     }
 
     private fun appendFinalMessage(message: String) {

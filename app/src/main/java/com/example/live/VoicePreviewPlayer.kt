@@ -4,21 +4,29 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.util.Base64
 import com.example.BuildConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -28,6 +36,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -111,11 +123,12 @@ object ZoyaVoices {
 
 /**
  * Voice Preview & Guidance Player + Gemini API Key Utilities:
- * Uses Natural HD Gemini Voice (`VoiceDualTtsEngine`) when enabled & online,
- * with seamless fallback to local Android [TextToSpeech], instant cancellation,
- * and smooth visual pulse / waveform callbacks.
+ * Plays real Gemini Live prebuilt voices (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Despina`)
+ * directly via Gemini Live WebSocket when online, falling back seamlessly to local
+ * Android [TextToSpeech] when offline or unreachable.
  */
 object VoicePreviewPlayer {
+    private const val PREVIEW_SAMPLE_RATE = 24000
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -124,10 +137,10 @@ object VoicePreviewPlayer {
 
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val dualTtsEngine = VoiceDualTtsEngine()
 
     private var pulseJob: Job? = null
     private var previewJob: Job? = null
+    private var activeWebSocket: WebSocket? = null
     private var activeTrack: AudioTrack? = null
     private var activeTts: TextToSpeech? = null
     private var warmupTts: TextToSpeech? = null
@@ -185,11 +198,13 @@ object VoicePreviewPlayer {
 
     private fun stopAndAdvanceSession(): Long {
         val newSession = playbackSessionId.incrementAndGet()
-        dualTtsEngine.cancelAndAdvanceGeneration()
         runCatching { previewJob?.cancel() }
         previewJob = null
         runCatching { pulseJob?.cancel() }
         pulseJob = null
+        runCatching { activeWebSocket?.close(1000, "Stopped") }
+        runCatching { activeWebSocket?.cancel() }
+        activeWebSocket = null
         runCatching { activeTrack?.pause() }
         runCatching { activeTrack?.flush() }
         runCatching { activeTrack?.stop() }
@@ -228,6 +243,8 @@ object VoicePreviewPlayer {
                 runCatching { pulseJob?.cancel() }
                 pulseJob = null
                 if (playbackSessionId.get() == session) {
+                    runCatching { activeWebSocket?.close(1000, "Done") }
+                    activeWebSocket = null
                     runCatching { activeTrack?.pause() }
                     runCatching { activeTrack?.flush() }
                     runCatching { activeTrack?.release() }
@@ -282,42 +299,38 @@ object VoicePreviewPlayer {
             )
         }
 
-        val voiceSource = VoiceConfigManager.getVoiceSourceMode(appCtx)
         val apiKey = resolveApiKey(appCtx)
-        if (voiceSource == VoiceSourceMode.NATURAL_HD && isValidGeminiKey(apiKey)) {
+        if (isValidGeminiKey(apiKey) && isNetworkConnected(appCtx)) {
             val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-            val personality = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
             val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-            val textToSpeak = when (language) {
-                ZoyaLanguage.ENGLISH -> englishText?.takeIf { it.isNotBlank() } ?: spokenText
-                ZoyaLanguage.BANGLA, ZoyaLanguage.BANGLISH -> bengaliText?.takeIf { it.isNotBlank() } ?: spokenText
-                ZoyaLanguage.HINDI -> spokenText
-            }
-            val genId = dualTtsEngine.currentGenerationId()
-            previewJob = playerScope.launch {
-                val res = runCatching {
-                    dualTtsEngine.synthesizeSingleClip(
-                        context = appCtx,
-                        apiKey = apiKey,
-                        spokenText = textToSpeak,
-                        expectedGenerationId = genId,
-                        qualityMode = VoiceConfigManager.getTtsQualityMode(appCtx),
-                        voiceOption = selectedOption,
-                        personality = personality,
-                        language = language
-                    )
-                }.getOrNull()
-
-                if (isStale()) return@launch
-                if (res != null && res.pcm24kBytes.isNotEmpty()) {
-                    mainHandler.post { if (!isStale()) onStarted() }
-                    val played = playPcm24kWithMeter(res.pcm24kBytes, onAudioLevel, ::isStale)
-                    if (played || isStale()) {
-                        finishOnce()
-                        return@launch
+            val textToSpeak = AudioPcmUtils.sanitizeTextForSpeech(
+                VoiceConfigManager.applyPhoneticNameToTtsText(
+                    appCtx,
+                    when (language) {
+                        ZoyaLanguage.ENGLISH -> englishText?.takeIf { it.isNotBlank() } ?: spokenText
+                        ZoyaLanguage.BANGLA, ZoyaLanguage.BANGLISH -> bengaliText?.takeIf { it.isNotBlank() } ?: spokenText
+                        ZoyaLanguage.HINDI -> spokenText
                     }
-                }
-                if (!isStale()) {
+                )
+            )
+            if (textToSpeak.isBlank()) {
+                finishOnce()
+                return
+            }
+
+            previewJob = playerScope.launch {
+                val played = playViaGeminiLivePreview(
+                    apiKey = apiKey,
+                    textToSpeak = textToSpeak,
+                    voiceOption = selectedOption,
+                    onStarted = { mainHandler.post { if (!isStale()) onStarted() } },
+                    onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
+                    isStale = ::isStale
+                )
+                if (isStale()) return@launch
+                if (played) {
+                    finishOnce()
+                } else {
                     launchOfflineFallback()
                 }
             }
@@ -326,65 +339,236 @@ object VoicePreviewPlayer {
         }
     }
 
-    private fun playPcm24kWithMeter(
-        pcmBytes: ByteArray,
+    private suspend fun playViaGeminiLivePreview(
+        apiKey: String,
+        textToSpeak: String,
+        voiceOption: ZoyaVoiceOption,
+        onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit,
         isStale: () -> Boolean
     ): Boolean {
-        return runCatching {
-            val sampleRate = VoiceDualTtsEngine.OUTPUT_SAMPLE_RATE
-            val minBuf = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
+        val candidates = LiveSessionManager.LIVE_CANDIDATES.take(4)
+        for (candidate in candidates) {
+            if (isStale()) return false
+            val played = tryStreamSingleLivePreview(
+                candidate = candidate,
+                apiKey = apiKey,
+                textToSpeak = textToSpeak,
+                voiceOption = voiceOption,
+                onStarted = onStarted,
+                onAudioLevel = onAudioLevel,
+                isStale = isStale
             )
-            val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 9600) else 9600
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(bufSize)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-            if (track.state != AudioTrack.STATE_INITIALIZED) {
-                runCatching { track.release() }
-                return false
-            }
-            activeTrack = track
-            track.setVolume(1.0f)
-            track.play()
+            if (played) return true
+        }
+        return false
+    }
 
-            val chunkSize = 2400
-            var offset = 0
-            while (offset < pcmBytes.size && !isStale()) {
-                val len = minOf(chunkSize, pcmBytes.size - offset)
-                val level = AudioPcmUtils.computePcm16BytesLevel(pcmBytes, offset, len)
-                mainHandler.post { if (!isStale()) onAudioLevel(level) }
-                val written = track.write(pcmBytes, offset, len, AudioTrack.WRITE_BLOCKING)
-                if (written <= 0) break
-                offset += written
+    private suspend fun tryStreamSingleLivePreview(
+        candidate: LiveEndpointCandidate,
+        apiKey: String,
+        textToSpeak: String,
+        voiceOption: ZoyaVoiceOption,
+        onStarted: () -> Unit,
+        onAudioLevel: (Float) -> Unit,
+        isStale: () -> Boolean
+    ): Boolean {
+        val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        val socketDone = CompletableDeferred<Boolean>()
+        val startedAudio = AtomicBoolean(false)
+
+        val setupJson = buildJsonObject {
+            putJsonObject("setup") {
+                put("model", candidate.modelName)
+                putJsonObject("generationConfig") {
+                    putJsonArray("responseModalities") { add("AUDIO") }
+                    putJsonObject("speechConfig") {
+                        putJsonObject("voiceConfig") {
+                            putJsonObject("prebuiltVoiceConfig") {
+                                put("voiceName", voiceOption.voiceName)
+                            }
+                        }
+                    }
+                }
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") {
+                        add(buildJsonObject {
+                            put(
+                                "text",
+                                "You are Zoya speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
+                                    "Speak ONLY the exact line requested by the user naturally and expressively without adding extra words."
+                            )
+                        })
+                    }
+                }
             }
-            if (!isStale()) {
-                val tailMs = ((pcmBytes.size.toLong() * 1000L) / (sampleRate * 2)).coerceIn(80L, 450L)
-                Thread.sleep(minOf(tailMs, 180L))
+        }.toString()
+
+        val turnJson = buildJsonObject {
+            putJsonObject("clientContent") {
+                putJsonArray("turns") {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") {
+                            add(buildJsonObject { put("text", "Speak this exact sentence naturally: $textToSpeak") })
+                        }
+                    })
+                }
+                put("turnComplete", true)
             }
-            runCatching { track.pause() }
-            runCatching { track.flush() }
-            runCatching { track.stop() }
-            runCatching { track.release() }
-            if (activeTrack === track) activeTrack = null
-            true
-        }.getOrDefault(false)
+        }.toString()
+
+        val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(candidate.versionPath, apiKey)
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (isStale()) {
+                    runCatching { webSocket.cancel() }
+                    if (!socketDone.isCompleted) socketDone.complete(false)
+                    return
+                }
+                runCatching { webSocket.send(setupJson) }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handlePreviewMessage(webSocket, text, turnJson, audioChannel, startedAudio, socketDone, isStale)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                handlePreviewMessage(webSocket, bytes.utf8(), turnJson, audioChannel, startedAudio, socketDone, isStale)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                audioChannel.close()
+                if (!socketDone.isCompleted) socketDone.complete(startedAudio.get())
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                audioChannel.close()
+                if (!socketDone.isCompleted) socketDone.complete(false)
+            }
+        }
+
+        val ws = runCatching { client.newWebSocket(request, listener) }.getOrNull() ?: return false
+        activeWebSocket = ws
+
+        var track: AudioTrack? = null
+        var anyPlayed = false
+        try {
+            val playedAudio = withTimeoutOrNull(14_000L) {
+                for (chunk in audioChannel) {
+                    if (isStale()) break
+                    if (track == null) {
+                        val minBuf = AudioTrack.getMinBufferSize(
+                            PREVIEW_SAMPLE_RATE,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
+                        )
+                        val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 9600) else 9600
+                        val created = AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(PREVIEW_SAMPLE_RATE)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(bufSize)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                        if (created.state != AudioTrack.STATE_INITIALIZED) {
+                            runCatching { created.release() }
+                            return@withTimeoutOrNull false
+                        }
+                        track = created
+                        activeTrack = created
+                        created.setVolume(1.0f)
+                        created.play()
+                        AudioPcmUtils.applyTurnStartSoftFadeIn(chunk, PREVIEW_SAMPLE_RATE)
+                        onStarted()
+                    }
+                    val active = track ?: break
+                    val level = AudioPcmUtils.computePcm16BytesLevel(chunk)
+                    onAudioLevel(level)
+                    active.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+                    anyPlayed = true
+                }
+                if (anyPlayed && !isStale()) {
+                    delay(180L)
+                }
+                anyPlayed
+            } ?: false
+            return playedAudio
+        } finally {
+            runCatching { ws.close(1000, "Preview complete") }
+            runCatching { ws.cancel() }
+            if (activeWebSocket === ws) activeWebSocket = null
+            track?.let { t ->
+                runCatching { t.pause() }
+                runCatching { t.flush() }
+                runCatching { t.stop() }
+                runCatching { t.release() }
+                if (activeTrack === t) activeTrack = null
+            }
+        }
+    }
+
+    private fun handlePreviewMessage(
+        ws: WebSocket,
+        raw: String,
+        turnJson: String,
+        audioChannel: Channel<ByteArray>,
+        startedAudio: AtomicBoolean,
+        socketDone: CompletableDeferred<Boolean>,
+        isStale: () -> Boolean
+    ) {
+        if (isStale()) {
+            audioChannel.close()
+            if (!socketDone.isCompleted) socketDone.complete(false)
+            return
+        }
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        if (root.containsKey("setupComplete")) {
+            runCatching { ws.send(turnJson) }
+            return
+        }
+        val serverContent = root["serverContent"]?.jsonObject ?: return
+        val parts = serverContent["modelTurn"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+        for (partEl in parts) {
+            val inline = partEl.jsonObject["inlineData"]?.jsonObject ?: continue
+            val mime = inline["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val b64 = inline["data"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (b64.isNotEmpty() && mime.startsWith("audio", ignoreCase = true)) {
+                val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                if (decoded != null && decoded.isNotEmpty()) {
+                    val pcm24k = AudioPcmUtils.stripWavHeaderAndNormalizeTo24kPcm(decoded, mime)
+                    if (pcm24k.isNotEmpty()) {
+                        startedAudio.set(true)
+                        audioChannel.trySend(pcm24k)
+                    }
+                }
+            }
+        }
+        val done = serverContent["turnComplete"]?.jsonPrimitive?.contentOrNull == "true" ||
+            serverContent["generationComplete"]?.jsonPrimitive?.contentOrNull == "true"
+        if (done) {
+            audioChannel.close()
+            if (!socketDone.isCompleted) socketDone.complete(startedAudio.get())
+        }
+    }
+
+    private fun isNetworkConnected(ctx: Context): Boolean {
+        return runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
     }
 
     fun testNamePronunciation(
