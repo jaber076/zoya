@@ -389,7 +389,7 @@ class ZoyaForegroundService : Service() {
                     val prevState = currentState
                     currentState = state
                     _stateFlow.value = state
-                    if (state == ZoyaState.IDLE || state == ZoyaState.THINKING) {
+                    if (state == ZoyaState.IDLE) {
                         _audioLevelFlow.value = 0f
                     }
                     if (prevState == ZoyaState.SPEAKING && state == ZoyaState.LISTENING) {
@@ -428,13 +428,10 @@ class ZoyaForegroundService : Service() {
 
     private fun buildLowLatencyAudioTrack(): AudioTrack? {
         val minBuf = AudioTrack.getMinBufferSize(outputSampleRate, outChannelConfig, pcmEncoding)
-        // Keep jitter buffer under ~150ms whenever HAL allows, and never shrink below hardware minBuf
-        val target120msBytes = 5760
-        val maxSub150msBytes = 6720
         val safeBuf = if (minBuf > 0) {
-            maxOf(minBuf, target120msBytes).coerceAtMost(maxOf(minBuf, maxSub150msBytes))
+            maxOf(minBuf * 2, 9600)
         } else {
-            target120msBytes
+            9600
         }
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
@@ -460,7 +457,6 @@ class ZoyaForegroundService : Service() {
         val track = builder.build()
         return if (track.state == AudioTrack.STATE_INITIALIZED) {
             track.setVolume(1.0f)
-            track.play()
             track
         } else {
             runCatching { track.release() }
@@ -527,7 +523,25 @@ class ZoyaForegroundService : Service() {
 
                         if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
                             _audioLevelFlow.value = AudioPcmUtils.computePcm16BytesLevel(outBytes)
-                            val written = track.write(outBytes, 0, outBytes.size, AudioTrack.WRITE_BLOCKING)
+                            var written = track.write(outBytes, 0, outBytes.size, AudioTrack.WRITE_BLOCKING)
+                            if (written < 0) {
+                                Log.w("ZoyaService", "AudioTrack write error=$written; rebuilding track")
+                                val rebuilt = synchronized(audioTrackLock) {
+                                    runCatching { audioTrack?.release() }
+                                    val fresh = buildLowLatencyAudioTrack()
+                                    audioTrack = fresh
+                                    if (fresh != null) {
+                                        playbackHeadOffset.set(fresh.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                                        totalPlaybackFramesWritten.set(0L)
+                                        fresh.setVolume(1.0f)
+                                        fresh.play()
+                                    }
+                                    fresh
+                                }
+                                if (rebuilt != null && rebuilt.state == AudioTrack.STATE_INITIALIZED) {
+                                    written = rebuilt.write(outBytes, 0, outBytes.size, AudioTrack.WRITE_BLOCKING)
+                                }
+                            }
                             if (written > 0) {
                                 totalPlaybackFramesWritten.addAndGet((written / 2).toLong())
                             }
@@ -709,7 +723,9 @@ class ZoyaForegroundService : Service() {
 
     private fun processMicChunk(chunk: ShortArray, length: Int) {
         val state = liveSessionManager.zoyaState.value
-        val speakingOrPlaying = state == ZoyaState.SPEAKING || isAudioPlaybackBusy()
+        val speakingOrPlaying = state == ZoyaState.SPEAKING ||
+            isAudioPlaybackBusy() ||
+            liveSessionManager.isServerTurnStreaming()
 
         if (com.example.features.ZoyaRemoteBluetoothLightManager.clapWhistleEnabledFlow.value) {
             com.example.features.ZoyaRemoteBluetoothLightManager.processMicFrameForClapAndWhistle(
@@ -1207,11 +1223,10 @@ class ZoyaForegroundService : Service() {
                 "$assistantName Sleep Mode • Jagate 'Chalu koro' tap koro"
             }
         } else {
-            when (currentState) {
-                ZoyaState.LISTENING -> "$assistantName jege ache • Listening... (Ghumate 'Ghumao' tap koro)"
-                ZoyaState.THINKING -> "$assistantName jege ache • Thinking..."
-                ZoyaState.SPEAKING -> "$assistantName jege ache • Speaking..."
-                ZoyaState.IDLE -> "$assistantName jege ache • Connecting..."
+            if (currentState == ZoyaState.SPEAKING) {
+                "$assistantName jege ache • Speaking..."
+            } else {
+                "$assistantName jege ache • Listening... (Ghumate 'Ghumao' tap koro)"
             }
         }
 

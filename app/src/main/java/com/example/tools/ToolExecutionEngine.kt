@@ -443,53 +443,92 @@ class ToolExecutionEngine(private val context: Context) {
         )
     }
 
-    private fun normalizeAppQuery(raw: String): String {
+    internal fun normalizeAppQuery(raw: String): String {
         var cleaned = raw.trim().lowercase()
         val bengaliMap = listOf(
+            "হোয়াটসঅ্যাপ বিজনেস" to "whatsapp business",
+            "হোয়াটসঅ্যাপ বিজনেস" to "whatsapp business",
             "হোয়াটসঅ্যাপ" to "whatsapp",
             "হোয়াটসঅ্যাপ" to "whatsapp",
+            "ইউটিউব মিউজিক" to "yt music",
             "ইউটিউব" to "youtube",
+            "ফেসবুক লাইট" to "facebook lite",
             "ফেসবুক" to "facebook",
+            "মেসেঞ্জার লাইট" to "messenger",
             "মেসেঞ্জার" to "messenger",
             "টেলিগ্রাম" to "telegram",
             "ইনস্টাগ্রাম" to "instagram",
             "টিকটক" to "tiktok",
+            "স্ন্যাপচ্যাট" to "snapchat",
             "ইমো" to "imo",
             "বিকাশ" to "bkash",
             "নগদ" to "nagad",
             "রকেট" to "rocket",
+            "উপায়" to "upay",
+            "উপায়" to "upay",
+            "দারাজ" to "daraz",
+            "পাঠাও" to "pathao",
+            "ফুডপান্ডা" to "foodpanda",
+            "স্পটিফাই" to "spotify",
+            "নেটফ্লিক্স" to "netflix",
+            "টুইটার" to "twitter",
+            "চ্যাটজিপিটি" to "chatgpt",
+            "গুগল ম্যাপস" to "google maps",
+            "গুগল ফটোজ" to "photos",
+            "গুগল" to "google",
             "সেটিংস" to "settings",
             "সেটিং" to "settings",
             "ক্যামেরা" to "camera",
             "গ্যালারি" to "gallery",
+            "ফটো" to "photos",
             "ক্রোম" to "chrome",
-            "ব্রাউজার" to "browser",
+            "ব্রাউজার" to "chrome",
             "প্লে স্টোর" to "play store",
             "ম্যাপস" to "maps",
             "ম্যাপ" to "maps",
             "জিমেইল" to "gmail",
             "ক্যালকুলেটর" to "calculator",
+            "ক্যালেন্ডার" to "calendar",
             "ঘড়ি" to "clock",
+            "কন্টাক্টস" to "contacts",
+            "ডায়ালার" to "phone",
             "ফোন" to "phone"
         )
         for ((bn, en) in bengaliMap) {
             if (cleaned.contains(bn)) {
-                cleaned = cleaned.replace(bn, en)
+                cleaned = cleaned.replace(bn, " $en ")
             }
         }
+        // Strip common Bengali filler tokens safely on token boundaries (plus attached -টা/-টি suffix on words)
+        val bnStandaloneFillers = listOf(
+            "অ্যাপটা", "অ্যাপটি", "অ্যাপ", "খোলো", "খুলো", "খুল", "খোল",
+            "ওপেন", "চালু", "বন্ধ", "করো", "করুন", "কর", "দাও", "একটু", "প্লিজ",
+            "জোয়া", "জোয়া", "টা", "টি"
+        )
+        for (filler in bnStandaloneFillers) {
+            cleaned = cleaned.replace(Regex("(^|\\s)${Regex.escape(filler)}(?=\\s|$)"), "$1 ")
+        }
         cleaned = cleaned
+            .replace(Regex("([\\u0980-\\u09FF]{2,})(?:টা|টি)(?=\\s|$)"), "$1")
             .replace(
-                Regex("\\b(open|close|launch|start|exit|quit|stop|kill|app|application|kholo|khulo|kola|bondho|bandho|clos|koro|karo|please|zoya|ta|ti|অ্যাপ|খোলো|খুলো|বন্ধ|করো|কর)\\b"),
+                Regex("\\b(open|close|launch|start|exit|quit|stop|kill|app|application|kholo|khulo|kola|chalu|bondho|bandho|clos|koro|karo|dao|please|ektu|zoya|ta|ti)\\b"),
                 " "
             )
             .replace(Regex("\\s+"), " ")
             .trim()
         return when (cleaned) {
-            "whats app", "whtsapp", "what's app", "wa" -> "whatsapp"
+            "whats app", "whtsapp", "what's app", "whatsup", "wa" -> "whatsapp"
+            "wa business", "whatsapp business app" -> "whatsapp business"
             "you tube", "yt" -> "youtube"
+            "ytmusic", "youtube music app" -> "yt music"
             "fb" -> "facebook"
+            "fb lite" -> "facebook lite"
             "insta", "ig" -> "instagram"
             "tik tok" -> "tiktok"
+            "snap" -> "snapchat"
+            "calc" -> "calculator"
+            "gpt" -> "chatgpt"
+            "gmaps" -> "maps"
             "setting" -> "settings"
             else -> cleaned.ifEmpty { raw.trim().lowercase() }
         }
@@ -550,8 +589,20 @@ class ToolExecutionEngine(private val context: Context) {
             "maps" to listOf("com.google.android.apps.maps"),
             "google maps" to listOf("com.google.android.apps.maps"),
             "play store" to listOf("com.android.vending"),
+            "google" to listOf("com.google.android.googlequicksearchbox"),
+            "photos" to listOf("com.google.android.apps.photos"),
             "bkash" to listOf("com.bKash.customerapp"),
             "nagad" to listOf("com.konasl.nagad"),
+            "rocket" to listOf("com.dbbl.mbs.apps.main"),
+            "upay" to listOf("com.ucb.upay"),
+            "daraz" to listOf("com.daraz.android"),
+            "pathao" to listOf("com.pathao.user"),
+            "foodpanda" to listOf("com.global.foodpanda.android"),
+            "snapchat" to listOf("com.snapchat.android"),
+            "netflix" to listOf("com.netflix.mediaclient"),
+            "twitter" to listOf("com.twitter.android"),
+            "x" to listOf("com.twitter.android"),
+            "chatgpt" to listOf("com.openai.chatgpt"),
             "spotify" to listOf("com.spotify.music"),
             "settings" to listOf("com.android.settings")
         )
@@ -623,6 +674,10 @@ class ToolExecutionEngine(private val context: Context) {
                 lowerPkg.endsWith(".$lowerName") -> 65
                 lowerLabel.contains(lowerName) -> 55
                 lowerName.contains(lowerLabel) && lowerLabel.length >= 3 -> 50
+                lowerName.length >= 4 &&
+                    lowerLabel.firstOrNull() == lowerName.firstOrNull() &&
+                    kotlin.math.abs(lowerLabel.length - lowerName.length) <= 1 &&
+                    levenshtein(lowerLabel, lowerName) == 1 -> 45
                 lowerPkg.contains(lowerName) -> 35
                 else -> 0
             }
@@ -914,7 +969,17 @@ class ToolExecutionEngine(private val context: Context) {
         val primary = findContacts(query, allContacts)
         if (primary.isNotEmpty()) return primary
 
-        val cleanLower = ContactNameMatcher.cleanPreservingScripts(query)
+        // Step 1b: Strip Banglish/Bengali case suffixes (e.g., "Arohi-ke", "রহিমকে", "আম্মুর")
+        val suffixStripped = ContactNameMatcher.stripBanglaCaseSuffixes(query)
+        val effectiveQuery = if (suffixStripped.isNotBlank() && suffixStripped != query.trim()) {
+            val strippedMatches = findContacts(suffixStripped, allContacts)
+            if (strippedMatches.isNotEmpty()) return strippedMatches
+            suffixStripped
+        } else {
+            query
+        }
+
+        val cleanLower = ContactNameMatcher.cleanPreservingScripts(effectiveQuery)
         val aliasGroup: Pair<List<String>, List<String>>? = when (cleanLower) {
             "ammu", "amma", "maa", "ma", "mom", "mother", "আম্মু", "মা", "আম্মা" ->
                 listOf("Ammu", "Amma", "Maa", "Ma", "Mom", "Mother") to listOf("আম্মু", "আম্মা", "মা")

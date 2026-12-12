@@ -1628,10 +1628,8 @@ private fun HomeTabContent(
     val stateAccent by animateColorAsState(
         targetValue = when {
             isZoyaPaused -> AuroraViolet
-            zoyaState == ZoyaState.LISTENING -> SkyGlowPrimary
-            zoyaState == ZoyaState.THINKING -> AmberWarm
             zoyaState == ZoyaState.SPEAKING -> EmeraldGlow
-            else -> SkyGlowLight
+            else -> SkyGlowPrimary
         },
         animationSpec = tween(420),
         label = "homeAccent"
@@ -2307,7 +2305,8 @@ private fun HomeTabContent(
                         Text(
                             text = when {
                                 isZoyaPaused -> "Sleeping"
-                                serviceStarted -> zoyaState.name.lowercase().replaceFirstChar { it.uppercase() }
+                                zoyaState == ZoyaState.SPEAKING -> "Speaking"
+                                serviceStarted -> "Listening"
                                 else -> "Standby"
                             },
                             style = MaterialTheme.typography.labelSmall,

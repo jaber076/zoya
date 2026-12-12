@@ -655,9 +655,9 @@ private class SiriFloatingOrbView(
         canvas.drawCircle(w2x, w2y, wispRadius * 0.54f, plasmaWispPaint)
 
         // 4. Dynamic voice-reactive acoustic ripple waves expanding outward
-        if (isActiveVoice || (!isPaused && state == ZoyaState.THINKING)) {
-            val rippleCount = if (isActiveVoice) 2 else 1
-            val waveEnergy = if (state == ZoyaState.THINKING) 0.55f else (0.38f + smoothAudioLevel * 0.62f)
+        if (isActiveVoice) {
+            val rippleCount = 2
+            val waveEnergy = 0.38f + smoothAudioLevel * 0.62f
             for (w in 0 until rippleCount) {
                 val progress = (ripplePhase + w * 0.5f) % 1f
                 val r = sphereRadius * (1.06f + progress * (0.44f + smoothAudioLevel * 0.14f))
@@ -975,42 +975,32 @@ private class SiriFloatingOrbView(
     companion object {
         private fun speedFor(state: ZoyaState, isPaused: Boolean, audioLevel: Float): Float = when {
             isPaused -> 0.16f
-            state == ZoyaState.IDLE -> 0.45f
-            state == ZoyaState.LISTENING -> 0.90f + audioLevel * 1.15f
-            state == ZoyaState.THINKING -> 1.75f
-            else -> 1.32f + audioLevel * 0.95f
+            state == ZoyaState.SPEAKING -> 1.32f + audioLevel * 0.95f
+            else -> 0.90f + audioLevel * 1.15f
         }
 
         private fun scaleFor(state: ZoyaState, isPaused: Boolean): Float = when {
             isPaused -> 0.91f
-            state == ZoyaState.IDLE -> 0.98f
-            state == ZoyaState.LISTENING -> 1.03f
-            state == ZoyaState.THINKING -> 1.02f
-            else -> 1.07f
+            state == ZoyaState.SPEAKING -> 1.07f
+            else -> 1.03f
         }
 
         private fun lineColorFor(state: ZoyaState, isPaused: Boolean): Int = when {
             isPaused -> Color.rgb(148, 163, 184)
-            state == ZoyaState.IDLE -> Color.rgb(183, 148, 244)
-            state == ZoyaState.LISTENING -> Color.rgb(214, 188, 250)
-            state == ZoyaState.THINKING -> Color.rgb(253, 230, 138)
-            else -> Color.rgb(165, 243, 252)
+            state == ZoyaState.SPEAKING -> Color.rgb(165, 243, 252)
+            else -> Color.rgb(214, 188, 250)
         }
 
         private fun haloColorFor(state: ZoyaState, isPaused: Boolean): Int = when {
             isPaused -> Color.rgb(99, 102, 241)
-            state == ZoyaState.IDLE -> Color.rgb(159, 122, 234)
-            state == ZoyaState.LISTENING -> Color.rgb(56, 189, 248)
-            state == ZoyaState.THINKING -> Color.rgb(245, 158, 11)
-            else -> Color.rgb(52, 211, 153)
+            state == ZoyaState.SPEAKING -> Color.rgb(52, 211, 153)
+            else -> Color.rgb(56, 189, 248)
         }
 
         private fun secondaryColorFor(state: ZoyaState, isPaused: Boolean): Int = when {
             isPaused -> Color.rgb(79, 70, 229)
-            state == ZoyaState.IDLE -> Color.rgb(56, 189, 248)
-            state == ZoyaState.LISTENING -> Color.rgb(34, 211, 238)
-            state == ZoyaState.THINKING -> Color.rgb(244, 114, 182)
-            else -> Color.rgb(45, 212, 191)
+            state == ZoyaState.SPEAKING -> Color.rgb(45, 212, 191)
+            else -> Color.rgb(34, 211, 238)
         }
 
         private fun withAlpha(color: Int, alpha: Int): Int {

@@ -50,25 +50,36 @@ object DualModelRouter {
     private val taskKeywordsRegex = Regex(
         "\\b(" +
             "open|launch|start|kholo|khulo|kola|chalu|close|exit|quit|bondho|bandho|clos|" +
-            "whatsapp|whats\\s*app|whtsapp|messenger|telegram|sms|msg|smg|message|pathao|send|" +
-            "type|lekho|likho|comment|call|dial|ring|torch|flashlight|flash|volume|sound|" +
-            "mute|unmute|brightness|alarm|remind|reminder|namaz|prayer|weather|battery|" +
-            "scroll|swipe|back|home|recents|screenshot|lock|selfie|photo|camera|find\\s*my\\s*phone|" +
-            "bluetooth|routine|hisab|expense|currency|taka|dollar|clipboard|" +
-            "touch\\s*guard|anti\\s*theft|intruder|auto\\s*reply|screen\\s*share|translate|" +
-            "hug|kiss|shayari|nickname|jealous|radar|boost|" +
-            "youtube|play\\s*song|pause|resume|next\\s*song|previous\\s*song|website|license|" +
-            "ghumao|gomaw|chole\\s*jao|sleep\\s*mode" +
+            "whatsapp|whats\\s*app|whtsapp|messenger|telegram|sms|msg|smg|message|pathao|send|nok|" +
+            "facebook|fb|insta|instagram|youtube|yt|tiktok|tik\\s*tok|imo|bkash|nagad|rocket|daraz|pathao|foodpanda|chrome|gallery|settings|calculator|gmail|maps|spotify|" +
+            "type|lekho|likho|comment|call|dial|ring|phone|torch|flashlight|flash|light|bulb|volume|sound|awaaz|awaj|" +
+            "mute|unmute|brightness|alarm|remind|reminder|mone|remember|forget|bhule|vule|save|memory|muche|" +
+            "namaz|prayer|sehri|iftar|fajr|dhuhr|asr|maghrib|isha|weather|abohawa|brishti|battery|charge|" +
+            "scroll|swipe|back|home|recents|screenshot|lock|selfie|photo|chobi|camera|find\\s*my\\s*phone|siren|" +
+            "bluetooth|routine|hisab|expense|khoroch|currency|taka|dollar|riyal|dirham|euro|pound|clipboard|copy|" +
+            "touch\\s*guard|anti\\s*theft|intruder|auto\\s*reply|screen\\s*share|screen|translate|" +
+            "hug|kiss|shayari|nickname|jealous|radar|boost|sim|" +
+            "play\\s*song|gaan|song|music|pause|resume|next\\s*song|previous\\s*song|website|license|" +
+            "ghumao|gomaw|gumao|chole\\s*jao|sole\\s*jao|sleep\\s*mode|bye\\s*zoya|tata\\s*zoya" +
             ")\\b",
         RegexOption.IGNORE_CASE
     )
 
     private val bengaliTaskHints = listOf(
-        "খোলো", "খুলো", "খুল", "বন্ধ কর", "অ্যাপ", "মেসেজ", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ",
-        "পাঠাও", "পাঠান", "টাইপ কর", "লিখো", "লেখো", "কল কর", "ডায়াল", "টর্চ", "লাইট",
-        "ভলিউম", "সাউন্ড", "অ্যালার্ম", "রিমাইন্ডার", "নামাজ", "আবহাওয়া", "ব্যাটারি",
-        "স্ক্রিনশট", "লক কর", "সেলফি", "ছবি তোল", "ব্লুটুথ", "স্ক্রল", "স্ক্রিন শেয়ার",
-        "ওয়েবসাইট", "ঘুমাও", "চলে যাও"
+        "খোলো", "খুলো", "খুল", "ওপেন", "চালু", "বন্ধ", "অ্যাপ",
+        "মেসেজ", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ", "মেসেঞ্জার", "টেলিগ্রাম", "পাঠাও", "পাঠান", "নক", "জানাও",
+        "টাইপ", "লিখো", "লেখো", "কমেন্ট",
+        "কল", "ফোন কর", "ফোন দাও", "ডায়াল", "ডায়াল", "সিম",
+        "টর্চ", "লাইট", "ফ্ল্যাশ", "আলো", "জ্বালাও", "নিভাও", "নেভাও", "উজ্জ্বলতা", "ব্রাইটনেস",
+        "ভলিউম", "সাউন্ড", "আওয়াজ", "আওয়াজ", "মিউট",
+        "অ্যালার্ম", "রিমাইন্ডার", "মনে কর", "মনে রাখ", "ভুলে যা", "মুছে", "সেভ কর",
+        "নামাজ", "আজান", "সেহরি", "ইফতার", "আবহাওয়া", "আবহাওয়া", "ওয়েদার", "বৃষ্টি", "ব্যাটারি", "চার্জ",
+        "স্ক্রিনশট", "স্ক্রিন", "অনুবাদ", "নোটিফিকেশন", "লক কর", "হোমে যাও", "ব্যাকে যাও", "রিসেন্ট",
+        "সেলফি", "ছবি তোল", "ছবি তুল", "পিক তোল", "ব্লুটুথ", "স্ক্রল", "স্ক্রিন শেয়ার", "স্ক্রিন শেয়ার",
+        "হিসাব", "খরচ", "টাকা", "ডলার", "রিয়াল", "দিরহাম", "ক্লিপবোর্ড", "কপি",
+        "গান", "মিউজিক", "থামাও",
+        "বিকাশ", "নগদ", "রকেট", "দারাজ", "ফেসবুক", "ইউটিউব", "ইনস্টাগ্রাম", "ইমো", "টিকটক", "ক্রোম", "ক্যামেরা", "সেটিংস",
+        "ওয়েবসাইট", "ওয়েবসাইট", "ঘুমাও", "চলে যাও", "স্লিপ", "বাই", "টাটা"
     )
 
     fun isLikelyDeviceTask(rawText: String): Boolean {
@@ -76,6 +87,40 @@ object DualModelRouter {
         if (text.isEmpty()) return false
         if (taskKeywordsRegex.containsMatchIn(text)) return true
         return bengaliTaskHints.any { text.contains(it) }
+    }
+
+    /**
+     * Determines whether the Voice LLM should receive the full toolset for this turn.
+     * Covers explicit device tasks, memory write/delete commands, AND short follow-up replies after
+     * a recent clarifying prompt/tool question (e.g. replying "Ha pathao" or "Ami aschi").
+     * Pure conversational memory recall questions (e.g. "Amar ki pochondo?") stay on fast SSE streaming.
+     */
+    fun shouldAttachToolsForTurn(rawText: String, recentMessages: List<String> = emptyList()): Boolean {
+        val text = rawText.trim()
+        if (text.isEmpty()) return false
+        if (isLikelyDeviceTask(text)) return true
+        val lower = text.lowercase(Locale.ROOT)
+        // Explicit preference / memory write intents (exclude read-only "what do I like / ki pochondo" questions)
+        val isMemoryReadQuestion = Regex("\\b(what\\s+do\\s+i\\s+like|ki\\s+pochondo)\\b").containsMatchIn(lower) ||
+            text.contains("কি পছন্দ") || text.contains("কী পছন্দ")
+        if (!isMemoryReadQuestion && (
+                Regex("\\b(i\\s+like|i\\s+love|i\\s+dislike|i\\s+hate|my\\s+favorite|remember\\s+that|pochondo\\s+kori|opochondo\\s+kori)\\b")
+                    .containsMatchIn(lower) ||
+                text.contains("পছন্দ করি") || text.contains("অপছন্দ করি") || text.contains("ভালোবাসি") ||
+                text.contains("মনে রেখ") || text.contains("মনে রাখ")
+            )
+        ) {
+            return true
+        }
+        // Follow-up reply right after Zoya asked for confirmation, message body, contact, or SIM slot
+        val lastAssistant = recentMessages.lastOrNull { it.startsWith("Zoya:") }?.lowercase(Locale.ROOT).orEmpty()
+        val assistantAskedClarification = lastAssistant.contains("ki message") ||
+            lastAssistant.contains("কী মেসেজ") ||
+            lastAssistant.contains("কোন সিম") ||
+            lastAssistant.contains("sim") ||
+            lastAssistant.contains("contact") ||
+            lastAssistant.contains("পাঠাব")
+        return assistantAskedClarification && text.length <= 120
     }
 
     /**
@@ -792,23 +837,32 @@ object DualModelRouter {
         if (cleanTask.length < 2) return null
         val lower = cleanTask.lowercase(Locale.ROOT).trim()
 
-        // 1. Sleep Mode ("Ghumao Zoya", "Chole jao", "Go to sleep")
-        if (Regex("\\b(ghumao|gomaw|gumao|go\\s+to\\s+sleep|sleep\\s+mode|chole\\s+jao|sole\\s+jao)\\b").containsMatchIn(lower) ||
-            lower.contains("ঘুমাও") || lower.contains("চলে যাও")
+        // 1. Sleep Mode ("Ghumao Zoya", "Chole jao", "Go to sleep", "Bye Zoya")
+        if (Regex("\\b(ghumao|gomaw|gumao|go\\s+to\\s+sleep|sleep\\s+mode|chole\\s+jao|sole\\s+jao|bye\\s+zoya|tata\\s+zoya)\\b").containsMatchIn(lower) ||
+            lower.contains("ঘুমাও") || lower.contains("চলে যাও") || lower.contains("বাই জোয়া") || lower.contains("বাই জোয়া")
         ) {
             return toolEngine.execute("goToSleepMode", buildJsonObject { put("reason", "sleep") })
         }
 
         // 2. Official Zoya Website
         if (Regex("\\b(zoya\\s+website|official\\s+website|zoyaowner|license\\s+website)\\b").containsMatchIn(lower) ||
-            (lower.contains("ওয়েবসাইট") && (lower.contains("জোয়া") || lower.contains("zoya") || lower.contains("লাইসেন্স")))
+            (lower.contains("ওয়েবসাইট") && (lower.contains("জোয়া") || lower.contains("জোয়া") || lower.contains("zoya") || lower.contains("লাইসেন্স")))
         ) {
             return toolEngine.execute("openZoyaWebsite", buildJsonObject {})
         }
 
-        // 3. Flashlight / Torch
-        if (Regex("\\b(torch|flashlight|flash\\s*light|back\\s*light)\\b").containsMatchIn(lower) ||
-            lower.contains("টর্চ") || lower.contains("ফ্ল্যাশলাইট") || lower.contains("ফ্ল্যাশ লাইট")
+        // 3. Flashlight / Torch (avoid hijacking screen brightness commands)
+        val isBrightnessCue = Regex("\\b(brightness|screen\\s*light)\\b").containsMatchIn(lower) ||
+            lower.contains("ব্রাইটনেস") || lower.contains("আলো বাড়াও") || lower.contains("আলো কমাও") ||
+            lower.contains("আলো বাড়াও") || lower.contains("উজ্জ্বলতা")
+        if (!isBrightnessCue && (
+                Regex("\\b(torch|flashlight|flash\\s*light|back\\s*light)\\b").containsMatchIn(lower) ||
+                Regex("\\b(flash|light)\\s*(on|off|jalao|jalo|bondho|bandho|nebhao|neva)\\b").containsMatchIn(lower) ||
+                Regex("\\b(jalao|jalo|nebhao|neva)\\s*(flash|light|torch)\\b").containsMatchIn(lower) ||
+                lower.contains("টর্চ") || lower.contains("ফ্ল্যাশলাইট") || lower.contains("ফ্ল্যাশ লাইট") ||
+                lower.contains("লাইট জ্বালাও") || lower.contains("লাইট বন্ধ") || lower.contains("লাইট নেভাও") || lower.contains("লাইট নিভাও") ||
+                lower.contains("আলো জ্বালাও") || lower.contains("আলো নিভাও") || lower.contains("আলো নেভাও")
+            )
         ) {
             val state = if (isTurnOffIntent(lower)) "off" else "on"
             return toolEngine.execute("toggleTorch", buildJsonObject { put("state", state) })
@@ -909,7 +963,8 @@ object DualModelRouter {
 
         // 11. Screen Brightness Control
         if (Regex("\\b(brightness|screen\\s*light)\\b").containsMatchIn(lower) ||
-            lower.contains("ব্রাইটনেস") || lower.contains("আলো বাড়াও") || lower.contains("আলো কমাও")
+            lower.contains("ব্রাইটনেস") || lower.contains("আলো বাড়াও") || lower.contains("আলো বাড়াও") ||
+            lower.contains("আলো কমাও") || lower.contains("উজ্জ্বলতা")
         ) {
             val percent = Regex("(\\d{1,3})").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()
             val level = when {
@@ -1001,8 +1056,9 @@ object DualModelRouter {
         }
 
         // 16. Battery, Weather, Namaz Prayer Times, Latest Notifications
-        if (Regex("\\b(battery\\s*koto|battery\\s*status|charge\\s*koto|battery\\s*level|battery\\s*percent)\\b").containsMatchIn(lower) ||
-            lower.contains("ব্যাটারি কত") || lower.contains("চার্জ কত")
+        if (Regex("\\b(battery\\s*koto|battery\\s*kemon|battery\\s*status|charge\\s*koto|charge\\s*kemon|battery\\s*level|battery\\s*percent)\\b").containsMatchIn(lower) ||
+            lower.contains("ব্যাটারি কত") || lower.contains("ব্যাটারি কেমন") ||
+            lower.contains("চার্জ কত") || lower.contains("চার্জ কেমন")
         ) {
             return toolEngine.execute("getBatteryStatus", buildJsonObject {})
         }
@@ -1093,11 +1149,16 @@ object DualModelRouter {
             return null
         }
 
+        val isQuestionOrExplanation = lower.contains("?") ||
+            Regex("\\b(how|why|what|when|kivabe|keno|kobe|ki\\s*kore|parbo|ki\\s*khola|meaning)\\b").containsMatchIn(lower) ||
+            lower.contains("কীভাবে") || lower.contains("কিভাবে") || lower.contains("কেন") || lower.contains("কবে") || lower.contains("পারবো")
+        if (isQuestionOrExplanation) return null
+
         val isClose = Regex("\\b(close|exit|quit|bondho|bandho|clos)\\b").containsMatchIn(lower) ||
             lower.contains("বন্ধ")
         val isOpen = !isClose && (
             Regex("\\b(open|launch|start|kholo|khulo|kola)\\b").containsMatchIn(lower) ||
-                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("খুল")
+                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("খুল") || lower.contains("ওপেন") || lower.contains("চালু")
             )
 
         if (!isOpen && !isClose) return null

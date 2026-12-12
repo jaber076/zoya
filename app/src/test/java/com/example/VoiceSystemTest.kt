@@ -8,6 +8,7 @@ import com.example.brain.ZoyaBrainRepository
 import com.example.chat.ZoyaChatGptManager
 import com.example.live.AudioPcmUtils
 import com.example.live.EmotionalTone
+import com.example.live.FallbackTtsSpeaker
 import com.example.live.LiveSessionManager
 import com.example.live.LlmTransport
 import com.example.live.SttHttpExecutor
@@ -25,6 +26,8 @@ import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import com.example.live.ZoyaVoices
+import com.example.live.DualModelRouter
+import com.example.tools.ContactNameMatcher
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -70,6 +73,7 @@ class VoiceSystemTest {
             .putString("preferred_language", ZoyaLanguage.BANGLISH.key)
             .commit()
         VoiceSttEngine.resetEndpointCacheForTest()
+        VoiceLlmEngine.resetEndpointCacheForTest()
     }
 
     private fun fakeTtsJsonResponse(pcmBytes: ByteArray = ByteArray(4800) { (it and 0x7F).toByte() }): String {
@@ -533,5 +537,187 @@ class VoiceSystemTest {
     @Test
     fun `chat manager helpers remain backwards compatible`() {
         assertEquals("AIzaTestKey123", ZoyaChatGptManager.sanitizeApiKey("  \"AIzaTestKey123\" "))
+    }
+
+    @Test
+    fun `accuracy upgrades improve context-aware STT, Banglish routing, app queries, and contact matching`() = runBlocking {
+        // 1. Context-aware STT prompting includes recent dialogue and domain vocabulary safely
+        var capturedSttJson = ""
+        val stt = VoiceSttEngine(
+            executor = SttHttpExecutor { _, _, _, jsonBody, _ ->
+                capturedSttJson = jsonBody
+                SttHttpResponse(200, fakeSttJsonResponse("হ্যাঁ ওকে পাঠাও"))
+            }
+        )
+        val res = stt.transcribePcm16(
+            apiKey = testApiKey,
+            pcm16Bytes = ByteArray(6400) { 9 },
+            language = ZoyaLanguage.BANGLA,
+            contactHints = listOf("Arohi", "রহিম"),
+            recentContext = listOf("Zoya: রহিমকে কী মেসেজ পাঠাব?")
+        )
+        assertEquals("হ্যাঁ ওকে পাঠাও", res?.text)
+        assertTrue(capturedSttJson.contains("রহিমকে কী মেসেজ পাঠাব"))
+        assertTrue(capturedSttJson.contains("bKash"))
+
+        // 2. Banglish / Bangla intent & follow-up tool attachment accuracy
+        assertTrue(DualModelRouter.shouldAttachToolsForTurn("ফোনের চার্জ কেমন?"))
+        assertTrue(DualModelRouter.shouldAttachToolsForTurn("একটু আলো জ্বালাও"))
+        assertTrue(DualModelRouter.shouldAttachToolsForTurn("স্ক্রিনের আলো কমাও"))
+        assertTrue(DualModelRouter.shouldAttachToolsForTurn("আমি কাল ঢাকা যাব এটা মনে রেখো"))
+        assertTrue(
+            DualModelRouter.shouldAttachToolsForTurn(
+                rawText = "হ্যাঁ আমি আসছি",
+                recentMessages = listOf("You: রহিমকে মেসেজ দাও", "Zoya: কী মেসেজ পাঠাব?")
+            )
+        )
+
+        // 3. Question phrasing should NOT falsely trigger single-step app open
+        val toolEngine = ToolExecutionEngine(context)
+        assertNull(DualModelRouter.tryFastSingleStepAppOpenOrClose("YouTube কিভাবে খোলে?", toolEngine))
+
+        // 4. Bangladeshi app query normalization & suffix stripping
+        assertEquals("bkash", toolEngine.normalizeAppQuery("বিকাশটা একটু খোলো"))
+        assertEquals("instagram", toolEngine.normalizeAppQuery("insta ta kholo"))
+        assertEquals("whatsapp", toolEngine.normalizeAppQuery("হোয়াটসঅ্যাপ ওপেন করো"))
+        assertEquals("yt music", toolEngine.normalizeAppQuery("ইউটিউব মিউজিক চালু করো"))
+
+        // 5. Contact suffix stripping & Bangladeshi name transliteration
+        assertEquals("Arohi", ContactNameMatcher.stripBanglaCaseSuffixes("Arohi-ke"))
+        assertEquals("রহিম", ContactNameMatcher.stripBanglaCaseSuffixes("রহিমকে"))
+        assertEquals("আম্মু", ContactNameMatcher.stripBanglaCaseSuffixes("আম্মুর"))
+        assertTrue(ContactNameMatcher.matchesNotificationSender("তাসনিম", "tasnim"))
+        assertTrue(ContactNameMatcher.matchesNotificationSender("সাব্বির", "sabbir"))
+    }
+
+    @Test
+    fun `voice session stays strictly in Listening and Speaking and uses fallback TTS if cloud TTS fails`() = runBlocking {
+        // Verify ZoyaState only has Listening, Speaking, and internal Idle (no Thinking state)
+        val stateNames = ZoyaState.entries.map { it.name }
+        assertFalse(stateNames.contains("THINKING"))
+        assertTrue(stateNames.contains("LISTENING"))
+        assertTrue(stateNames.contains("SPEAKING"))
+
+        val observedStates = CopyOnWriteArrayList<ZoyaState>()
+        val fallbackSpokenTexts = CopyOnWriteArrayList<String>()
+        val fallbackStopCount = AtomicInteger(0)
+
+        val fakeFallback = object : FallbackTtsSpeaker {
+            override suspend fun speakBlocking(
+                context: Context,
+                text: String,
+                language: ZoyaLanguage,
+                onStarted: () -> Unit,
+                isCancelled: () -> Boolean
+            ) {
+                fallbackSpokenTexts.add(text)
+                onStarted()
+                delay(40L)
+            }
+
+            override fun stop() {
+                fallbackStopCount.incrementAndGet()
+            }
+        }
+
+        val sttModels = CopyOnWriteArrayList<String>()
+        val stt = VoiceSttEngine(
+            executor = SttHttpExecutor { _, modelId, _, _, _ ->
+                sttModels.add(modelId)
+                if (modelId == "gemini-3.5-transcribe" || modelId == "gemini-3.8-flash") {
+                    SttHttpResponse(404, "Model not found")
+                } else {
+                    SttHttpResponse(200, fakeSttJsonResponse("Zoya kemon acho?"))
+                }
+            }
+        )
+
+        val llmModels = CopyOnWriteArrayList<String>()
+        val llm = VoiceLlmEngine(
+            context = context,
+            transport = object : LlmTransport {
+                override fun streamSse(
+                    endpointMode: String,
+                    modelId: String,
+                    apiKey: String,
+                    jsonBody: String,
+                    onCallCreated: (Call?) -> Unit,
+                    onLine: (String) -> Unit
+                ): Int {
+                    llmModels.add(modelId)
+                    if (modelId == "gemini-3.8-flash") {
+                        return 404
+                    }
+                    onLine("""data: {"candidates":[{"content":{"parts":[{"text":"Ami bhalo achi!"}]}}]}""")
+                    return 200
+                }
+
+                override fun generateSync(
+                    endpointMode: String,
+                    modelId: String,
+                    apiKey: String,
+                    jsonBody: String,
+                    onCallCreated: (Call?) -> Unit
+                ): Pair<Int, String> = 200 to ""
+            }
+        )
+
+        // Cloud TTS fails with 429 quota -> fallback device TTS must speak instead of silence
+        val failingCloudTts = VoiceDualTtsEngine(
+            executor = TtsHttpExecutor { _, _, _, _, _ ->
+                TtsHttpResponse(429, """{"error":{"message":"Quota exceeded"}}""")
+            }
+        )
+
+        val session = LiveSessionManager(
+            context = context,
+            toolEngine = ToolExecutionEngine(context),
+            onAudioOut = {},
+            onInterrupt = {},
+            isAudioPlaybackBusy = { false },
+            sttEngine = stt,
+            llmEngine = llm,
+            ttsEngine = failingCloudTts,
+            fallbackSpeaker = fakeFallback
+        )
+
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val net = cm.activeNetwork ?: org.robolectric.shadows.ShadowNetwork.newInstance(101)
+        val caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        org.robolectric.Shadows.shadowOf(caps).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        org.robolectric.Shadows.shadowOf(cm).setNetworkCapabilities(net, caps)
+
+        session.startSession()
+        val startStatesJob = async {
+            var checks = 0
+            while (checks < 25) {
+                observedStates.add(session.zoyaState.value)
+                delay(15L)
+                checks++
+            }
+        }
+        startStatesJob.await()
+
+        // Greeting spoke via fallback TTS cleanly
+        assertTrue(fallbackSpokenTexts.isNotEmpty())
+        fallbackSpokenTexts.clear()
+
+        // Run a voice turn where 3.8-flash & 3.5-transcribe return 404 -> falls back to gemini-3.5-flash-lite
+        session.processUserUtterancePcm16(ByteArray(8000) { 33 })
+        val deadline = System.currentTimeMillis() + 2500L
+        while (System.currentTimeMillis() < deadline && fallbackSpokenTexts.isEmpty()) {
+            observedStates.add(session.zoyaState.value)
+            delay(20L)
+        }
+
+        assertTrue(sttModels.contains("gemini-3.5-flash-lite"))
+        assertTrue(llmModels.contains("gemini-3.5-flash-lite"))
+        assertTrue(fallbackSpokenTexts.any { it.contains("Ami bhalo achi!") })
+        assertTrue(observedStates.all { it == ZoyaState.LISTENING || it == ZoyaState.SPEAKING })
+
+        session.interruptCurrentPlayback()
+        assertTrue(fallbackStopCount.get() >= 1)
+        assertEquals(ZoyaState.LISTENING, session.zoyaState.value)
+        session.destroy()
     }
 }

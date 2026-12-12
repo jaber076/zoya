@@ -29,11 +29,96 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+import android.speech.tts.TextToSpeech
+import kotlinx.coroutines.CompletableDeferred
+import java.util.concurrent.atomic.AtomicReference
+
 enum class ZoyaState {
     IDLE,
     LISTENING,
-    THINKING,
     SPEAKING
+}
+
+interface FallbackTtsSpeaker {
+    suspend fun speakBlocking(
+        context: Context,
+        text: String,
+        language: ZoyaLanguage,
+        onStarted: () -> Unit,
+        isCancelled: () -> Boolean
+    )
+
+    fun stop()
+}
+
+class AndroidFallbackTtsSpeaker : FallbackTtsSpeaker {
+    private val activeTtsRef = AtomicReference<TextToSpeech?>(null)
+    private val activeCompletionRef = AtomicReference<CompletableDeferred<Unit>?>(null)
+
+    override suspend fun speakBlocking(
+        context: Context,
+        text: String,
+        language: ZoyaLanguage,
+        onStarted: () -> Unit,
+        isCancelled: () -> Boolean
+    ) {
+        val clean = VoiceDualTtsEngine.sanitizeTextForSpeech(text)
+        if (clean.isEmpty() || isCancelled()) return
+
+        stop()
+        val done = CompletableDeferred<Unit>()
+        activeCompletionRef.set(done)
+        val hasBengaliScript = clean.any { it in '\u0980'..'\u09FF' }
+
+        val startedSignaled = AtomicBoolean(false)
+        val ttsInstance = runCatching {
+            AudioPcmUtils.speakOneShotTts(
+                context = context,
+                text = clean,
+                bengaliText = if (hasBengaliScript) clean else null,
+                englishText = if (!hasBengaliScript) clean else null,
+                onStarted = {
+                    if (!isCancelled() && startedSignaled.compareAndSet(false, true)) {
+                        onStarted()
+                    }
+                },
+                onFinished = {
+                    done.complete(Unit)
+                }
+            )
+        }.getOrNull()
+
+        if (ttsInstance == null) {
+            done.complete(Unit)
+            activeCompletionRef.compareAndSet(done, null)
+            return
+        }
+        activeTtsRef.set(ttsInstance)
+
+        if (!isCancelled() && startedSignaled.compareAndSet(false, true)) {
+            onStarted()
+        }
+
+        try {
+            withTimeoutOrNull(14_000L) {
+                done.await()
+            }
+        } finally {
+            activeCompletionRef.compareAndSet(done, null)
+            if (activeTtsRef.compareAndSet(ttsInstance, null)) {
+                runCatching { ttsInstance.stop() }
+                runCatching { ttsInstance.shutdown() }
+            }
+        }
+    }
+
+    override fun stop() {
+        activeCompletionRef.getAndSet(null)?.complete(Unit)
+        activeTtsRef.getAndSet(null)?.let { tts ->
+            runCatching { tts.stop() }
+            runCatching { tts.shutdown() }
+        }
+    }
 }
 
 /**
@@ -41,14 +126,13 @@ enum class ZoyaState {
  *   Mic VAD (VoiceUtteranceSegmenter)
  *     -> STT (`gemini-3.5-transcribe` via VoiceSttEngine)
  *     -> Streaming LLM + Tools (`gemini-3.8-flash` SSE via VoiceLlmEngine)
- *     -> Exclusive Dual-Engine TTS (`gemini-2.5-flash-preview-tts` / `gemini-2.5-pro-preview-tts` via VoiceDualTtsEngine)
+ *     -> Exclusive Dual-Engine TTS (`gemini-2.5-flash-preview-tts` / `gemini-2.5-pro-preview-tts`
+ *        with automatic Android TextToSpeech fallback if cloud TTS is unavailable)
  *
  * Guarantees:
- * - Instant user interruption cancels STT/LLM/TTS HTTP calls & AudioTrack immediately without losing context.
+ * - Active conversation uses strictly LISTENING and SPEAKING states (no Thinking/Idle flicker).
+ * - Instant user interruption cancels STT/LLM/TTS HTTP calls, fallback TTS, & AudioTrack immediately.
  * - Never allows simultaneous dual TTS playback.
- * - Preserves Zoya's Brain memories, EmotionalContextHandler personality/tone, voice selection,
- *   Bangla/English/Banglish fluency, and ScreenShare/Vision frames cleanly.
- * - Self-recovers cleanly from transient network or API errors and cleans up all resources on stop/destroy.
  */
 class LiveSessionManager(
     private val context: Context,
@@ -59,7 +143,8 @@ class LiveSessionManager(
     private val onUserSpeechTranscribed: (String) -> Unit = {},
     private val sttEngine: VoiceSttEngine = VoiceSttEngine(),
     private val llmEngine: VoiceLlmEngine = VoiceLlmEngine(context.applicationContext),
-    private val ttsEngine: VoiceDualTtsEngine = VoiceDualTtsEngine()
+    private val ttsEngine: VoiceDualTtsEngine = VoiceDualTtsEngine(),
+    private val fallbackSpeaker: FallbackTtsSpeaker = AndroidFallbackTtsSpeaker()
 ) {
     companion object {
         private const val TAG = "ZoyaVoiceSession"
@@ -168,13 +253,16 @@ class LiveSessionManager(
         sessionActiveFlag.set(true)
         micStreamingFlag.set(true)
         _isSessionReady.value = true
-        if (_zoyaState.value == ZoyaState.IDLE) {
+        if (_zoyaState.value != ZoyaState.SPEAKING) {
             _zoyaState.value = ZoyaState.LISTENING
+        }
+
+        scope.launch {
+            preloadContextData()
         }
 
         warmupJob?.cancel()
         warmupJob = scope.launch {
-            preloadContextData()
             if (!destroyed && sessionActiveFlag.get() && micStreamingFlag.get()) {
                 if (hasSentInitialGreeting.compareAndSet(false, true)) {
                     triggerInitialGreeting(apiKey)
@@ -254,7 +342,7 @@ class LiveSessionManager(
 
     fun onAudioPlaybackDrained() {
         if (!isTurnStreamingFlag.get() && sessionActiveFlag.get() && _isSessionReady.value) {
-            if (_zoyaState.value == ZoyaState.SPEAKING || _zoyaState.value == ZoyaState.THINKING) {
+            if (_zoyaState.value == ZoyaState.SPEAKING) {
                 _zoyaState.value = if (micStreamingFlag.get()) ZoyaState.LISTENING else ZoyaState.IDLE
             }
         }
@@ -291,7 +379,9 @@ class LiveSessionManager(
             var currentUserText = ""
             try {
                 if (turnSequence.get() != turnId || destroyed) return@launch
-                _zoyaState.value = ZoyaState.THINKING
+                if (_zoyaState.value != ZoyaState.SPEAKING) {
+                    _zoyaState.value = ZoyaState.LISTENING
+                }
 
                 val sttResult = withTimeoutOrNull(12_000L) {
                     sttEngine.transcribePcm16(
@@ -300,15 +390,34 @@ class LiveSessionManager(
                         sampleRate = 16000,
                         language = language,
                         contactHints = cachedContactVocabulary,
-                        wakeWordMode = false
+                        wakeWordMode = false,
+                        recentContext = _messages.value.takeLast(3)
                     )
                 }
 
                 if (turnSequence.get() != turnId || destroyed) return@launch
 
-                val userText = sttResult?.text?.trim().orEmpty()
+                if (sttResult == null) {
+                    Log.w(TAG, "All STT models failed on turn=$turnId; speaking recovery prompt")
+                    val sttErrLine = buildRecoveryLine(language, isNetworkOrApiError = true)
+                    val ttsGen = ttsEngine.currentGenerationId()
+                    speakSentenceWithDualOrFallbackTts(
+                        turnId = turnId,
+                        ttsGen = ttsGen,
+                        apiKey = apiKey,
+                        sentence = sttErrLine,
+                        qualityMode = qualityMode,
+                        voiceOption = voiceOption,
+                        personality = personality,
+                        language = language,
+                        tone = EmotionalTone.NEUTRAL
+                    )
+                    return@launch
+                }
+
+                val userText = sttResult.text.trim()
                 if (userText.isEmpty()) {
-                    Log.d(TAG, "STT filtered noise/silence (model=${sttResult?.modelUsed})")
+                    Log.d(TAG, "STT filtered noise/silence (model=${sttResult.modelUsed})")
                     return@launch
                 }
 
@@ -350,38 +459,36 @@ class LiveSessionManager(
                             }
                         },
                         onSentenceReady = { sentence ->
-                            if (turnSequence.get() == turnId && !destroyed) {
-                                ttsEngine.synthesizeAndEmit(
-                                    context = appContext,
-                                    apiKey = apiKey,
-                                    spokenText = sentence,
-                                    expectedGenerationId = ttsGen,
-                                    qualityMode = qualityMode,
-                                    voiceOption = voiceOption,
-                                    personality = personality,
-                                    language = language,
-                                    tone = detectedTone,
-                                    onFirstAudioReady = { modelUsed, _ ->
-                                        if (turnSequence.get() == turnId && !destroyed) {
-                                            _activeTtsModel.value = modelUsed
-                                            if (_zoyaState.value != ZoyaState.SPEAKING) {
-                                                _zoyaState.value = ZoyaState.SPEAKING
-                                            }
-                                        }
-                                    },
-                                    onPcmChunk = { pcm24k ->
-                                        if (turnSequence.get() == turnId && !destroyed) {
-                                            onAudioOut(pcm24k)
-                                        }
-                                    }
-                                )
-                            }
+                            speakSentenceWithDualOrFallbackTts(
+                                turnId = turnId,
+                                ttsGen = ttsGen,
+                                apiKey = apiKey,
+                                sentence = sentence,
+                                qualityMode = qualityMode,
+                                voiceOption = voiceOption,
+                                personality = personality,
+                                language = language,
+                                tone = detectedTone
+                            )
                         }
                     )
                 }
 
-                if (turnSequence.get() == turnId && llmOutput == null && currentUserText.isNotEmpty()) {
-                    Log.w(TAG, "LLM returned null for turn=$turnId; keeping session warm in LISTENING")
+                if (turnSequence.get() == turnId && llmOutput == null && currentUserText.isNotEmpty() && !destroyed) {
+                    Log.w(TAG, "LLM returned null for turn=$turnId; speaking audible recovery")
+                    val recovery = buildRecoveryLine(language, isNetworkOrApiError = true)
+                    appendAssistantStreamingDelta(recovery)
+                    speakSentenceWithDualOrFallbackTts(
+                        turnId = turnId,
+                        ttsGen = ttsGen,
+                        apiKey = apiKey,
+                        sentence = recovery,
+                        qualityMode = qualityMode,
+                        voiceOption = voiceOption,
+                        personality = personality,
+                        language = language,
+                        tone = EmotionalTone.NEUTRAL
+                    )
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -477,12 +584,14 @@ class LiveSessionManager(
             isTurnStreamingFlag.set(true)
             try {
                 if (turnSequence.get() != turnId || destroyed) return@launch
-                _zoyaState.value = ZoyaState.THINKING
+                if (_zoyaState.value != ZoyaState.SPEAKING) {
+                    _zoyaState.value = ZoyaState.LISTENING
+                }
 
                 val systemPrompt = buildVoiceSystemInstruction(personality, language, voiceOption)
                 val ttsGen = ttsEngine.currentGenerationId()
 
-                withTimeoutOrNull(TURN_TIMEOUT_MS) {
+                val llmOut = withTimeoutOrNull(TURN_TIMEOUT_MS) {
                     llmEngine.generateStreamingTurn(
                         apiKey = apiKey,
                         systemInstruction = systemPrompt,
@@ -498,33 +607,34 @@ class LiveSessionManager(
                             }
                         },
                         onSentenceReady = { sentence ->
-                            if (turnSequence.get() == turnId && !destroyed) {
-                                ttsEngine.synthesizeAndEmit(
-                                    context = appContext,
-                                    apiKey = apiKey,
-                                    spokenText = sentence,
-                                    expectedGenerationId = ttsGen,
-                                    qualityMode = qualityMode,
-                                    voiceOption = voiceOption,
-                                    personality = personality,
-                                    language = language,
-                                    tone = detectedTone,
-                                    onFirstAudioReady = { modelUsed, _ ->
-                                        if (turnSequence.get() == turnId && !destroyed) {
-                                            _activeTtsModel.value = modelUsed
-                                            if (_zoyaState.value != ZoyaState.SPEAKING) {
-                                                _zoyaState.value = ZoyaState.SPEAKING
-                                            }
-                                        }
-                                    },
-                                    onPcmChunk = { pcm24k ->
-                                        if (turnSequence.get() == turnId && !destroyed) {
-                                            onAudioOut(pcm24k)
-                                        }
-                                    }
-                                )
-                            }
+                            speakSentenceWithDualOrFallbackTts(
+                                turnId = turnId,
+                                ttsGen = ttsGen,
+                                apiKey = apiKey,
+                                sentence = sentence,
+                                qualityMode = qualityMode,
+                                voiceOption = voiceOption,
+                                personality = personality,
+                                language = language,
+                                tone = detectedTone
+                            )
                         }
+                    )
+                }
+
+                if (turnSequence.get() == turnId && llmOut == null && !destroyed) {
+                    val recovery = buildRecoveryLine(language, isNetworkOrApiError = true)
+                    appendAssistantStreamingDelta(recovery)
+                    speakSentenceWithDualOrFallbackTts(
+                        turnId = turnId,
+                        ttsGen = ttsGen,
+                        apiKey = apiKey,
+                        sentence = recovery,
+                        qualityMode = qualityMode,
+                        voiceOption = voiceOption,
+                        personality = personality,
+                        language = language,
+                        tone = EmotionalTone.NEUTRAL
                     )
                 }
             } catch (ce: CancellationException) {
@@ -548,7 +658,6 @@ class LiveSessionManager(
     }
 
     private suspend fun triggerInitialGreeting(apiKey: String) {
-        if (!isNetworkConnected()) return
         val turnId = turnSequence.incrementAndGet()
         val personality = readPersonality()
         val language = readPreferredLanguage()
@@ -561,28 +670,32 @@ class LiveSessionManager(
         try {
             val ttsGen = ttsEngine.currentGenerationId()
             appendAssistantStreamingDelta(greeting)
-            ttsEngine.synthesizeAndEmit(
-                context = appContext,
-                apiKey = apiKey,
-                spokenText = greeting,
-                expectedGenerationId = ttsGen,
-                qualityMode = qualityMode,
-                voiceOption = voiceOption,
-                personality = personality,
-                language = language,
-                tone = EmotionalTone.HAPPY,
-                onFirstAudioReady = { modelUsed, _ ->
-                    if (turnSequence.get() == turnId && !destroyed) {
-                        _activeTtsModel.value = modelUsed
-                        _zoyaState.value = ZoyaState.SPEAKING
-                    }
-                },
-                onPcmChunk = { pcm24k ->
-                    if (turnSequence.get() == turnId && !destroyed) {
-                        onAudioOut(pcm24k)
-                    }
-                }
-            )
+            if (isNetworkConnected()) {
+                speakSentenceWithDualOrFallbackTts(
+                    turnId = turnId,
+                    ttsGen = ttsGen,
+                    apiKey = apiKey,
+                    sentence = greeting,
+                    qualityMode = qualityMode,
+                    voiceOption = voiceOption,
+                    personality = personality,
+                    language = language,
+                    tone = EmotionalTone.HAPPY
+                )
+            } else {
+                fallbackSpeaker.speakBlocking(
+                    context = appContext,
+                    text = greeting,
+                    language = language,
+                    onStarted = {
+                        if (turnSequence.get() == turnId && !destroyed) {
+                            _activeTtsModel.value = "device-tts"
+                            _zoyaState.value = ZoyaState.SPEAKING
+                        }
+                    },
+                    isCancelled = { turnSequence.get() != turnId || destroyed }
+                )
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -598,6 +711,81 @@ class LiveSessionManager(
                         ZoyaState.IDLE
                     }
                 }
+            }
+        }
+    }
+
+    private suspend fun speakSentenceWithDualOrFallbackTts(
+        turnId: Long,
+        ttsGen: Long,
+        apiKey: String,
+        sentence: String,
+        qualityMode: TtsQualityMode,
+        voiceOption: ZoyaVoiceOption,
+        personality: ZoyaPersonality,
+        language: ZoyaLanguage,
+        tone: EmotionalTone
+    ) {
+        if (turnSequence.get() != turnId || destroyed || sentence.isBlank()) return
+
+        val cloudResult = ttsEngine.synthesizeAndEmit(
+            context = appContext,
+            apiKey = apiKey,
+            spokenText = sentence,
+            expectedGenerationId = ttsGen,
+            qualityMode = qualityMode,
+            voiceOption = voiceOption,
+            personality = personality,
+            language = language,
+            tone = tone,
+            onFirstAudioReady = { modelUsed, _ ->
+                if (turnSequence.get() == turnId && !destroyed) {
+                    _activeTtsModel.value = modelUsed
+                    if (_zoyaState.value != ZoyaState.SPEAKING) {
+                        _zoyaState.value = ZoyaState.SPEAKING
+                    }
+                }
+            },
+            onPcmChunk = { pcm24k ->
+                if (turnSequence.get() == turnId && !destroyed) {
+                    onAudioOut(pcm24k)
+                }
+            }
+        )
+
+        if (cloudResult == null && turnSequence.get() == turnId && !destroyed) {
+            Log.w(TAG, "Cloud Gemini TTS unavailable/failed; falling back to device TTS")
+            fallbackSpeaker.speakBlocking(
+                context = appContext,
+                text = sentence,
+                language = language,
+                onStarted = {
+                    if (turnSequence.get() == turnId && !destroyed) {
+                        _activeTtsModel.value = "device-tts"
+                        if (_zoyaState.value != ZoyaState.SPEAKING) {
+                            _zoyaState.value = ZoyaState.SPEAKING
+                        }
+                    }
+                },
+                isCancelled = { turnSequence.get() != turnId || destroyed }
+            )
+        }
+    }
+
+    private fun buildRecoveryLine(language: ZoyaLanguage, isNetworkOrApiError: Boolean): String {
+        return if (!isNetworkOrApiError) {
+            when (language) {
+                ZoyaLanguage.BANGLA -> "আবার একটু বলবে?"
+                ZoyaLanguage.ENGLISH -> "Could you say that again?"
+                ZoyaLanguage.HINDI -> "फिर से बोलो ना?"
+                ZoyaLanguage.BANGLISH -> "Ektu abar bolbe?"
+            }
+        } else {
+            when (language) {
+                ZoyaLanguage.BANGLA -> "নেটওয়ার্ক বা সার্ভারে একটু সমস্যা হচ্ছে, আবার একটু বলবে?"
+                ZoyaLanguage.ENGLISH -> "Sorry, I had a quick connection issue. Could you repeat that?"
+                ZoyaLanguage.HINDI -> "अभी नेटवर्क में थोड़ी दिक्कत है, एक बार फिर से बोलो?"
+                ZoyaLanguage.BANGLISH -> "Network ba server-e ektu somossha hocche, abar ektu bolbe?"
             }
         }
     }
@@ -637,6 +825,7 @@ class LiveSessionManager(
         sttEngine.cancelActive()
         llmEngine.cancelActive()
         ttsEngine.cancelAndAdvanceGeneration()
+        fallbackSpeaker.stop()
         runCatching { activeTurnJob?.cancel() }
         activeTurnJob = null
         onInterrupt()
@@ -650,6 +839,7 @@ class LiveSessionManager(
         sttEngine.cancelActive()
         llmEngine.cancelActive()
         ttsEngine.cancelAndAdvanceGeneration()
+        fallbackSpeaker.stop()
         runCatching { activeTurnJob?.cancel() }
         activeTurnJob = null
 
@@ -761,7 +951,8 @@ class LiveSessionManager(
             "You were created by Jaber Sir. Current time of day: $timeContext. " +
             "$userProfileNote" +
             "VOICE CALL DELIVERY: Reply cleanly for spoken voice output—never output markdown asterisks, bullet lists, code blocks, emojis, or bracketed stage directions. " +
-            "Understand Bangla, Banglish, English, and Hindi seamlessly. ${language.promptInstruction} Adapt immediately if the user switches languages. " +
+            "Understand Bangla, Banglish, English, and Hindi seamlessly (including Bangladeshi numbers, currency, and colloquial phrasing). ${language.promptInstruction} Adapt immediately if the user switches languages. " +
+            "ACCURACY & HONESTY RULE: Understand intent precisely from recent dialogue context. Never pretend or claim you executed a phone action, sent a message, changed a setting, or saved a memory unless a tool was actually executed and returned success. If a screen image or camera frame is attached, describe ONLY what is genuinely visible in it. If a request is genuinely unclear, ask one short 5-8 word clarifying question instead of guessing. " +
             "Keep spoken answers to 1-2 short natural sentences unless the user explicitly asks for a detailed explanation. $paceNote " +
             "STRICT CONTACT RULE: Never guess or swap a spoken contact name with another person; pass the exact spoken name to tools." +
             contactVocabularySection +
@@ -784,8 +975,8 @@ class LiveSessionManager(
             )?.use { cursor ->
                 val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 if (nameIdx >= 0) {
-                    while (cursor.moveToNext() && names.size < 45) {
-                        val rawName = cursor.getString(nameIdx)?.trim().orEmpty()
+                    while (cursor.moveToNext() && names.size < 60) {
+                        val rawName = cursor.getString(nameIdx)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
                         if (rawName.length in 2..32) {
                             if (ContactNameMatcher.containsBengali(rawName)) {
                                 val phonetic = ContactNameMatcher.bengaliToPhoneticLatin(rawName).trim()

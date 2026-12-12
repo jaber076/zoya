@@ -118,14 +118,14 @@ jobs:
           if-no-files-found: error
 
       - name: Prepare GitHub Release APK
-        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref_name == github.event.repository.default_branch || startsWith(github.ref, 'refs/tags/v')) }}
         run: |
           APK_PATH=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
           mkdir -p release-assets
           cp "$APK_PATH" "release-assets/Zoya-${{ steps.app_version.outputs.tag }}.apk"
 
       - name: Publish GitHub Release APK
-        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref_name == github.event.repository.default_branch || startsWith(github.ref, 'refs/tags/v')) }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.app_version.outputs.tag }}
@@ -134,8 +134,8 @@ jobs:
           generate_release_notes: false
           body: |
             Zoya ${{ steps.app_version.outputs.tag }} Update
-            • Brand-New Modular Voice Engine: Rebuilt from scratch with `gemini-3.5-transcribe` STT + `gemini-3.8-flash` SSE streaming LLM + Dual-Engine TTS
-            • Dual-Engine TTS + Quality Selector: Fast Flash TTS (`gemini-2.5-flash-preview-tts`) by default + selectable Premium Pro TTS (`gemini-2.5-pro-preview-tts`) with automatic Flash fallback and strict single-stream playback
-            • Instant Barge-In & VAD: Immediate AudioTrack & HTTP cancellation on user speech with preserved conversation context across interruptions (Bangla, English & Banglish)
-            • All Existing Features Intact: 45+ direct phone/app automation tools, Zoya Chat, Brain Memory, WhatsApp AI Auto-Reply & Liquid-Water Glass UI
+            • Reliable Voice Output: Fixed silent voice responses with cleaner Gemini TTS payloads, automatic device TextToSpeech fallback, and safer AudioTrack recovery
+            • Pure Listening & Speaking Mode: Removed Thinking/Idle states across voice UI, orb, and notifications
+            • Smarter Accuracy & Model Fallbacks: Context-aware STT/LLM with Bangla, Banglish & English support and expanded Gemini model fallbacks
+            • Instant Barge-In & All Features Intact: Immediate interruption handling, 45+ phone automation tools, Zoya Chat, Brain Memory & Liquid-Water Glass UI
           files: release-assets/Zoya-${{ steps.app_version.outputs.tag }}.apk

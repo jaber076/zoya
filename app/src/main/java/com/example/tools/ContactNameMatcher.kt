@@ -219,16 +219,42 @@ object ContactNameMatcher {
         return variants.filter { it.isNotBlank() }.distinct()
     }
 
+    /**
+     * Strips trailing Bengali/Banglish case suffixes like '-ke', '-r', '-er', 'কে', 'র', 'এর'
+     * when voice STT includes grammatical endings (e.g. "Arohi-ke", "রহিমকে", "আম্মুর").
+     */
+    fun stripBanglaCaseSuffixes(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.length < 4) return trimmed
+        // Bengali script case endings (multi-word last token)
+        val bnStripped = trimmed
+            .replace(Regex("([\\u0980-\\u09FF]{2,})(?:কে|র|ের|রে)$"), "$1")
+            .trim()
+        // Latin Banglish suffixes separated by space, hyphen, or fused (>= 5 chars total for fused)
+        val latinHyphenStripped = bnStripped
+            .replace(Regex("\\b([A-Za-z]{2,})[-'](?:ke|er|re|r)\\b", RegexOption.IGNORE_CASE), "$1")
+            .replace(Regex("\\b([A-Za-z]{2,})\\s+(?:ke|re|er)\\b", RegexOption.IGNORE_CASE), "$1")
+            .trim()
+        return if (latinHyphenStripped.length >= 5 && latinHyphenStripped.endsWith("ke", ignoreCase = true) &&
+            !latinHyphenStripped.lowercase().endsWith("mike") &&
+            !latinHyphenStripped.lowercase().endsWith("jake")
+        ) {
+            latinHyphenStripped.dropLast(2).trim()
+        } else {
+            latinHyphenStripped
+        }
+    }
+
     private fun transliterateSingleEnglishWordToBengali(word: String): List<String> {
         // High-precision common Bengali name overrides first
         val commonMap = mapOf(
             "arohi" to listOf("আরোহী", "আরোহি", "অরোহী"),
             "aarohi" to listOf("আরোহী", "আরোহি"),
-            "arohi." to listOf("আরোহী"),
             "rakib" to listOf("রাকিব", "রাকীব"),
             "rahim" to listOf("রহিম", "রহীম"),
             "karim" to listOf("করিম", "করীম"),
             "jaber" to listOf("জাবের", "জাবির"),
+            "jabed" to listOf("জাবেদ", "জাবের"),
             "ammu" to listOf("আম্মু", "আম্মা", "মা"),
             "amma" to listOf("আম্মা", "আম্মু"),
             "abbu" to listOf("আব্বু", "আব্বা", "বাবা"),
@@ -237,6 +263,18 @@ object ContactNameMatcher {
             "bhai" to listOf("ভাই", "ভাইয়া"),
             "vai" to listOf("ভাই", "ভাইয়া"),
             "apu" to listOf("আপু", "আপা"),
+            "apa" to listOf("আপা", "আপু"),
+            "khala" to listOf("খালা", "খালামনি"),
+            "khalu" to listOf("খালু"),
+            "mama" to listOf("মামা"),
+            "mami" to listOf("মামি", "মামী"),
+            "chacha" to listOf("চাচা"),
+            "chachi" to listOf("চাচি", "চাচী"),
+            "fupu" to listOf("ফুপু", "ফুফু"),
+            "bhabi" to listOf("ভাবি", "ভাবী"),
+            "vabi" to listOf("ভাবি", "ভাবী"),
+            "bon" to listOf("বোন", "বোনু"),
+            "bonu" to listOf("বোনু", "বোন"),
             "jaan" to listOf("জান", "জানু"),
             "jan" to listOf("জান"),
             "shona" to listOf("সোনা"),
@@ -251,13 +289,52 @@ object ContactNameMatcher {
             "rafi" to listOf("রাফি"),
             "shakib" to listOf("শাকিব", "সাকিব"),
             "sakib" to listOf("সাকিব", "শাকিব"),
+            "tamim" to listOf("তামিম", "তামিম"),
+            "mahmud" to listOf("মাহমুদ"),
+            "hasan" to listOf("হাসান"),
+            "hossain" to listOf("হোসেন", "হোসাইন"),
+            "imran" to listOf("ইমরান"),
+            "nahid" to listOf("নাহিদ"),
+            "sabbir" to listOf("সাব্বির"),
+            "rasel" to listOf("রাসেল"),
+            "rashed" to listOf("রাশেদ"),
+            "tariq" to listOf("তারেক", "তারিক"),
+            "tarek" to listOf("তারেক"),
+            "sohel" to listOf("সোহেল"),
+            "sumon" to listOf("সুমন"),
+            "mamun" to listOf("মামুন"),
+            "rifat" to listOf("রিফাত"),
+            "saif" to listOf("সাইফ"),
+            "nasir" to listOf("নাসির"),
+            "kamrul" to listOf("কামরুল"),
+            "ashik" to listOf("আশিক"),
+            "shuvo" to listOf("শুভ"),
+            "sujon" to listOf("সুজন"),
+            "rubel" to listOf("রুবেল"),
+            "habib" to listOf("হাবিব"),
+            "faisal" to listOf("ফয়সাল", "ফয়সাল"),
+            "foysal" to listOf("ফয়সাল", "ফয়সাল"),
+            "emon" to listOf("ইমন"),
+            "jahid" to listOf("জাহিদ"),
+            "zahid" to listOf("জাহিদ"),
+            "yasin" to listOf("ইয়াসিন", "ইয়াসিন"),
+            "arafat" to listOf("আরাফাত"),
             "tanvir" to listOf("তানভীর", "তানভির"),
             "mehedi" to listOf("মেহেদী", "মেহেদি"),
             "fahim" to listOf("ফাহিম"),
             "naim" to listOf("নাঈম", "নাইম"),
             "rohan" to listOf("রোহান"),
             "sumi" to listOf("সুমি"),
-            "mahi" to listOf("মাহি", "মাহী")
+            "mahi" to listOf("মাহি", "মাহী"),
+            "jannat" to listOf("জান্নাত"),
+            "farhana" to listOf("ফারহানা"),
+            "nabila" to listOf("নাবিলা"),
+            "tasnim" to listOf("তাসনিম"),
+            "afrin" to listOf("আফরিন"),
+            "sharmin" to listOf("শারমিন"),
+            "ayesha" to listOf("আয়েশা", "আয়েশা"),
+            "fatema" to listOf("ফাতেমা"),
+            "maria" to listOf("মারিয়া", "মারিয়া")
         )
         commonMap[word]?.let { return it }
 

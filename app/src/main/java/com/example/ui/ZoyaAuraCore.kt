@@ -197,30 +197,24 @@ fun ObsidianAuroraBackdrop(
 ) {
     val accentColor = animateColorAsState(
         targetValue = when (state) {
-            ZoyaState.IDLE -> AquaCausticCyan
-            ZoyaState.LISTENING -> AquaCrystalIce
-            ZoyaState.THINKING -> AmberWarm
             ZoyaState.SPEAKING -> EmeraldGlow
+            else -> AquaCrystalIce
         },
         animationSpec = tween(700),
         label = "backdropAccent"
     )
     val secondaryColor = animateColorAsState(
         targetValue = when (state) {
-            ZoyaState.IDLE -> AquaBiolumTeal
-            ZoyaState.LISTENING -> SkyGlowPrimary
-            ZoyaState.THINKING -> RoseSilk
             ZoyaState.SPEAKING -> AquaCausticCyan
+            else -> SkyGlowPrimary
         },
         animationSpec = tween(700),
         label = "backdropSecondary"
     )
     val tertiaryColor = animateColorAsState(
         targetValue = when (state) {
-            ZoyaState.IDLE -> SkyGlowLight
-            ZoyaState.LISTENING -> AquaBiolumTeal
-            ZoyaState.THINKING -> AuroraViolet
             ZoyaState.SPEAKING -> SkyGlowLight
+            else -> AquaBiolumTeal
         },
         animationSpec = tween(700),
         label = "backdropTertiary"
@@ -468,10 +462,8 @@ fun ZoyaAuraCore(
     val lineAccentState = animateColorAsState(
         targetValue = when {
             isPaused -> Color(0xFF94A3B8)
-            state == ZoyaState.IDLE -> OrbCircuitViolet
-            state == ZoyaState.LISTENING -> OrbCircuitLavender
-            state == ZoyaState.THINKING -> Color(0xFFFDE68A)
-            else -> Color(0xFFA5F3FC)
+            state == ZoyaState.SPEAKING -> Color(0xFFA5F3FC)
+            else -> OrbCircuitLavender
         },
         animationSpec = tween(420),
         label = "orbCircuitAccent"
@@ -479,10 +471,8 @@ fun ZoyaAuraCore(
     val haloTintState = animateColorAsState(
         targetValue = when {
             isPaused -> Color(0xFF6366F1)
-            state == ZoyaState.IDLE -> OrbRingTint
-            state == ZoyaState.LISTENING -> SkyGlowLight
-            state == ZoyaState.THINKING -> AmberWarm
-            else -> EmeraldGlow
+            state == ZoyaState.SPEAKING -> EmeraldGlow
+            else -> SkyGlowLight
         },
         animationSpec = tween(420),
         label = "orbHaloTint"
@@ -490,10 +480,8 @@ fun ZoyaAuraCore(
     val secondaryPlasmaState = animateColorAsState(
         targetValue = when {
             isPaused -> Color(0xFF4F46E5)
-            state == ZoyaState.IDLE -> SkyGlowPrimary
-            state == ZoyaState.LISTENING -> Color(0xFF22D3EE)
-            state == ZoyaState.THINKING -> RoseSilk
-            else -> AuroraTeal
+            state == ZoyaState.SPEAKING -> AuroraTeal
+            else -> Color(0xFF22D3EE)
         },
         animationSpec = tween(420),
         label = "orbSecondaryPlasma"
@@ -503,10 +491,8 @@ fun ZoyaAuraCore(
     LaunchedEffect(state, isPaused) {
         val targetScale = when {
             isPaused -> 0.91f
-            state == ZoyaState.IDLE -> 0.98f
-            state == ZoyaState.LISTENING -> 1.03f
-            state == ZoyaState.THINKING -> 1.02f
-            else -> 1.07f
+            state == ZoyaState.SPEAKING -> 1.07f
+            else -> 1.03f
         }
         scaleAnim.animateTo(
             targetValue = targetScale,
@@ -517,10 +503,8 @@ fun ZoyaAuraCore(
     val baseSpeed by animateFloatAsState(
         targetValue = when {
             isPaused -> 0.16f
-            state == ZoyaState.IDLE -> 0.45f
-            state == ZoyaState.LISTENING -> 0.92f
-            state == ZoyaState.THINKING -> 1.75f
-            else -> 1.32f
+            state == ZoyaState.SPEAKING -> 1.32f
+            else -> 0.92f
         },
         animationSpec = tween(220),
         label = "orbBaseSpeed"
@@ -642,9 +626,9 @@ fun ZoyaAuraCore(
             )
 
             // 3. Dynamic voice-reactive acoustic ripple waves
-            if (isActiveVoice || (!isPaused && state == ZoyaState.THINKING)) {
-                val rippleCount = if (isActiveVoice) 2 else 1
-                val waveEnergy = if (state == ZoyaState.THINKING) 0.55f else (0.35f + smoothLevel * 0.65f)
+            if (isActiveVoice) {
+                val rippleCount = 2
+                val waveEnergy = 0.35f + smoothLevel * 0.65f
                 for (w in 0 until rippleCount) {
                     val progress = (ripplePhase + w * 0.5f) % 1f
                     val r = sphereRadius * (1.06f + progress * (0.46f + smoothLevel * 0.18f))

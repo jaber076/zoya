@@ -136,8 +136,35 @@ class VoiceLlmEngine(
         private const val TAG = "ZoyaVoiceLlm"
         const val PRIMARY_LLM_MODEL = "gemini-3.8-flash"
         private const val FALLBACK_LLM_MODEL = "gemini-2.5-flash"
+        private val MODEL_CHAIN = listOf(
+            PRIMARY_LLM_MODEL,
+            "gemini-3.5-flash-lite",
+            FALLBACK_LLM_MODEL,
+            "gemini-3-flash-preview",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash"
+        )
         private const val MAX_HISTORY_TURNS = 24
         private const val VISION_FRAME_TTL_MS = 15_000L
+
+        @Volatile
+        private var cachedModelKey: String = ""
+
+        @Volatile
+        private var cachedWorkingModel: String = ""
+
+        @Volatile
+        private var cachedEndpointKey: String = ""
+
+        @Volatile
+        private var cachedEndpointMode: String = ""
+
+        internal fun resetEndpointCacheForTest() {
+            cachedModelKey = ""
+            cachedWorkingModel = ""
+            cachedEndpointKey = ""
+            cachedEndpointMode = ""
+        }
 
         private val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -287,8 +314,8 @@ class VoiceLlmEngine(
             }
         }
 
-        // When prompt looks like a potential action or complex tool query, allow tool-calling execution
-        val shouldAttachTools = allowTools && DualModelRouter.isLikelyDeviceTask(userDisplayText)
+        // When prompt looks like a device task, memory save, or follow-up clarification, allow full tool-calling execution
+        val shouldAttachTools = allowTools && DualModelRouter.shouldAttachToolsForTurn(userDisplayText, recentMessages)
         if (shouldAttachTools) {
             return runToolAwareTurn(
                 apiKey = cleanedKey,
@@ -319,6 +346,25 @@ class VoiceLlmEngine(
         )
     }
 
+    private fun orderedModelsForKey(apiKey: String): List<String> = buildList {
+        if (cachedModelKey == apiKey && cachedWorkingModel.isNotBlank()) {
+            add(cachedWorkingModel)
+        }
+        for (m in MODEL_CHAIN) {
+            if (m !in this) add(m)
+        }
+    }
+
+    private fun orderedEndpointsForKey(apiKey: String): List<String> {
+        val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
+        if (!isAq) return listOf("gemini")
+        return if (cachedEndpointKey == apiKey && cachedEndpointMode == "vertex") {
+            listOf("vertex", "gemini")
+        } else {
+            listOf("gemini", "vertex")
+        }
+    }
+
     private suspend fun runConversationalStreamOnly(
         apiKey: String,
         systemInstruction: String,
@@ -331,80 +377,97 @@ class VoiceLlmEngine(
         onSentenceReady: suspend (String) -> Unit,
         onTextDelta: (String) -> Unit
     ): LlmTurnOutput? {
-        val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
-        val endpoints = if (isAq) listOf("gemini", "vertex") else listOf("gemini")
-        val models = listOf(PRIMARY_LLM_MODEL, FALLBACK_LLM_MODEL)
-
-        val requestBody = buildGeneratePayload(
-            systemInstruction = systemInstruction,
-            promptText = promptText,
-            visionJpeg = visionJpeg,
-            includeTools = includeTools
-        )
+        val endpoints = orderedEndpointsForKey(apiKey)
+        val models = orderedModelsForKey(apiKey)
 
         val fullReply = StringBuilder()
         val chunker = VoiceSentenceChunker()
 
         for (endpointMode in endpoints) {
+            var authRejected = false
             for (modelId in models) {
                 if (isCancelled()) return null
-                fullReply.clear()
-                chunker.clear()
-                val capturedCalls = mutableListOf<JsonObject>()
-                val sentenceChannel = Channel<String>(Channel.UNLIMITED)
+                val includeThinkingFirst = modelId == FALLBACK_LLM_MODEL
+                val attemptThinkingFlags = if (includeThinkingFirst) listOf(true, false) else listOf(false)
 
-                val code = coroutineScope {
-                    val consumerJob = launch {
-                        for (sentence in sentenceChannel) {
-                            if (isCancelled()) break
-                            onSentenceReady(sentence)
-                        }
-                    }
+                for (includeThinking in attemptThinkingFlags) {
+                    if (isCancelled()) return null
+                    fullReply.clear()
+                    chunker.clear()
+                    val capturedCalls = mutableListOf<JsonObject>()
+                    val sentenceChannel = Channel<String>(Channel.UNLIMITED)
 
-                    val httpCode = executeSse(
-                        endpointMode = endpointMode,
-                        modelId = modelId,
-                        apiKey = apiKey,
-                        jsonBody = requestBody
-                    ) { line ->
-                        if (isCancelled()) return@executeSse
-                        if (!line.startsWith("data:")) return@executeSse
-                        val data = line.removePrefix("data:").trim()
-                        val parsed = parseSseChunk(data)
-                        if (parsed.functionCalls.isNotEmpty()) {
-                            capturedCalls.addAll(parsed.functionCalls)
-                        }
-                        if (parsed.textDelta.isNotEmpty()) {
-                            fullReply.append(parsed.textDelta)
-                            onTextDelta(parsed.textDelta)
-                            for (ready in chunker.appendDelta(parsed.textDelta)) {
-                                sentenceChannel.trySend(ready)
+                    val requestBody = buildGeneratePayload(
+                        systemInstruction = systemInstruction,
+                        promptText = promptText,
+                        visionJpeg = visionJpeg,
+                        includeTools = includeTools,
+                        includeThinkingDisable = includeThinking
+                    )
+
+                    val code = coroutineScope {
+                        val consumerJob = launch {
+                            for (sentence in sentenceChannel) {
+                                if (isCancelled()) break
+                                onSentenceReady(sentence)
                             }
                         }
-                    }
 
-                    if (httpCode in 200..299 && fullReply.isNotEmpty() && !isCancelled()) {
-                        chunker.flushRemaining()?.let { tail ->
-                            sentenceChannel.trySend(tail)
+                        val httpCode = executeSse(
+                            endpointMode = endpointMode,
+                            modelId = modelId,
+                            apiKey = apiKey,
+                            jsonBody = requestBody
+                        ) { line ->
+                            if (isCancelled()) return@executeSse
+                            if (!line.startsWith("data:")) return@executeSse
+                            val data = line.removePrefix("data:").trim()
+                            val parsed = parseSseChunk(data)
+                            if (parsed.functionCalls.isNotEmpty()) {
+                                capturedCalls.addAll(parsed.functionCalls)
+                            }
+                            if (parsed.textDelta.isNotEmpty()) {
+                                fullReply.append(parsed.textDelta)
+                                onTextDelta(parsed.textDelta)
+                                for (ready in chunker.appendDelta(parsed.textDelta)) {
+                                    sentenceChannel.trySend(ready)
+                                }
+                            }
                         }
-                    }
-                    sentenceChannel.close()
-                    consumerJob.join()
-                    httpCode
-                }
 
-                if (code in 200..299 && fullReply.isNotEmpty()) {
-                    val finalText = fullReply.toString().trim()
-                    if (!isCancelled() && finalText.isNotEmpty()) {
-                        appendExchangeToHistory(userHistoryText, finalText)
+                        if (httpCode in 200..299 && fullReply.isNotEmpty() && !isCancelled()) {
+                            chunker.flushRemaining()?.let { tail ->
+                                sentenceChannel.trySend(tail)
+                            }
+                        }
+                        sentenceChannel.close()
+                        consumerJob.join()
+                        httpCode
                     }
-                    return LlmTurnOutput(
-                        fullReplyText = finalText,
-                        modelUsed = modelId,
-                        toolCalled = toolCalled || capturedCalls.isNotEmpty()
-                    )
+
+                    if (code in 200..299 && fullReply.isNotEmpty()) {
+                        cachedEndpointKey = apiKey
+                        cachedEndpointMode = endpointMode
+                        cachedModelKey = apiKey
+                        cachedWorkingModel = modelId
+                        val finalText = fullReply.toString().trim()
+                        if (!isCancelled() && finalText.isNotEmpty()) {
+                            appendExchangeToHistory(userHistoryText, finalText)
+                        }
+                        return LlmTurnOutput(
+                            fullReplyText = finalText,
+                            modelUsed = modelId,
+                            toolCalled = toolCalled || capturedCalls.isNotEmpty()
+                        )
+                    }
+                    Log.w(TAG, "LLM stream $modelId ($endpointMode, thinking=$includeThinking) failed HTTP $code")
+                    if (code == 401 || code == 403) {
+                        authRejected = true
+                        break
+                    }
+                    if (code != 400) break
                 }
-                Log.w(TAG, "LLM stream $modelId ($endpointMode) failed HTTP $code")
+                if (authRejected) break
             }
         }
         return null
@@ -422,47 +485,65 @@ class VoiceLlmEngine(
         onSentenceReady: suspend (String) -> Unit,
         onTextDelta: (String) -> Unit
     ): LlmTurnOutput? {
-        val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
-        val endpoints = if (isAq) listOf("gemini", "vertex") else listOf("gemini")
-        val models = listOf(PRIMARY_LLM_MODEL, FALLBACK_LLM_MODEL)
+        val endpoints = orderedEndpointsForKey(apiKey)
+        val models = orderedModelsForKey(apiKey)
 
         val turnContents = buildBaseContentsJson(promptText, visionJpeg).toMutableList()
         var invokedAnyTool = false
 
         for (step in 0..3) {
             if (isCancelled()) return null
-            val payload = buildJsonObject {
-                putJsonObject("systemInstruction") {
-                    putJsonArray("parts") {
-                        add(buildJsonObject { put("text", systemInstruction) })
-                    }
-                }
-                putJsonArray("contents") {
-                    turnContents.forEach { add(it) }
-                }
-                putJsonArray("tools") {
-                    add(DualModelRouter.allLiveToolsJson)
-                }
-                putJsonObject("generationConfig") {
-                    put("temperature", 0.72)
-                    put("maxOutputTokens", 380)
-                    putJsonObject("thinkingConfig") {
-                        put("thinkingBudget", 0)
-                    }
-                }
-            }.toString()
-
             var stepResponseJson: String? = null
             var usedModel = PRIMARY_LLM_MODEL
             for (endpointMode in endpoints) {
+                var authRejected = false
                 for (modelId in models) {
                     if (isCancelled()) return null
-                    val (code, body) = executeSync(endpointMode, modelId, apiKey, payload)
-                    if (code in 200..299 && body.isNotBlank()) {
-                        stepResponseJson = body
-                        usedModel = modelId
-                        break
+                    val includeThinkingFirst = modelId == FALLBACK_LLM_MODEL
+                    val attemptThinkingFlags = if (includeThinkingFirst) listOf(true, false) else listOf(false)
+                    for (includeThinking in attemptThinkingFlags) {
+                        if (isCancelled()) return null
+                        val payload = buildJsonObject {
+                            putJsonObject("systemInstruction") {
+                                putJsonArray("parts") {
+                                    add(buildJsonObject { put("text", systemInstruction) })
+                                }
+                            }
+                            putJsonArray("contents") {
+                                turnContents.forEach { add(it) }
+                            }
+                            putJsonArray("tools") {
+                                add(DualModelRouter.allLiveToolsJson)
+                            }
+                            putJsonObject("generationConfig") {
+                                put("temperature", 0.72)
+                                put("maxOutputTokens", 380)
+                                if (includeThinking) {
+                                    putJsonObject("thinkingConfig") {
+                                        put("thinkingBudget", 0)
+                                    }
+                                }
+                            }
+                        }.toString()
+
+                        val (code, body) = executeSync(endpointMode, modelId, apiKey, payload)
+                        if (code in 200..299 && body.isNotBlank()) {
+                            cachedEndpointKey = apiKey
+                            cachedEndpointMode = endpointMode
+                            cachedModelKey = apiKey
+                            cachedWorkingModel = modelId
+                            stepResponseJson = body
+                            usedModel = modelId
+                            break
+                        }
+                        Log.w(TAG, "LLM tool turn $modelId ($endpointMode, thinking=$includeThinking) failed HTTP $code: ${body.take(120)}")
+                        if (code == 401 || code == 403) {
+                            authRejected = true
+                            break
+                        }
+                        if (code != 400) break
                     }
+                    if (stepResponseJson != null || authRejected) break
                 }
                 if (stepResponseJson != null) break
             }
@@ -554,7 +635,8 @@ class VoiceLlmEngine(
         systemInstruction: String,
         promptText: String,
         visionJpeg: ByteArray? = null,
-        includeTools: Boolean = false
+        includeTools: Boolean = false,
+        includeThinkingDisable: Boolean = false
     ): String {
         val contents = buildBaseContentsJson(promptText, visionJpeg)
         return buildJsonObject {
@@ -574,8 +656,10 @@ class VoiceLlmEngine(
             putJsonObject("generationConfig") {
                 put("temperature", 0.78)
                 put("maxOutputTokens", 380)
-                putJsonObject("thinkingConfig") {
-                    put("thinkingBudget", 0)
+                if (includeThinkingDisable) {
+                    putJsonObject("thinkingConfig") {
+                        put("thinkingBudget", 0)
+                    }
                 }
             }
         }.toString()
@@ -650,7 +734,11 @@ class VoiceLlmEngine(
             val call = httpClient.newCall(req)
             activeCallRef.set(call)
             call.execute().use { resp ->
-                if (!resp.isSuccessful) return resp.code
+                if (!resp.isSuccessful) {
+                    val err = runCatching { resp.body?.string()?.take(160) }.getOrNull().orEmpty()
+                    Log.w(TAG, "SSE HTTP ${resp.code} ($endpointMode/$modelId): $err")
+                    return resp.code
+                }
                 val stream = resp.body?.byteStream() ?: return resp.code
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
                     var line = reader.readLine()

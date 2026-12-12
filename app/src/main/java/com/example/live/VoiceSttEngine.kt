@@ -55,7 +55,13 @@ class VoiceSttEngine(
     companion object {
         private const val TAG = "ZoyaVoiceStt"
         const val PRIMARY_STT_MODEL = "gemini-3.5-transcribe"
-        private val FALLBACK_MODELS = listOf("gemini-3.8-flash", "gemini-2.5-flash")
+        private val FALLBACK_MODELS = listOf(
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash"
+        )
 
         private val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -68,7 +74,10 @@ class VoiceSttEngine(
         private val json = Json { ignoreUnknownKeys = true }
 
         @Volatile
-        private var cachedWorkingModel: String = PRIMARY_STT_MODEL
+        private var cachedWorkingModelKey: String = ""
+
+        @Volatile
+        private var cachedWorkingModel: String = ""
 
         @Volatile
         private var cachedEndpointKey: String = ""
@@ -77,7 +86,8 @@ class VoiceSttEngine(
         private var cachedEndpointMode: String = "gemini"
 
         internal fun resetEndpointCacheForTest() {
-            cachedWorkingModel = PRIMARY_STT_MODEL
+            cachedWorkingModelKey = ""
+            cachedWorkingModel = ""
             cachedEndpointKey = ""
             cachedEndpointMode = "gemini"
         }
@@ -143,7 +153,8 @@ class VoiceSttEngine(
         sampleRate: Int = 16000,
         language: ZoyaLanguage = ZoyaLanguage.BANGLISH,
         contactHints: List<String> = emptyList(),
-        wakeWordMode: Boolean = false
+        wakeWordMode: Boolean = false,
+        recentContext: List<String> = emptyList()
     ): SttTranscriptionResult? {
         if (pcm16Bytes.isEmpty()) return null
         val cleanedKey = VoicePreviewPlayer.sanitizeApiKey(apiKey)
@@ -155,7 +166,8 @@ class VoiceSttEngine(
             wavBytes = wavBytes,
             language = language,
             contactHints = contactHints,
-            wakeWordMode = wakeWordMode
+            wakeWordMode = wakeWordMode,
+            recentContext = recentContext
         )
     }
 
@@ -164,14 +176,15 @@ class VoiceSttEngine(
         wavBytes: ByteArray,
         language: ZoyaLanguage = ZoyaLanguage.BANGLISH,
         contactHints: List<String> = emptyList(),
-        wakeWordMode: Boolean = false
+        wakeWordMode: Boolean = false,
+        recentContext: List<String> = emptyList()
     ): SttTranscriptionResult? {
         if (wavBytes.size <= 44) return null
         val cleanedKey = VoicePreviewPlayer.sanitizeApiKey(apiKey)
         if (!VoicePreviewPlayer.isValidGeminiKey(cleanedKey)) return null
 
         val audioBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-        val prompt = buildSttPrompt(language, contactHints, wakeWordMode)
+        val prompt = buildSttPrompt(language, contactHints, wakeWordMode, recentContext)
         val isAq = VoicePreviewPlayer.isAqApiKey(cleanedKey)
         val endpointOrder = when {
             !isAq -> listOf("gemini")
@@ -179,35 +192,52 @@ class VoiceSttEngine(
             else -> listOf("gemini", "vertex")
         }
 
-        // Always prioritize gemini-3.5-transcribe unless cached fallback showed it unsupported on this run,
-        // and still allow primary first if not failed yet.
         val modelOrder = buildList {
-            if (cachedWorkingModel != PRIMARY_STT_MODEL) {
-                add(PRIMARY_STT_MODEL)
-            } else {
+            if (cachedWorkingModelKey == cleanedKey && cachedWorkingModel.isNotBlank()) {
+                add(cachedWorkingModel)
+            }
+            if (PRIMARY_STT_MODEL !in this) {
                 add(PRIMARY_STT_MODEL)
             }
             for (fb in FALLBACK_MODELS) {
                 if (fb !in this) add(fb)
             }
-        }.distinct()
+        }
 
         for (endpointMode in endpointOrder) {
             var authRejectedEndpoint = false
             for (modelId in modelOrder) {
-                val payload = buildSttRequestPayload(
+                val includeThinkingFirst = modelId == "gemini-2.5-flash"
+                var payload = buildSttRequestPayload(
                     prompt = prompt,
                     wavBase64 = audioBase64,
                     modelId = modelId,
-                    wakeWordMode = wakeWordMode
+                    wakeWordMode = wakeWordMode,
+                    includeThinkingDisable = includeThinkingFirst
                 )
 
-                val response = executeRequest(
+                var response = executeRequest(
                     endpointMode = endpointMode,
                     modelId = modelId,
                     apiKey = cleanedKey,
                     jsonBody = payload
                 )
+
+                if (response.code == 400 && includeThinkingFirst) {
+                    payload = buildSttRequestPayload(
+                        prompt = prompt,
+                        wavBase64 = audioBase64,
+                        modelId = modelId,
+                        wakeWordMode = wakeWordMode,
+                        includeThinkingDisable = false
+                    )
+                    response = executeRequest(
+                        endpointMode = endpointMode,
+                        modelId = modelId,
+                        apiKey = cleanedKey,
+                        jsonBody = payload
+                    )
+                }
 
                 if (!response.isSuccessful) {
                     Log.w(TAG, "STT HTTP ${response.code} ($endpointMode/$modelId): ${response.errorMessage ?: response.body.take(140)}")
@@ -220,6 +250,7 @@ class VoiceSttEngine(
 
                 cachedEndpointKey = cleanedKey
                 cachedEndpointMode = endpointMode
+                cachedWorkingModelKey = cleanedKey
                 cachedWorkingModel = modelId
 
                 val rawText = extractTranscriptText(response.body)
@@ -239,14 +270,25 @@ class VoiceSttEngine(
     internal fun buildSttPrompt(
         language: ZoyaLanguage,
         contactHints: List<String>,
-        wakeWordMode: Boolean
+        wakeWordMode: Boolean,
+        recentContext: List<String> = emptyList()
     ): String {
         if (wakeWordMode) {
             return "Transcribe ONLY the exact short spoken words in this audio clip (English, Bangla, Banglish, or Hindi) on one brief line. Pay close attention to wake phrases like 'Hey Zoya', 'Wake up Zoya', or 'Hey Arohi'. Do not translate or explain. If there is only background noise, breathing, coughing, or silence, reply strictly: NOISE"
         }
 
         val vocabHint = if (contactHints.isNotEmpty()) {
-            " Phone contact names if spoken: ${contactHints.take(30).joinToString(", ")}."
+            " Phone contacts if spoken: ${contactHints.take(40).joinToString(", ")}."
+        } else {
+            ""
+        }
+
+        val cleanContext = recentContext
+            .map { it.replace(Regex("\\s+"), " ").trim().take(120) }
+            .filter { it.isNotEmpty() && !it.startsWith("System:") }
+            .takeLast(2)
+        val contextHint = if (cleanContext.isNotEmpty()) {
+            " Recent dialogue context (use ONLY to disambiguate homophones or follow-up names/replies; NEVER invent unspoken words from context): ${cleanContext.joinToString(" | ")}."
         } else {
             ""
         }
@@ -258,8 +300,12 @@ class VoiceSttEngine(
             ZoyaLanguage.HINDI -> "Primary spoken language is Hindi, possibly mixed with English words."
         }
 
+        val domainVocab = "Common terms/apps if spoken: Zoya, WhatsApp, Messenger, Telegram, YouTube, Facebook, Instagram, TikTok, Imo, bKash, Nagad, Chrome, Settings, Screen Share, Touch Guard, Auto Reply, Reminder, Alarm."
+
         return "Transcribe the user's exact spoken utterance accurately in one clean line without commentary, timestamps, or translation. " +
-            "$langFocus Handle South Asian accent variations (e.g., kholo/bondho koro/pathao/chole jao/ghumao).$vocabHint " +
+            "$langFocus Preserve spoken digits, times, phone numbers, and names faithfully. " +
+            "Handle Bangladeshi/South Asian pronunciation accurately (e.g., kholo/bondho koro/pathao/jalao/nebao/chole jao/ghumao/hisab/mone rakho). " +
+            "$domainVocab$vocabHint$contextHint " +
             "If there is only silence, cough, TV/fan noise, or unintelligible noise with no human speech, reply strictly: NOISE"
     }
 
@@ -267,10 +313,10 @@ class VoiceSttEngine(
         prompt: String,
         wavBase64: String,
         modelId: String,
-        wakeWordMode: Boolean
+        wakeWordMode: Boolean,
+        includeThinkingDisable: Boolean = (modelId == "gemini-2.5-flash")
     ): String {
         val maxTokens = if (wakeWordMode) 28 else 220
-        val includeThinkingDisable = modelId.contains("2.5") || modelId.contains("3.8")
         return buildJsonObject {
             putJsonArray("contents") {
                 add(buildJsonObject {

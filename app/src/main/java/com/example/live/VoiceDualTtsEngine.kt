@@ -99,6 +99,7 @@ class VoiceDualTtsEngine(
                 .replace(Regex("\\*([^*]*)\\*"), "$1")
                 .replace(Regex("(^|\\s)#{1,6}\\s*"), "$1")
                 .replace(Regex("https?://([^/\\s]+)\\S*"), "$1")
+                .replace(Regex("[•▪◦]"), ", ")
                 .replace(Regex("[*_~<>|]"), " ")
             // Remove standalone surrogate-pair emojis so TTS never speaks emoji descriptions
             val sb = StringBuilder(s.length)
@@ -301,7 +302,6 @@ class VoiceDualTtsEngine(
             }
             putJsonObject("generationConfig") {
                 putJsonArray("responseModalities") { add("AUDIO") }
-                put("temperature", 0.7)
                 putJsonObject("speechConfig") {
                     putJsonObject("voiceConfig") {
                         putJsonObject("prebuiltVoiceConfig") {
@@ -503,7 +503,7 @@ class VoiceDualTtsEngine(
                 val mime = inline["mimeType"]?.jsonPrimitive?.content.orEmpty()
                 val b64 = inline["data"]?.jsonPrimitive?.content.orEmpty()
                 if (b64.isEmpty()) continue
-                val decoded = Base64.decode(b64, Base64.NO_WRAP)
+                val decoded = Base64.decode(b64, Base64.DEFAULT)
                 val normalized = stripWavHeaderAndNormalizeTo24kPcm(decoded, mime)
                 if (normalized.isNotEmpty()) {
                     out.write(normalized)
