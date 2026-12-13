@@ -9,9 +9,9 @@ enum class ListeningPatienceMode(
     val silenceMs: Long,
     val proSilenceMs: Long
 ) {
-    FULL_CONTEXT("full_context", "Full Context", 650L, 560L),
-    BALANCED("balanced", "Balanced", 420L, 380L),
-    FAST("fast", "Fast Reply", 320L, 300L);
+    FULL_CONTEXT("full_context", "Full Context", 780L, 680L),
+    BALANCED("balanced", "Balanced", 480L, 420L),
+    FAST("fast", "Fast Reply", 320L, 280L);
 
     companion object {
         fun fromKey(key: String?): ListeningPatienceMode {
@@ -36,9 +36,70 @@ enum class TtsSpeedPreset(
     }
 }
 
+enum class NoiseFilterProfile(
+    val key: String,
+    val label: String,
+    val description: String,
+    val hpfAlpha: Float,
+    val twoStageHpf: Boolean,
+    val idleNoiseScale: Float,
+    val transitionNoiseScale: Float,
+    val openRmsFloor: Double,
+    val openNoiseMultiplier: Double,
+    val maxSoftGain: Float,
+    val bargeInScale: Double
+) {
+    QUIET_ROOM(
+        key = "quiet_room",
+        label = "Quiet Room",
+        description = "শান্ত ঘরে মৃদু কথাও পরিষ্কার ধরবে",
+        hpfAlpha = 0.979f,        // ~55 Hz DC blocker
+        twoStageHpf = false,
+        idleNoiseScale = 0.72f,
+        transitionNoiseScale = 0.90f,
+        openRmsFloor = 52.0,
+        openNoiseMultiplier = 1.25,
+        maxSoftGain = 2.70f,
+        bargeInScale = 0.92
+    ),
+    FAN_INDOOR(
+        key = "fan_indoor",
+        label = "Fan / Indoor",
+        description = "সিলিং ফ্যান ও এসি-র শোঁ শোঁ শব্দ কমিয়ে কণ্ঠ স্পষ্ট রাখে",
+        hpfAlpha = 0.960f,        // ~105 Hz fan/AC hum cut
+        twoStageHpf = false,
+        idleNoiseScale = 0.42f,
+        transitionNoiseScale = 0.76f,
+        openRmsFloor = 74.0,
+        openNoiseMultiplier = 1.45,
+        maxSoftGain = 2.45f,
+        bargeInScale = 1.00
+    ),
+    STREET_OUTDOOR(
+        key = "street_outdoor",
+        label = "Street / Traffic",
+        description = "রাস্তার গাড়ি, হর্ন ও বাতাসের কোলাহল বাদ দিয়ে শুধু কণ্ঠ নেয়",
+        hpfAlpha = 0.941f,        // ~160 Hz dual-stage (12 dB/oct) rumble & wind cut
+        twoStageHpf = true,
+        idleNoiseScale = 0.22f,
+        transitionNoiseScale = 0.62f,
+        openRmsFloor = 132.0,
+        openNoiseMultiplier = 1.75,
+        maxSoftGain = 2.05f,
+        bargeInScale = 1.28
+    );
+
+    companion object {
+        fun fromKey(key: String?): NoiseFilterProfile {
+            return entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: FAN_INDOOR
+        }
+    }
+}
+
 /**
  * Centralizes user name phonetic pronunciation overrides for TTS & Gemini Live Voice Engine,
- * plus active-listening patience, speech rate, and anti-interruption shield settings.
+ * plus active-listening patience, speech rate, voice emotion detection, environment noise filter,
+ * and anti-interruption shield settings.
  */
 object VoiceConfigManager {
     private const val PREFS_NAME = "ZoyaPrefs"
@@ -48,6 +109,8 @@ object VoiceConfigManager {
     const val KEY_LISTENING_PATIENCE = "zoya_listening_patience"
     const val KEY_ANTI_INTERRUPT_SHIELD = "zoya_anti_interrupt_shield"
     const val KEY_TTS_SPEED_PRESET = "zoya_tts_speed_preset"
+    const val KEY_NOISE_FILTER_PROFILE = "zoya_noise_filter_profile"
+    const val KEY_VOICE_EMOTION_DETECTION = "zoya_voice_emotion_detection"
 
     private val asciiWordPattern = Regex("^[A-Za-z0-9_ ]+$")
 
@@ -165,5 +228,34 @@ object VoiceConfigManager {
 
     fun getTtsRateMultiplier(context: Context): Float {
         return getTtsSpeedPreset(context).rateMultiplier
+    }
+
+    fun getNoiseFilterProfile(context: Context): NoiseFilterProfile {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_NOISE_FILTER_PROFILE, NoiseFilterProfile.FAN_INDOOR.key)
+        return NoiseFilterProfile.fromKey(raw)
+    }
+
+    fun setNoiseFilterProfile(context: Context, profile: NoiseFilterProfile) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NOISE_FILTER_PROFILE, profile.key)
+            .apply()
+    }
+
+    fun isVoiceEmotionDetectionEnabled(context: Context): Boolean {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_VOICE_EMOTION_DETECTION, true)
+    }
+
+    fun setVoiceEmotionDetectionEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_VOICE_EMOTION_DETECTION, enabled)
+            .apply()
     }
 }

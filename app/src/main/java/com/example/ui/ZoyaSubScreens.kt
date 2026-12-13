@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ZoyaForegroundService
 import com.example.live.ListeningPatienceMode
+import com.example.live.NoiseFilterProfile
 import com.example.live.TtsSpeedPreset
 import com.example.live.VoiceConfigManager
 import com.example.live.VoicePreviewPlayer
@@ -136,6 +137,12 @@ fun VoiceEngineScreen(
         mutableStateOf(VoiceConfigManager.isAntiInterruptShieldEnabled(context))
     }
     var ttsSpeedPreset by remember { mutableStateOf(VoiceConfigManager.getTtsSpeedPreset(context)) }
+    var voiceEmotionEnabled by remember {
+        mutableStateOf(VoiceConfigManager.isVoiceEmotionDetectionEnabled(context))
+    }
+    var noiseFilterProfile by remember {
+        mutableStateOf(VoiceConfigManager.getNoiseFilterProfile(context))
+    }
 
     BackHandler {
         VoicePreviewPlayer.stopPreview()
@@ -410,6 +417,62 @@ fun VoiceEngineScreen(
                                                         ZoyaForegroundService.activeService?.refreshSession()
                                                     },
                                                     modifier = Modifier.testTag("tts_speed_${preset.key}")
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "Voice Emotion Detection",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SilverMuted
+                                        )
+                                        Text(
+                                            text = "কণ্ঠের টোন শুনে মন খারাপ, ক্লান্তি বা আনন্দ বুঝে সেই অনুযায়ী উত্তর দেবে।",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SilverMuted
+                                        )
+                                        SelectableSoftChip(
+                                            label = if (voiceEmotionEnabled) {
+                                                "Voice Emotion Detection: ON"
+                                            } else {
+                                                "Voice Emotion Detection: OFF"
+                                            },
+                                            selected = voiceEmotionEnabled,
+                                            onClick = {
+                                                val updated = !voiceEmotionEnabled
+                                                voiceEmotionEnabled = updated
+                                                VoiceConfigManager.setVoiceEmotionDetectionEnabled(context, updated)
+                                                ZoyaForegroundService.activeService?.refreshSession()
+                                            },
+                                            modifier = Modifier.testTag("voice_emotion_detection_toggle")
+                                        )
+
+                                        Text(
+                                            text = "Environment Noise Filter",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SilverMuted
+                                        )
+                                        Text(
+                                            text = noiseFilterProfile.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SilverMuted
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            NoiseFilterProfile.entries.forEach { profile ->
+                                                SelectableSoftChip(
+                                                    label = profile.label,
+                                                    selected = noiseFilterProfile == profile,
+                                                    onClick = {
+                                                        noiseFilterProfile = profile
+                                                        VoiceConfigManager.setNoiseFilterProfile(context, profile)
+                                                        ZoyaForegroundService.activeService?.syncNoiseFilterProfile()
+                                                        ZoyaForegroundService.activeService?.refreshSession()
+                                                    },
+                                                    modifier = Modifier.testTag("noise_profile_${profile.key}")
                                                 )
                                             }
                                         }

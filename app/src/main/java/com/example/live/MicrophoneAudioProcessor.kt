@@ -33,11 +33,14 @@ class MicrophoneAudioProcessor(
         val justClosedSpeech: Boolean = false
     )
 
-    // Gentle DC-blocker high-pass filter (~58 Hz in continuous live mode to preserve full vocal warmth,
-    // ~90 Hz in wake-word standby mode to reject fan/AC rumble)
-    private val hpAlpha = if (continuousStreamMode) 0.978f else 0.966f
+    @Volatile
+    private var noiseProfile: NoiseFilterProfile = NoiseFilterProfile.FAN_INDOOR
+
+    // High-pass filter state (stage 1 + optional stage 2 for 12 dB/oct street/traffic rumble cut)
     private var prevRawSample = 0f
     private var prevFilteredSample = 0f
+    private var prevStage1Sample = 0f
+    private var prevStage2Sample = 0f
 
     // Adaptive ambient noise floor tracker
     private var noiseFloorRms = 72.0
@@ -47,10 +50,9 @@ class MicrophoneAudioProcessor(
     private var lastSpeechActiveMs = 0L
     private var hasPendingTurnEndNotice = false
 
-    // Balanced software clarity gain state (avoids distorting consonant transients)
-    private var currentGain = if (continuousStreamMode) 1.05f else 1.15f
-    private val targetSpeechRms = if (continuousStreamMode) 2150f else 2350f
-    private val maxSoftGain = if (continuousStreamMode) 1.85f else 2.5f
+    // Balanced software clarity gain state (lifts soft/distant speech clearly while keeping transients clean)
+    private var currentGain = if (continuousStreamMode) 1.12f else 1.15f
+    private val targetSpeechRms = if (continuousStreamMode) 2400f else 2350f
 
     // Pre-roll ring buffer holding recent cleaned frames before speech triggers (used in gated wake-word mode)
     private val preRollQueue = ArrayDeque<ShortArray>(preRollFramesCount + 1)
@@ -58,16 +60,28 @@ class MicrophoneAudioProcessor(
     private var smoothedUiLevel = 0f
     private var lastKeepaliveSilenceSentMs = 0L
 
+    fun setNoiseProfile(profile: NoiseFilterProfile) {
+        if (noiseProfile != profile) {
+            noiseProfile = profile
+            prevStage1Sample = 0f
+            prevStage2Sample = 0f
+        }
+    }
+
+    fun getNoiseProfile(): NoiseFilterProfile = noiseProfile
+
     fun reset() {
         prevRawSample = 0f
         prevFilteredSample = 0f
+        prevStage1Sample = 0f
+        prevStage2Sample = 0f
         noiseFloorRms = 72.0
         speechGateOpen = false
         consecutiveVoiceFrames = 0
         speechFramesInCurrentBurst = 0
         lastSpeechActiveMs = 0L
         hasPendingTurnEndNotice = false
-        currentGain = if (continuousStreamMode) 1.05f else 1.15f
+        currentGain = if (continuousStreamMode) 1.12f else 1.15f
         smoothedUiLevel = 0f
         lastKeepaliveSilenceSentMs = 0L
         preRollQueue.clear()
@@ -90,19 +104,31 @@ class MicrophoneAudioProcessor(
     }
 
     fun process(rawInput: ShortArray, length: Int, nowMs: Long = System.currentTimeMillis()): FrameOutput {
+        val activeProfile = noiseProfile
+        val hpAlpha = if (continuousStreamMode) activeProfile.hpfAlpha else 0.966f
+        val useTwoStageHpf = continuousStreamMode && activeProfile.twoStageHpf
         val cleaned = ShortArray(length)
         var sumSq = 0.0
         var zeroCrossings = 0
         var prevSign = 0
 
-        // Pass 1: High-pass filter (removes DC offset & sub-60Hz rumble) + energy/ZCR metrics
+        // Pass 1: Adaptive High-pass filter (Quiet Room ~55Hz, Fan/Indoor ~105Hz, Street/Traffic 2-stage ~160Hz)
         for (i in 0 until length) {
             val x = rawInput[i].toFloat()
-            val y = hpAlpha * (prevFilteredSample + x - prevRawSample)
+            val y1 = hpAlpha * (prevFilteredSample + x - prevRawSample)
             prevRawSample = x
-            prevFilteredSample = y
+            prevFilteredSample = y1
 
-            val clamped = y.toInt().coerceIn(-32768, 32767).toShort()
+            val finalSample = if (useTwoStageHpf) {
+                val y2 = hpAlpha * (prevStage2Sample + y1 - prevStage1Sample)
+                prevStage1Sample = y1
+                prevStage2Sample = y2
+                y2
+            } else {
+                y1
+            }
+
+            val clamped = finalSample.toInt().coerceIn(-32768, 32767).toShort()
             cleaned[i] = clamped
 
             val d = clamped.toDouble()
@@ -118,17 +144,19 @@ class MicrophoneAudioProcessor(
         val rms = sqrt(sumSq / length.coerceAtLeast(1))
         val zcrRatio = zeroCrossings.toDouble() / length.coerceAtLeast(1)
 
-        // Human speech band at 16kHz: reject pure low-freq hum and high-freq static hiss
-        val isPlausibleVoiceBand = zcrRatio in 0.012..0.48 || rms > maxOf(310.0, noiseFloorRms * 2.6)
+        // Human speech band at 16kHz (tighter in Street/Traffic mode to reject low rumble and high tire hiss)
+        val minZcr = if (continuousStreamMode && activeProfile == NoiseFilterProfile.STREET_OUTDOOR) 0.024 else 0.012
+        val maxZcr = if (continuousStreamMode && activeProfile == NoiseFilterProfile.STREET_OUTDOOR) 0.44 else 0.48
+        val isPlausibleVoiceBand = zcrRatio in minZcr..maxZcr || rms > maxOf(310.0, noiseFloorRms * 2.6)
 
-        // Adaptive thresholds so breathing, fan hum, and faint room noise stay gated out for UI/wake state
+        // Adaptive thresholds driven by active environment profile
         val openThreshold = if (continuousStreamMode) {
-            maxOf(65.0, noiseFloorRms * 1.35)
+            maxOf(activeProfile.openRmsFloor, noiseFloorRms * activeProfile.openNoiseMultiplier)
         } else {
             maxOf(122.0, noiseFloorRms * 1.90)
         }
         val holdThreshold = if (continuousStreamMode) {
-            maxOf(52.0, noiseFloorRms * 1.15)
+            maxOf(activeProfile.openRmsFloor * 0.78, noiseFloorRms * (activeProfile.openNoiseMultiplier * 0.84))
         } else {
             maxOf(68.0, noiseFloorRms * 1.25)
         }
@@ -144,8 +172,12 @@ class MicrophoneAudioProcessor(
             consecutiveVoiceFrames = 0
         }
 
-        // In continuousStreamMode, react on the very first 20ms frame (0ms onset delay)
-        val requiredOnset = if (continuousStreamMode || rms >= 230.0) 1 else minOnsetFrames
+        // In Street/Traffic mode require 2 frames (40ms) for onset to reject sharp horns/clicks; 1 frame (0ms delay) indoors
+        val requiredOnset = when {
+            continuousStreamMode && activeProfile == NoiseFilterProfile.STREET_OUTDOOR && rms < 480.0 -> 2
+            continuousStreamMode || rms >= 230.0 -> 1
+            else -> minOnsetFrames
+        }
         val confirmedSpeechNow = speechGateOpen || consecutiveVoiceFrames >= requiredOnset
         val framesToSend = ArrayList<ShortArray>(preRollFramesCount + 1)
         var justClosedSpeech = false
@@ -203,9 +235,19 @@ class MicrophoneAudioProcessor(
                 }
 
                 if (continuousStreamMode) {
-                    // Stream every 20ms frame continuously without gating or switching to THINKING
-                    currentGain = currentGain * 0.90f + 1.04f * 0.10f
-                    framesToSend.add(applySmoothGain(cleaned, rms))
+                    // Stream every 20ms frame continuously while applying environment-tuned stationary noise attenuation
+                    currentGain = currentGain * 0.88f + 1.02f * 0.12f
+                    val quietCeiling = when (activeProfile) {
+                        NoiseFilterProfile.QUIET_ROOM -> noiseFloorRms * 1.15
+                        NoiseFilterProfile.FAN_INDOOR -> noiseFloorRms * 1.22
+                        NoiseFilterProfile.STREET_OUTDOOR -> noiseFloorRms * 1.38
+                    }
+                    val noiseAttenuation = if (rms <= quietCeiling) {
+                        activeProfile.idleNoiseScale
+                    } else {
+                        activeProfile.transitionNoiseScale
+                    }
+                    framesToSend.add(applySmoothGain(cleaned, rms, extraScale = noiseAttenuation))
                 } else {
                     // Store cleaned audio into pre-roll ring buffer for the next confirmed onset in gated wake-word mode
                     if (preRollQueue.size >= preRollFramesCount) {
@@ -251,6 +293,7 @@ class MicrophoneAudioProcessor(
     }
 
     private fun applySmoothGain(frame: ShortArray, frameRms: Double, extraScale: Float = 1f): ShortArray {
+        val maxSoftGain = if (continuousStreamMode) noiseProfile.maxSoftGain else 2.5f
         val defaultIdleGain = if (continuousStreamMode) 1.04f else 1.15f
         val desiredGain = if (frameRms > 80.0) {
             (targetSpeechRms / frameRms.toFloat()).coerceIn(0.92f, maxSoftGain)

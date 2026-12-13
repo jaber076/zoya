@@ -538,7 +538,7 @@ fun ZoyaScreen(
                     active.pauseZoyaInBackground()
                     Toast.makeText(
                         context,
-                        "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo",
+                        "Zoya ghumacche \uD83D\uDE34 — 'Hey Jervis' bolo",
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
@@ -585,7 +585,7 @@ fun ZoyaScreen(
                 active?.pauseZoyaInBackground()
                 Toast.makeText(
                     context,
-                    "Zoya ghumacche \uD83D\uDE34 — 'Hey Zoya', 'Wake up Zoya' ba 'Hey Arohi' bolo",
+                    "Zoya ghumacche \uD83D\uDE34 — 'Hey Jervis' bolo",
                     Toast.LENGTH_SHORT
                 ).show()
             }

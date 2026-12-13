@@ -10,6 +10,7 @@ import com.example.live.AudioPcmUtils
 import com.example.live.DualModelRouter
 import com.example.live.LiveSessionManager
 import com.example.live.MicrophoneAudioProcessor
+import com.example.live.NoiseFilterProfile
 import com.example.live.SttHttpExecutor
 import com.example.live.SttHttpResponse
 import com.example.live.VoiceConfigManager
@@ -18,6 +19,7 @@ import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import com.example.live.ZoyaVoices
+import com.example.live.ZoyaWakeWordEngine
 import com.example.tools.ContactNameMatcher
 import com.example.tools.ToolExecutionEngine
 import kotlinx.coroutines.delay
@@ -259,23 +261,27 @@ class VoiceSystemTest {
         assertEquals(2, connectAttempt.get()) // Failed 1st, succeeded on 2nd candidate
         assertEquals(ZoyaState.LISTENING, session.zoyaState.value)
 
-        // Verify setup payload includes voiceName, endOfSpeechSensitivity, tools, and Brain Memory
+        // Verify setup payload includes voiceName, endOfSpeechSensitivity, activityHandling, prefixPaddingMs, tools, and Brain Memory
         val setupObj = jsonParser.parseToJsonElement(capturedSetupJson).jsonObject["setup"]!!.jsonObject
         val voiceName = setupObj["generationConfig"]?.jsonObject?.get("speechConfig")?.jsonObject
             ?.get("voiceConfig")?.jsonObject?.get("prebuiltVoiceConfig")?.jsonObject
             ?.get("voiceName")?.jsonPrimitive?.content
         assertEquals("Leda", voiceName)
         assertTrue(capturedSetupJson.contains("END_OF_SPEECH_SENSITIVITY_LOW"))
+        assertTrue(capturedSetupJson.contains("START_OF_ACTIVITY_INTERRUPTS"))
+        assertTrue(capturedSetupJson.contains("\"prefixPaddingMs\":180"))
         assertTrue(capturedSetupJson.contains("Black coffee without sugar"))
         assertTrue(capturedSetupJson.contains("openApp"))
 
-        // Stream continuous 16 kHz PCM16 frames (3 * 20ms = 60ms >= 40ms batch threshold)
+        // Verify persisted working candidate index (index 1 succeeded after index 0 failed)
+        val cachedIdx = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+            .getInt("live_cached_candidate_idx", -1)
+        assertEquals(1, cachedIdx)
+
+        // Stream a single 20ms 16 kHz PCM16 frame (640 bytes) -> dispatches immediately without waiting
         val pcmChunk = ShortArray(320) { (it * 15).toShort() }
-        repeat(3) {
-            session.sendPcm16Chunk(pcmChunk, 320)
-            delay(20L)
-        }
-        assertTrue(sentRealtimePcmFrames.isNotEmpty())
+        session.sendPcm16Chunk(pcmChunk, 320)
+        assertEquals(1, sentRealtimePcmFrames.size)
         assertTrue(sentRealtimePcmFrames.first().contains("audio/pcm;rate=16000"))
 
         // Simulate Gemini Live server audio + transcriptions + turnComplete
@@ -342,7 +348,7 @@ class VoiceSystemTest {
                 sttModelsCalled.add(modelId)
                 when (modelId) {
                     VoiceSttEngine.PRIMARY_STT_MODEL ->
-                        SttHttpResponse(200, fakeSttJsonResponse("Hey Zoya"))
+                        SttHttpResponse(200, fakeSttJsonResponse("Hey Jervis"))
                     else -> SttHttpResponse(500, "")
                 }
             }
@@ -357,8 +363,31 @@ class VoiceSystemTest {
         )
         assertNotNull(res)
         assertEquals(listOf("gemini-3.5-transcribe"), sttModelsCalled)
-        assertEquals("Hey Zoya", res?.text)
+        assertEquals("Hey Jervis", res?.text)
         assertFalse(res?.isNoiseOrEmpty ?: true)
+
+        // Verify wake-word matcher accepts ONLY Hey Jervis (and phonetic/Bangla variants) and rejects removed phrases
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("Hey Jervis"))
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("Hey Jarvis"))
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("হেই জার্ভিস"))
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("হে জেরভিস"))
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("Hi jarvish"))
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("hey jar vis"))
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("Jervis"))
+        assertEquals("Hey Jervis", ZoyaWakeWordEngine.matchWakePhrase("জার্ভিস"))
+
+        assertNull(ZoyaWakeWordEngine.matchWakePhrase("Hey Zoya"))
+        assertNull(ZoyaWakeWordEngine.matchWakePhrase("Wake up Zoya"))
+        assertNull(ZoyaWakeWordEngine.matchWakePhrase("Hey Arohi"))
+        assertNull(ZoyaWakeWordEngine.matchWakePhrase("Zoya"))
+        assertNull(ZoyaWakeWordEngine.matchWakePhrase("Arohi"))
+        assertNull(ZoyaWakeWordEngine.matchWakePhrase("customer service please"))
+
+        val wakePrompt = sttEngine.buildSttPrompt(ZoyaLanguage.BANGLISH, emptyList(), wakeWordMode = true)
+        assertTrue(wakePrompt.contains("Hey Jervis"))
+        assertFalse(wakePrompt.contains("Hey Zoya"))
+        assertFalse(wakePrompt.contains("Wake up Zoya"))
+        assertFalse(wakePrompt.contains("Hey Arohi"))
 
         val noiseEngine = VoiceSttEngine(
             executor = SttHttpExecutor { _, _, _, _, _ ->
@@ -390,5 +419,101 @@ class VoiceSystemTest {
         assertEquals("রহিম", ContactNameMatcher.stripBanglaCaseSuffixes("রহিমকে"))
         assertTrue(ContactNameMatcher.matchesNotificationSender("তাসনিম", "tasnim"))
         assertTrue(ContactNameMatcher.matchesNotificationSender("সাব্বির", "sabbir"))
+    }
+
+    @Test
+    fun `voice emotion detection and environment noise filter adapt dsp and gemini live setup`() {
+        // Defaults
+        assertEquals(NoiseFilterProfile.FAN_INDOOR, VoiceConfigManager.getNoiseFilterProfile(context))
+        assertTrue(VoiceConfigManager.isVoiceEmotionDetectionEnabled(context))
+
+        // Persist changes
+        VoiceConfigManager.setNoiseFilterProfile(context, NoiseFilterProfile.STREET_OUTDOOR)
+        assertEquals(NoiseFilterProfile.STREET_OUTDOOR, VoiceConfigManager.getNoiseFilterProfile(context))
+        VoiceConfigManager.setVoiceEmotionDetectionEnabled(context, false)
+        assertFalse(VoiceConfigManager.isVoiceEmotionDetectionEnabled(context))
+        VoiceConfigManager.setVoiceEmotionDetectionEnabled(context, true)
+        assertTrue(VoiceConfigManager.isVoiceEmotionDetectionEnabled(context))
+
+        // DSP comparison: 75 Hz traffic rumble frame should be attenuated significantly more in STREET_OUTDOOR than QUIET_ROOM
+        fun frameRms(samples: ShortArray): Double {
+            var sum = 0.0
+            for (s in samples) {
+                val d = s.toDouble()
+                sum += d * d
+            }
+            return kotlin.math.sqrt(sum / samples.size)
+        }
+
+        val rumbleFrames = Array(8) { frameIdx ->
+            ShortArray(320) { i ->
+                val sampleIdx = frameIdx * 320 + i
+                (kotlin.math.sin(2.0 * kotlin.math.PI * 75.0 * sampleIdx / 16000.0) * 1400.0)
+                    .toInt()
+                    .toShort()
+            }
+        }
+
+        val quietProc = MicrophoneAudioProcessor(sampleRate = 16000, frameSize = 320, continuousStreamMode = true)
+        quietProc.setNoiseProfile(NoiseFilterProfile.QUIET_ROOM)
+        var quietOutRms = 0.0
+        for (idx in rumbleFrames.indices) {
+            val out = quietProc.process(rumbleFrames[idx], 320, 1000L + idx * 20L)
+            if (idx == rumbleFrames.lastIndex) {
+                quietOutRms = frameRms(out.framesToSend.last())
+            }
+        }
+
+        val streetProc = MicrophoneAudioProcessor(sampleRate = 16000, frameSize = 320, continuousStreamMode = true)
+        streetProc.setNoiseProfile(NoiseFilterProfile.STREET_OUTDOOR)
+        var streetOutRms = 0.0
+        for (idx in rumbleFrames.indices) {
+            val out = streetProc.process(rumbleFrames[idx], 320, 1000L + idx * 20L)
+            if (idx == rumbleFrames.lastIndex) {
+                streetOutRms = frameRms(out.framesToSend.last())
+            }
+        }
+        assertTrue(
+            "Expected STREET_OUTDOOR rumble RMS ($streetOutRms) < QUIET_ROOM ($quietOutRms) * 0.55",
+            streetOutRms < quietOutRms * 0.55
+        )
+
+        // Speech still passes cleanly in STREET_OUTDOOR after 2-frame onset
+        val speechFrame = ShortArray(320) { i ->
+            (kotlin.math.sin(2.0 * kotlin.math.PI * 650.0 * i / 16000.0) * 2800.0).toInt().toShort()
+        }
+        streetProc.process(speechFrame, 320, 2000L)
+        val speechOut = streetProc.process(speechFrame, 320, 2020L)
+        assertTrue(speechOut.isSpeechActive)
+        assertTrue(speechOut.framesToSend.isNotEmpty())
+
+        // Verify LiveSessionManager setup payload for affective v1alpha vs standard v1beta & noise sensitivity
+        val session = LiveSessionManager(context = context, toolEngine = ToolExecutionEngine(context))
+        val affectiveCandidate = LiveSessionManager.LIVE_CANDIDATES.first()
+        val betaCandidate = LiveSessionManager.LIVE_CANDIDATES[1]
+
+        assertTrue(affectiveCandidate.supportsAffectiveDialog)
+        assertFalse(betaCandidate.supportsAffectiveDialog)
+
+        // Emotion ON + STREET_OUTDOOR
+        val streetAffectivePayload = session.buildLiveSetupPayload(affectiveCandidate)
+        assertTrue(streetAffectivePayload.contains("\"enableAffectiveDialog\":true"))
+        assertTrue(streetAffectivePayload.contains("START_OF_SPEECH_SENSITIVITY_LOW"))
+        assertTrue(streetAffectivePayload.contains("VOCAL EMOTION SENSITIVITY"))
+
+        // Standard v1beta fallback candidate omits enableAffectiveDialog so v1beta never rejects unknown field
+        val betaFallbackPayload = session.buildLiveSetupPayload(betaCandidate)
+        assertFalse(betaFallbackPayload.contains("enableAffectiveDialog"))
+        assertTrue(betaFallbackPayload.contains("START_OF_SPEECH_SENSITIVITY_LOW"))
+
+        // Emotion OFF + QUIET_ROOM
+        VoiceConfigManager.setVoiceEmotionDetectionEnabled(context, false)
+        VoiceConfigManager.setNoiseFilterProfile(context, NoiseFilterProfile.QUIET_ROOM)
+        val quietNoEmotionPayload = session.buildLiveSetupPayload(affectiveCandidate)
+        assertFalse(quietNoEmotionPayload.contains("enableAffectiveDialog"))
+        assertFalse(quietNoEmotionPayload.contains("VOCAL EMOTION SENSITIVITY"))
+        assertTrue(quietNoEmotionPayload.contains("START_OF_SPEECH_SENSITIVITY_HIGH"))
+
+        session.destroy()
     }
 }

@@ -274,7 +274,7 @@ class VoiceSttEngine(
         recentContext: List<String> = emptyList()
     ): String {
         if (wakeWordMode) {
-            return "Transcribe ONLY the exact short spoken words in this audio clip (English, Bangla, Banglish, or Hindi) on one brief line. Pay close attention to wake phrases like 'Hey Zoya', 'Wake up Zoya', or 'Hey Arohi'. Do not translate or explain. If there is only background noise, breathing, coughing, or silence, reply strictly: NOISE"
+            return "Transcribe ONLY the exact short spoken words in this audio clip (English, Bangla, Banglish, or Hindi) on one brief line. Pay very close attention to the wake phrase 'Hey Jervis' (commonly pronounced 'Hey Jarvis', 'হেই জার্ভিস', or 'হে জারভিস'). If the speaker says anything sounding like 'Hey Jervis' or 'Hey Jarvis', transcribe it cleanly as 'Hey Jervis'. Do not translate or explain. If there is only background noise, breathing, coughing, or silence, reply strictly: NOISE"
         }
 
         val vocabHint = if (contactHints.isNotEmpty()) {

@@ -358,7 +358,7 @@ class ToolExecutionEngine(private val context: Context) {
                     com.example.overlay.ZoyaOverlayManager.hide()
                     if (service != null) {
                         service.scheduleSleepAfterGoodbye(hideOrbImmediately = true, maxWaitMs = 4600L)
-                        "Floating orb hidden and Sleep Mode armed with wake-word ('Hey Zoya' / 'Wake up Zoya' / 'Hey Arohi'). Say one very short sweet goodbye (under 8 words) now, then you will immediately enter sleep mode."
+                        "Floating orb hidden and Sleep Mode armed with wake-word ('Hey Jervis'). Say one very short sweet goodbye (under 8 words) now, then you will immediately enter sleep mode."
                     } else {
                         "Zoya is already sleeping and floating orb is hidden."
                     }

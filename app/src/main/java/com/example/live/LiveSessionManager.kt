@@ -58,7 +58,8 @@ enum class ZoyaState {
 data class LiveEndpointCandidate(
     val versionPath: String,
     val modelName: String,
-    val compatMode: Boolean = false
+    val compatMode: Boolean = false,
+    val supportsAffectiveDialog: Boolean = false
 )
 
 /**
@@ -82,11 +83,20 @@ class LiveSessionManager(
     companion object {
         private const val TAG = "ZoyaLiveSession"
         private const val MAX_TRANSCRIPT_MESSAGES = 80
-        private const val PCM_BATCH_MAX_BYTES = 1280 // 40ms @ 16kHz mono PCM16
-        private const val PCM_BATCH_MAX_AGE_MS = 38L
+        private const val PCM_BATCH_MAX_BYTES = 640 // 20ms @ 16kHz mono PCM16 — zero-stall real-time dispatch
+        private const val PCM_BATCH_MAX_AGE_MS = 20L
         private const val VIDEO_FRAME_MIN_INTERVAL_MS = 750L
+        private const val HANDSHAKE_TIMEOUT_MS = 4_500L
+        private const val PREF_CACHED_CANDIDATE_IDX = "live_cached_candidate_idx"
+        private const val PREF_CACHED_KEY_HASH = "live_cached_key_hash"
 
         internal val LIVE_CANDIDATES: List<LiveEndpointCandidate> = listOf(
+            LiveEndpointCandidate(
+                "v1alpha",
+                "models/gemini-2.5-flash-native-audio-preview-09-2025",
+                compatMode = false,
+                supportsAffectiveDialog = true
+            ),
             LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
             LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
             LiveEndpointCandidate("v1beta", "models/gemini-3.8-live", compatMode = false),
@@ -99,10 +109,10 @@ class LiveSessionManager(
 
         private val defaultLiveClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
-                .pingInterval(25, TimeUnit.SECONDS)
+                .writeTimeout(8, TimeUnit.SECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
                 .build()
         }
 
@@ -112,11 +122,11 @@ class LiveSessionManager(
         private var cachedWorkingKey: String = ""
 
         @Volatile
-        private var cachedWorkingCandidateIdx: Int = 0
+        private var cachedWorkingCandidateIdx: Int = -1
 
         internal fun resetEndpointCacheForTest() {
             cachedWorkingKey = ""
-            cachedWorkingCandidateIdx = 0
+            cachedWorkingCandidateIdx = -1
         }
     }
 
@@ -165,13 +175,15 @@ class LiveSessionManager(
     @Volatile
     private var cachedContactVocabulary: List<String> = emptyList()
 
+    private val initialContextPreloaded = AtomicBoolean(false)
+
     @Volatile
     private var lastVideoFrameSentAtMs = 0L
 
     private val pendingTextQueue = ConcurrentLinkedQueue<String>()
     private val cancelledToolIds = ConcurrentHashMap.newKeySet<String>()
 
-    // 16kHz PCM batching buffer to avoid flooding WebSocket frames while keeping latency <= 40ms
+    // 16kHz PCM batching buffer (20ms immediate dispatch for minimum round-trip latency)
     private val pcmSendLock = Any()
     private val pcmBatchBuffer = ByteArrayOutputStream(PCM_BATCH_MAX_BYTES * 2)
     private var pcmScratch = ByteArray(640)
@@ -191,19 +203,56 @@ class LiveSessionManager(
         }
     }
 
-    private suspend fun preloadContextData() {
+    private suspend fun preloadContextData(timeoutMs: Long = 220L) {
         val memories = runCatching {
-            withTimeoutOrNull(450L) { brainRepository.getMemoriesOnce() }
+            withTimeoutOrNull(timeoutMs) { brainRepository.getMemoriesOnce() }
         }.getOrNull()
         if (memories != null) {
             cachedSessionMemories = memories
         }
         val contacts = runCatching {
-            withTimeoutOrNull(450L) { loadContactVocabularyHints() }
+            withTimeoutOrNull(timeoutMs) { loadContactVocabularyHints() }
         }.getOrNull()
         if (!contacts.isNullOrEmpty()) {
             cachedContactVocabulary = contacts
         }
+        initialContextPreloaded.set(true)
+    }
+
+    private fun resolvePreferredCandidateIndex(apiKey: String): Int {
+        if (cachedWorkingKey == apiKey && cachedWorkingCandidateIdx in LIVE_CANDIDATES.indices) {
+            return cachedWorkingCandidateIdx
+        }
+        val prefs = appContext.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val savedHash = prefs.getInt(PREF_CACHED_KEY_HASH, 0)
+        val savedIdx = prefs.getInt(PREF_CACHED_CANDIDATE_IDX, -1)
+        return if (savedHash == apiKey.hashCode() && savedIdx in LIVE_CANDIDATES.indices) {
+            cachedWorkingKey = apiKey
+            cachedWorkingCandidateIdx = savedIdx
+            savedIdx
+        } else {
+            -1
+        }
+    }
+
+    private fun persistWorkingCandidateIndex(apiKey: String, candidateIdx: Int) {
+        cachedWorkingKey = apiKey
+        cachedWorkingCandidateIdx = candidateIdx
+        appContext.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+            .edit()
+            .putInt(PREF_CACHED_KEY_HASH, apiKey.hashCode())
+            .putInt(PREF_CACHED_CANDIDATE_IDX, candidateIdx)
+            .apply()
+    }
+
+    private fun clearPersistedCandidateIndex() {
+        cachedWorkingKey = ""
+        cachedWorkingCandidateIdx = -1
+        appContext.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+            .edit()
+            .remove(PREF_CACHED_CANDIDATE_IDX)
+            .remove(PREF_CACHED_KEY_HASH)
+            .apply()
     }
 
     fun isServerTurnStreaming(): Boolean = isTurnStreamingFlag.get()
@@ -285,6 +334,7 @@ class LiveSessionManager(
         val wasActive = sessionActiveFlag.get()
         val wasMicActive = micStreamingFlag.get()
         val keepGreetingDone = hasSentInitialGreeting.get()
+        clearPersistedCandidateIndex()
         clearPcmBatchBuffer()
         closeWebSocketInternal(resetToIdle = false)
 
@@ -491,17 +541,29 @@ class LiveSessionManager(
         _isSessionReady.value = false
 
         connectJob = scope.launch {
-            preloadContextData()
+            if (!initialContextPreloaded.get()) {
+                preloadContextData(timeoutMs = 200L)
+            } else {
+                // Keep memory/contacts fresh in background without delaying WebSocket connect
+                scope.launch { preloadContextData(timeoutMs = 300L) }
+            }
             if (destroyed || sessionGeneration.get() != gen || !sessionActiveFlag.get()) {
                 isConnectingFlag.set(false)
                 return@launch
             }
 
+            val emotionEnabled = VoiceConfigManager.isVoiceEmotionDetectionEnabled(appContext)
+            val preferredIdx = resolvePreferredCandidateIndex(apiKey)
             val orderedIndices = buildList {
-                if (cachedWorkingKey == apiKey && cachedWorkingCandidateIdx in LIVE_CANDIDATES.indices) {
-                    add(cachedWorkingCandidateIdx)
+                if (preferredIdx in LIVE_CANDIDATES.indices) {
+                    val preferredCandidate = LIVE_CANDIDATES[preferredIdx]
+                    if (emotionEnabled || !preferredCandidate.supportsAffectiveDialog) {
+                        add(preferredIdx)
+                    }
                 }
                 for (i in LIVE_CANDIDATES.indices) {
+                    val candidate = LIVE_CANDIDATES[i]
+                    if (!emotionEnabled && candidate.supportsAffectiveDialog) continue
                     if (i !in this) add(i)
                 }
             }
@@ -588,7 +650,7 @@ class LiveSessionManager(
         }
         activeWebSocket = ws
 
-        val ok = withTimeoutOrNull(7_000L) { handshakeDone.await() } == true
+        val ok = withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { handshakeDone.await() } == true
         if (!ok && activeWebSocket === ws && !setupCompleted.get()) {
             activeWebSocket = null
             runCatching { ws.cancel() }
@@ -629,7 +691,7 @@ class LiveSessionManager(
     private fun scheduleAutoReconnect(gen: Long, apiKey: String) {
         if (reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
-            delay(750L)
+            delay(450L)
             if (!destroyed && sessionGeneration.get() == gen && sessionActiveFlag.get() && !isConnectionWarmAndReady()) {
                 if (isNetworkConnected() && VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
                     Log.i(TAG, "Auto-reconnecting Gemini Live WebSocket...")
@@ -655,8 +717,7 @@ class LiveSessionManager(
 
         if (root.containsKey("setupComplete")) {
             setupCompleted.set(true)
-            cachedWorkingKey = apiKey
-            cachedWorkingCandidateIdx = candidateIdx
+            persistWorkingCandidateIndex(apiKey, candidateIdx)
             _activeLiveModel.value = candidate.modelName.removePrefix("models/")
             _isSessionReady.value = true
             if (_zoyaState.value != ZoyaState.SPEAKING) {
@@ -721,6 +782,8 @@ class LiveSessionManager(
         // Audio & optional text parts in modelTurn
         val parts = serverContent["modelTurn"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()
         if (parts.isNotEmpty()) {
+            // Once Zoya starts responding, finalize user's spoken turn immediately so listeners/mood stay in sync
+            finalizeUserTranscriptIfOpen()
             val activePlayGen = playbackGeneration.get()
             for (partEl in parts) {
                 val part = partEl.jsonObject
@@ -873,14 +936,19 @@ class LiveSessionManager(
         val systemInstruction = buildVoiceSystemInstruction(personality, language, voiceOption)
         val silenceMs = VoiceConfigManager.getSilenceWindowMs(appContext, personality).toInt()
         val lowEndSensitivity = VoiceConfigManager.isEndOfSpeechLowSensitivity(appContext)
+        val emotionEnabled = VoiceConfigManager.isVoiceEmotionDetectionEnabled(appContext)
+        val noiseProfile = VoiceConfigManager.getNoiseFilterProfile(appContext)
         val is38Live = candidate.modelName.contains("3.8-live", ignoreCase = true)
 
         return buildJsonObject {
             putJsonObject("setup") {
                 put("model", candidate.modelName)
+                if (!candidate.compatMode && candidate.supportsAffectiveDialog && emotionEnabled) {
+                    put("enableAffectiveDialog", true)
+                }
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add("AUDIO") }
-                    put("temperature", 0.78)
+                    put("temperature", 0.68)
                     putJsonObject("speechConfig") {
                         putJsonObject("voiceConfig") {
                             putJsonObject("prebuiltVoiceConfig") {
@@ -906,14 +974,22 @@ class LiveSessionManager(
                     putJsonObject("realtimeInputConfig") {
                         putJsonObject("automaticActivityDetection") {
                             put("disabled", false)
-                            put("startOfSpeechSensitivity", "START_OF_SPEECH_SENSITIVITY_HIGH")
+                            put(
+                                "startOfSpeechSensitivity",
+                                if (noiseProfile == NoiseFilterProfile.STREET_OUTDOOR) {
+                                    "START_OF_SPEECH_SENSITIVITY_LOW"
+                                } else {
+                                    "START_OF_SPEECH_SENSITIVITY_HIGH"
+                                }
+                            )
                             put(
                                 "endOfSpeechSensitivity",
                                 if (lowEndSensitivity) "END_OF_SPEECH_SENSITIVITY_LOW" else "END_OF_SPEECH_SENSITIVITY_HIGH"
                             )
-                            put("prefixPaddingMs", 120)
+                            put("prefixPaddingMs", 180)
                             put("silenceDurationMs", silenceMs)
                         }
+                        put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
                     }
                     putJsonObject("inputAudioTranscription") {}
                     putJsonObject("outputAudioTranscription") {}
@@ -1030,9 +1106,9 @@ class LiveSessionManager(
         }
 
         val paceNote = when (speedPreset) {
-            TtsSpeedPreset.RELAXED -> "Speak at a slightly relaxed, gentle pace. ${voiceOption.vocalStylePrompt}"
-            TtsSpeedPreset.NATURAL -> "Speak naturally and conversationally. ${voiceOption.vocalStylePrompt}"
-            TtsSpeedPreset.BRISK -> "Speak crisply and concisely. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.RELAXED -> "Speak warmly at a smooth, relaxed pace without dragging pauses. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.NATURAL -> "Speak promptly at a lively, crisp, natural conversational speed—respond immediately with zero sluggish pauses or filler intros. ${voiceOption.vocalStylePrompt}"
+            TtsSpeedPreset.BRISK -> "Speak fast, energetically, and super concisely with immediate delivery. ${voiceOption.vocalStylePrompt}"
         }
 
         val genderNote = if (userGender.equals("Ladki", ignoreCase = true)) {
@@ -1069,13 +1145,21 @@ class LiveSessionManager(
             ""
         }
 
+        val emotionSensitivityNote = if (VoiceConfigManager.isVoiceEmotionDetectionEnabled(appContext)) {
+            "VOCAL EMOTION SENSITIVITY: Actively sense the user's real emotion directly from their voice tone, pitch, sighs, laughter, fatigue, stress, or excitement—not only their words. If they sound tired, upset, or sad, soften your voice with genuine warmth and empathy; if they sound cheerful or excited, match their bright energy naturally. "
+        } else {
+            ""
+        }
+
         return "$personalityDirective " +
             "You were created by Jaber Sir. Current time of day: $timeContext. " +
             "$userProfileNote" +
+            "ATTENTIVE LISTENING & FAST REPLY: Listen with complete focus to every word, emotion, and detail the user says before answering. Directly answer their exact point right away—never ignore part of what they said, never stall with empty filler, and if they interrupt or add something new, immediately drop the old topic and focus 100% on their latest words. " +
+            emotionSensitivityNote +
             "VOICE CALL DELIVERY: Reply cleanly in natural spoken dialogue—never say markdown asterisks, bullet symbols, code, or bracketed stage directions. " +
             "Understand Bangla, Banglish, English, and Hindi seamlessly (including Bangladeshi numbers, currency, and colloquial phrasing). ${language.promptInstruction} Adapt immediately if the user switches languages. " +
             "ACCURACY & HONESTY RULE: Never pretend or claim you executed a phone action, sent a message, changed a setting, or saved a memory unless a tool was actually executed and returned success. If a screen/camera frame is shared, describe ONLY what is genuinely visible. " +
-            "Keep spoken answers to 1-2 short natural sentences unless the user explicitly asks for a detailed explanation. $paceNote " +
+            "Keep spoken replies punchy and fast (1-2 short natural sentences unless the user explicitly asks for a detailed explanation). $paceNote " +
             "STRICT CONTACT RULE: Never guess or swap a spoken contact name with another person; pass the exact spoken name to tools." +
             contactVocabularySection +
             memoriesSection
@@ -1178,6 +1262,19 @@ class LiveSessionManager(
                 activeAssistantTranscriptIndex = (activeAssistantTranscriptIndex - dropCount).coerceAtLeast(-1)
             }
         }
+    }
+
+    private fun finalizeUserTranscriptIfOpen() {
+        var finalizedUser: String? = null
+        synchronized(transcriptLock) {
+            val u = currentUserTranscript.toString().replace(Regex("\\s+"), " ").trim()
+            if (u.isNotEmpty()) {
+                finalizedUser = u
+                currentUserTranscript.clear()
+                activeUserTranscriptIndex = -1
+            }
+        }
+        finalizedUser?.let { onUserSpeechTranscribed(it) }
     }
 
     private fun finalizeOpenTranscripts() {

@@ -572,7 +572,7 @@ internal fun OnboardingStep3Background(
         CleanSpecialPerm(
             id = "battery",
             title = "Battery Unrestricted",
-            subtitle = "Screen off thakleo 'Hey Zoya' shunte parbe",
+            subtitle = "Screen off thakleo 'Hey Jervis' shunte parbe",
             icon = Icons.Rounded.BatteryChargingFull,
             isGranted = isBatteryUnrestricted,
             onOpenSettings = {

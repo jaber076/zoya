@@ -376,12 +376,12 @@ fun ZoyaSettingsScreen(
                             id = "wake_orb",
                             title = "Wake-Word & Floating Orb",
                             subtitle = if (hasOverlayPermission && floatingOrbEnabled) {
-                                "Floating Siri Orb active • Sleep 'Hey Zoya' wake-word"
+                                "Floating Siri Orb active • Sleep 'Hey Jervis' wake-word"
                             } else {
-                                "Sleep 'Hey Zoya' wake-word aur Floating Siri Orb"
+                                "Sleep 'Hey Jervis' wake-word aur Floating Siri Orb"
                             },
                             icon = Icons.Rounded.Mic,
-                            keywords = "orb siri overlay wake word hey zoya ghumao sleep",
+                            keywords = "orb siri overlay wake word hey jervis jarvis ghumao sleep",
                             testTag = "settings_row_wake_orb",
                             onClick = { activeDetailPage = SettingsDetailPage.WAKE_AND_ORB }
                         ),

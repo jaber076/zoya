@@ -39,12 +39,10 @@ import kotlin.math.abs
  * pipeline:
  *  1. Continuously monitors 16kHz PCM16 microphone frames silently in RAM (zero system chimes).
  *  2. Simultaneously feeds ZoyaRemoteBluetoothLightManager for Clap & Whistle Phone Finder (#15).
- *  3. Only when genuine human speech is detected (~200ms+ vocal energy), buffers the utterance
+ *  3. Only when genuine human speech is detected (~160ms+ vocal energy), buffers the utterance
  *     (including a 480ms pre-roll so "Hey" is never clipped) and verifies via ultra-fast
- *     Gemini Flash audio transcription for:
- *      - "Hey Zoya"
- *      - "Wake up Zoya"
- *      - "Hey Arohi"
+ *     Gemini Flash audio transcription exclusively for:
+ *      - "Hey Jervis"
  *     across English, Banglish, Bengali, and Hindi phonetic variants.
  */
 class ZoyaWakeWordEngine(
@@ -80,207 +78,144 @@ class ZoyaWakeWordEngine(
                 .apply()
         }
 
-        // Layer 1: Direct exact & South-Asian ASR phonetic phrase matches
+        const val CANONICAL_WAKE_PHRASE = "Hey Jervis"
+
+        // Layer 1: Direct exact & South-Asian/English/Bangla ASR phonetic matches for ONLY "Hey Jervis"
         private val wakePatterns: List<Pair<String, String>> = listOf(
-            // --- Wake up Zoya variants (check before Hey Zoya) ---
-            "wake up zoya" to "Wake up Zoya",
-            "wake up zoyaa" to "Wake up Zoya",
-            "wakeup zoya" to "Wake up Zoya",
-            "weak up zoya" to "Wake up Zoya",
-            "weak up joya" to "Wake up Zoya",
-            "wake up joya" to "Wake up Zoya",
-            "wakeup joya" to "Wake up Zoya",
-            "wake up zoia" to "Wake up Zoya",
-            "wake up zoiya" to "Wake up Zoya",
-            "wake up joia" to "Wake up Zoya",
-            "wake up soya" to "Wake up Zoya",
-            "wake up so ya" to "Wake up Zoya",
-            "wake up saw ya" to "Wake up Zoya",
-            "wake up sawyer" to "Wake up Zoya",
-            "wake up zoey" to "Wake up Zoya",
-            "wake up zoe" to "Wake up Zoya",
-            "wake up joey" to "Wake up Zoya",
-            "wake up jaya" to "Wake up Zoya",
-            "wake up zaya" to "Wake up Zoya",
-            "wake up ziya" to "Wake up Zoya",
-            "wake up jiya" to "Wake up Zoya",
-            "wake up choya" to "Wake up Zoya",
-            "wake up shoya" to "Wake up Zoya",
-            "wake up roya" to "Wake up Zoya",
-            "wake zoya" to "Wake up Zoya",
-            "wake joya" to "Wake up Zoya",
-            "woke up zoya" to "Wake up Zoya",
-            "woke up joya" to "Wake up Zoya",
-            "makeup zoya" to "Wake up Zoya",
-            "makeup joya" to "Wake up Zoya",
-            "backup zoya" to "Wake up Zoya",
-            "pick up zoya" to "Wake up Zoya",
-            "take up zoya" to "Wake up Zoya",
-            "break up zoya" to "Wake up Zoya",
-            "wake of zoya" to "Wake up Zoya",
-            "ওয়েক আপ জয়া" to "Wake up Zoya",
-            "ওয়েক আপ জয়া" to "Wake up Zoya",
-            "ওয়েক আপ জয়া" to "Wake up Zoya",
-            "ওয়েক আপ জয়া" to "Wake up Zoya",
-            "ওয়েক আপ যোয়া" to "Wake up Zoya",
-            "ওয়েক আপ যোয়া" to "Wake up Zoya",
-            "ওয়েক আপ জোয়া" to "Wake up Zoya",
-            "ওয়েক আপ জোয়া" to "Wake up Zoya",
-            "জেগে ওঠো জয়া" to "Wake up Zoya",
-            "জেগে ওঠো জয়া" to "Wake up Zoya",
-            "জেগে ওঠো যোয়া" to "Wake up Zoya",
-            "জাগো জয়া" to "Wake up Zoya",
-            "জাগো জয়া" to "Wake up Zoya",
-            "জাগো যোয়া" to "Wake up Zoya",
-            "वेक अप जोया" to "Wake up Zoya",
-            "वेक अप ज़ोया" to "Wake up Zoya",
-            "जागो जोया" to "Wake up Zoya",
-            "उठो जोया" to "Wake up Zoya",
-
-            // --- Hey Zoya variants ---
-            "hey zoya" to "Hey Zoya",
-            "hey joya" to "Hey Zoya",
-            "hey zoia" to "Hey Zoya",
-            "hey zoyaa" to "Hey Zoya",
-            "hey soya" to "Hey Zoya",
-            "hey so ya" to "Hey Zoya",
-            "hey saw ya" to "Hey Zoya",
-            "hey sawyer" to "Hey Zoya",
-            "hey joia" to "Hey Zoya",
-            "hey zoiya" to "Hey Zoya",
-            "hey zoey" to "Hey Zoya",
-            "hey zoe" to "Hey Zoya",
-            "hey joey" to "Hey Zoya",
-            "hey jaya" to "Hey Zoya",
-            "hey zaya" to "Hey Zoya",
-            "hey ziya" to "Hey Zoya",
-            "hey jiya" to "Hey Zoya",
-            "hey zia" to "Hey Zoya",
-            "hey choya" to "Hey Zoya",
-            "hey shoya" to "Hey Zoya",
-            "hey roya" to "Hey Zoya",
-            "hey doya" to "Hey Zoya",
-            "hey zoyer" to "Hey Zoya",
-            "hey zoy" to "Hey Zoya",
-            "he zoya" to "Hey Zoya",
-            "he joya" to "Hey Zoya",
-            "he zoey" to "Hey Zoya",
-            "hay zoya" to "Hey Zoya",
-            "hay joya" to "Hey Zoya",
-            "hi zoya" to "Hey Zoya",
-            "hi joya" to "Hey Zoya",
-            "hi zoey" to "Hey Zoya",
-            "hi zoe" to "Hey Zoya",
-            "hi jaya" to "Hey Zoya",
-            "ok zoya" to "Hey Zoya",
-            "okay zoya" to "Hey Zoya",
-            "ok joya" to "Hey Zoya",
-            "ei zoya" to "Hey Zoya",
-            "ei joya" to "Hey Zoya",
-            "a zoya" to "Hey Zoya",
-            "a joya" to "Hey Zoya",
-            "ezoya" to "Hey Zoya",
-            "হেই জয়া" to "Hey Zoya",
-            "হেই জয়া" to "Hey Zoya",
-            "হেই যোয়া" to "Hey Zoya",
-            "হেই যোয়া" to "Hey Zoya",
-            "হেই জোয়া" to "Hey Zoya",
-            "হেই জোয়া" to "Hey Zoya",
-            "হে জয়া" to "Hey Zoya",
-            "হে জয়া" to "Hey Zoya",
-            "হে যোয়া" to "Hey Zoya",
-            "হে যোয়া" to "Hey Zoya",
-            "হে জোয়া" to "Hey Zoya",
-            "হে জোয়া" to "Hey Zoya",
-            "হাই জয়া" to "Hey Zoya",
-            "হাই জয়া" to "Hey Zoya",
-            "এই জয়া" to "Hey Zoya",
-            "এই জয়া" to "Hey Zoya",
-            "ও জয়া" to "Hey Zoya",
-            "ও জয়া" to "Hey Zoya",
-            "हे ज़ोया" to "Hey Zoya",
-            "हे जोया" to "Hey Zoya",
-            "हाय जोया" to "Hey Zoya",
-            "हाय ज़ोया" to "Hey Zoya",
-
-            // --- Hey Arohi variants ---
-            "hey arohi" to "Hey Arohi",
-            "hey aarohi" to "Hey Arohi",
-            "hey arohee" to "Hey Arohi",
-            "hey aarohee" to "Hey Arohi",
-            "hey rohi" to "Hey Arohi",
-            "hey ruhi" to "Hey Arohi",
-            "hey ruhie" to "Hey Arohi",
-            "hey aroi" to "Hey Arohi",
-            "hey aaroi" to "Hey Arohi",
-            "hey arhi" to "Hey Arohi",
-            "hey aarhi" to "Hey Arohi",
-            "hey aroshi" to "Hey Arohi",
-            "hey arushi" to "Hey Arohi",
-            "hey aarushi" to "Hey Arohi",
-            "hey orohi" to "Hey Arohi",
-            "hey urohi" to "Hey Arohi",
-            "hey harohi" to "Hey Arohi",
-            "hey aroy" to "Hey Arohi",
-            "hey arui" to "Hey Arohi",
-            "hey a rohi" to "Hey Arohi",
-            "hey arrow he" to "Hey Arohi",
-            "hey arrow hi" to "Hey Arohi",
-            "hey are he" to "Hey Arohi",
-            "hey a ro hi" to "Hey Arohi",
-            "he arohi" to "Hey Arohi",
-            "he aarohi" to "Hey Arohi",
-            "he rohi" to "Hey Arohi",
-            "hay arohi" to "Hey Arohi",
-            "hay aarohi" to "Hey Arohi",
-            "hi arohi" to "Hey Arohi",
-            "hi aarohi" to "Hey Arohi",
-            "hi rohi" to "Hey Arohi",
-            "hi ruhi" to "Hey Arohi",
-            "ok arohi" to "Hey Arohi",
-            "okay arohi" to "Hey Arohi",
-            "ei arohi" to "Hey Arohi",
-            "a arohi" to "Hey Arohi",
-            "a rohi" to "Hey Arohi",
-            "হেই আরোহী" to "Hey Arohi",
-            "হেই আরোহি" to "Hey Arohi",
-            "হে আরোহী" to "Hey Arohi",
-            "হে আরোহি" to "Hey Arohi",
-            "হেই আরহি" to "Hey Arohi",
-            "হে আরহি" to "Hey Arohi",
-            "হাই আরোহী" to "Hey Arohi",
-            "হাই আরোহি" to "Hey Arohi",
-            "এই আরোহী" to "Hey Arohi",
-            "এই আরোহি" to "Hey Arohi",
-            "ও আরোহী" to "Hey Arohi",
-            "हे आरोही" to "Hey Arohi",
-            "हे अरोही" to "Hey Arohi",
-            "हाय आरोही" to "Hey Arohi",
-            "हाय अरोही" to "Hey Arohi"
+            // --- Core English & Phonetic variants ---
+            "hey jervis" to CANONICAL_WAKE_PHRASE,
+            "hey jarvis" to CANONICAL_WAKE_PHRASE,
+            "hey jervish" to CANONICAL_WAKE_PHRASE,
+            "hey jarvish" to CANONICAL_WAKE_PHRASE,
+            "hey gervis" to CANONICAL_WAKE_PHRASE,
+            "hey garvis" to CANONICAL_WAKE_PHRASE,
+            "hey jerves" to CANONICAL_WAKE_PHRASE,
+            "hey jarves" to CANONICAL_WAKE_PHRASE,
+            "hey jerviz" to CANONICAL_WAKE_PHRASE,
+            "hey jarviz" to CANONICAL_WAKE_PHRASE,
+            "hey jervice" to CANONICAL_WAKE_PHRASE,
+            "hey jarvice" to CANONICAL_WAKE_PHRASE,
+            "hey jerbis" to CANONICAL_WAKE_PHRASE,
+            "hey jarbis" to CANONICAL_WAKE_PHRASE,
+            "hey jevis" to CANONICAL_WAKE_PHRASE,
+            "hey javis" to CANONICAL_WAKE_PHRASE,
+            "hey jervus" to CANONICAL_WAKE_PHRASE,
+            "hey jarvus" to CANONICAL_WAKE_PHRASE,
+            "hey jervas" to CANONICAL_WAKE_PHRASE,
+            "hey jarvas" to CANONICAL_WAKE_PHRASE,
+            "hey jerviss" to CANONICAL_WAKE_PHRASE,
+            "hey jarviss" to CANONICAL_WAKE_PHRASE,
+            "hey zervis" to CANONICAL_WAKE_PHRASE,
+            "hey zarvis" to CANONICAL_WAKE_PHRASE,
+            "hey djarvis" to CANONICAL_WAKE_PHRASE,
+            "hey charvis" to CANONICAL_WAKE_PHRASE,
+            "hey service" to CANONICAL_WAKE_PHRASE,
+            // Joined or split ASR artifacts
+            "heyjervis" to CANONICAL_WAKE_PHRASE,
+            "heyjarvis" to CANONICAL_WAKE_PHRASE,
+            "hey jer vis" to CANONICAL_WAKE_PHRASE,
+            "hey jar vis" to CANONICAL_WAKE_PHRASE,
+            "hey jer fish" to CANONICAL_WAKE_PHRASE,
+            "hey jar fish" to CANONICAL_WAKE_PHRASE,
+            "hey jar this" to CANONICAL_WAKE_PHRASE,
+            "hey jar is" to CANONICAL_WAKE_PHRASE,
+            "hey your vis" to CANONICAL_WAKE_PHRASE,
+            // Alternate greeting prefixes (ASR frequently hears "Hey" as "He"/"Hay"/"Hi"/"Ei"/"A")
+            "he jervis" to CANONICAL_WAKE_PHRASE,
+            "he jarvis" to CANONICAL_WAKE_PHRASE,
+            "he gervis" to CANONICAL_WAKE_PHRASE,
+            "he garvis" to CANONICAL_WAKE_PHRASE,
+            "he jerbis" to CANONICAL_WAKE_PHRASE,
+            "he jarbis" to CANONICAL_WAKE_PHRASE,
+            "hay jervis" to CANONICAL_WAKE_PHRASE,
+            "hay jarvis" to CANONICAL_WAKE_PHRASE,
+            "hai jervis" to CANONICAL_WAKE_PHRASE,
+            "hai jarvis" to CANONICAL_WAKE_PHRASE,
+            "hi jervis" to CANONICAL_WAKE_PHRASE,
+            "hi jarvis" to CANONICAL_WAKE_PHRASE,
+            "hi gervis" to CANONICAL_WAKE_PHRASE,
+            "hi garvis" to CANONICAL_WAKE_PHRASE,
+            "ei jervis" to CANONICAL_WAKE_PHRASE,
+            "ei jarvis" to CANONICAL_WAKE_PHRASE,
+            "ey jervis" to CANONICAL_WAKE_PHRASE,
+            "ey jarvis" to CANONICAL_WAKE_PHRASE,
+            "aye jervis" to CANONICAL_WAKE_PHRASE,
+            "aye jarvis" to CANONICAL_WAKE_PHRASE,
+            "a jervis" to CANONICAL_WAKE_PHRASE,
+            "a jarvis" to CANONICAL_WAKE_PHRASE,
+            "eh jervis" to CANONICAL_WAKE_PHRASE,
+            "eh jarvis" to CANONICAL_WAKE_PHRASE,
+            "oh jervis" to CANONICAL_WAKE_PHRASE,
+            "oh jarvis" to CANONICAL_WAKE_PHRASE,
+            "ok jervis" to CANONICAL_WAKE_PHRASE,
+            "ok jarvis" to CANONICAL_WAKE_PHRASE,
+            "okay jervis" to CANONICAL_WAKE_PHRASE,
+            "okay jarvis" to CANONICAL_WAKE_PHRASE,
+            "hello jervis" to CANONICAL_WAKE_PHRASE,
+            "hello jarvis" to CANONICAL_WAKE_PHRASE,
+            // Bengali script ASR outputs
+            "হেই জার্ভিস" to CANONICAL_WAKE_PHRASE,
+            "হেই জারভিস" to CANONICAL_WAKE_PHRASE,
+            "হেই জেরভিস" to CANONICAL_WAKE_PHRASE,
+            "হেই জের্ভিস" to CANONICAL_WAKE_PHRASE,
+            "হেই জার্ভিশ" to CANONICAL_WAKE_PHRASE,
+            "হেই জারভিশ" to CANONICAL_WAKE_PHRASE,
+            "হেই জার্ভিজ" to CANONICAL_WAKE_PHRASE,
+            "হেই জার্ভাস" to CANONICAL_WAKE_PHRASE,
+            "হেই জেভিস" to CANONICAL_WAKE_PHRASE,
+            "হেই জাভিস" to CANONICAL_WAKE_PHRASE,
+            "হে জার্ভিস" to CANONICAL_WAKE_PHRASE,
+            "হে জারভিস" to CANONICAL_WAKE_PHRASE,
+            "হে জেরভিস" to CANONICAL_WAKE_PHRASE,
+            "হে জের্ভিস" to CANONICAL_WAKE_PHRASE,
+            "হে জার্ভিশ" to CANONICAL_WAKE_PHRASE,
+            "হে জারভিশ" to CANONICAL_WAKE_PHRASE,
+            "হে জেভিস" to CANONICAL_WAKE_PHRASE,
+            "হাই জার্ভিস" to CANONICAL_WAKE_PHRASE,
+            "হাই জারভিস" to CANONICAL_WAKE_PHRASE,
+            "হাই জেরভিস" to CANONICAL_WAKE_PHRASE,
+            "এই জার্ভিস" to CANONICAL_WAKE_PHRASE,
+            "এই জারভিস" to CANONICAL_WAKE_PHRASE,
+            "এই জেরভিস" to CANONICAL_WAKE_PHRASE,
+            "ও জার্ভিস" to CANONICAL_WAKE_PHRASE,
+            "ও জারভিস" to CANONICAL_WAKE_PHRASE,
+            "হ্যালো জার্ভিস" to CANONICAL_WAKE_PHRASE,
+            "হ্যালো জেরভিস" to CANONICAL_WAKE_PHRASE,
+            "ওকে জার্ভিস" to CANONICAL_WAKE_PHRASE,
+            "ওকে জেরভিস" to CANONICAL_WAKE_PHRASE,
+            // Devanagari / Hindi script ASR outputs
+            "हे जार्विस" to CANONICAL_WAKE_PHRASE,
+            "हे जारविस" to CANONICAL_WAKE_PHRASE,
+            "हे जर्विस" to CANONICAL_WAKE_PHRASE,
+            "हे जेरविस" to CANONICAL_WAKE_PHRASE,
+            "हाय जार्विस" to CANONICAL_WAKE_PHRASE,
+            "हाय जर्विस" to CANONICAL_WAKE_PHRASE,
+            "हॅलो जार्विस" to CANONICAL_WAKE_PHRASE
         )
 
-        private val wakePrefixTokens = setOf(
-            "wake", "wakeup", "weak", "woke", "makeup", "backup", "pick", "take", "break",
-            "jago", "jege", "ওয়েক", "ওয়েক", "জেগে", "জাগো"
-        )
         private val greetingPrefixTokens = setOf(
-            "hey", "he", "hay", "hai", "hi", "ok", "okay", "o", "ei", "ey", "aye", "a", "eh", "oh", "oi", "oye",
-            "হেই", "হে", "হাই", "এই", "ও", "हे", "हाय"
-        )
-        private val zoyaFuzzyStems = listOf(
-            "zoya", "joya", "zoia", "zoiya", "joia", "soya", "zoey", "joey", "jaya", "zaya", "ziya", "jiya",
-            "choya", "shoya", "roya", "doya", "zoyer", "sawyer", "juya", "zuya"
-        )
-        private val arohiFuzzyStems = listOf(
-            "arohi", "aarohi", "arohee", "aarohee", "aroi", "aaroi", "arhi", "aarhi",
-            "rohi", "ruhi", "ruhie", "aroshi", "arushi", "aarushi", "orohi", "urohi", "harohi", "aroy", "arui"
+            "hey", "he", "hay", "hai", "hi", "hello", "halo", "helo",
+            "ok", "okay", "o", "ei", "ey", "aye", "a", "eh", "oh", "oi", "oye",
+            "হেই", "হে", "হাই", "এই", "ও", "হ্যালো", "ওকে",
+            "हे", "हाय", "हैलो"
         )
 
-        private val standaloneZoyaTokens = setOf(
-            "zoya", "joya", "zoia", "zoiya", "zoyaa", "জয়া", "জয়া", "যোয়া", "যোয়া", "জোয়া", "জোয়া", "जोया", "ज़ोया"
+        private val jervisFuzzyStems = listOf(
+            "jervis", "jarvis", "gervis", "garvis",
+            "jervish", "jarvish", "jerves", "jarves",
+            "jerviz", "jarviz", "jervice", "jarvice",
+            "jerbis", "jarbis", "jevis", "javis",
+            "jervus", "jarvus", "jervas", "jarvas",
+            "jerviss", "jarviss", "zervis", "zarvis",
+            "charvis", "djarvis"
         )
-        private val standaloneArohiTokens = setOf(
-            "arohi", "aarohi", "arohee", "aarohee", "আরোহী", "আরোহি", "আরহি", "অরোহী", "অরোহি", "आरोही", "अरोही"
+
+        private val standaloneJervisTokens = setOf(
+            "jervis", "jarvis", "gervis", "garvis", "jervish", "jarvish",
+            "jerves", "jarves", "jerviz", "jarviz", "jervice", "jarvice",
+            "jerbis", "jarbis", "jerviss", "jarviss",
+            "জার্ভিস", "জারভিস", "জেরভিস", "জের্ভিস", "জার্ভিশ", "জারভিশ", "জার্ভিজ",
+            "जार्विस", "जारविस", "जर्विस", "जेरविस"
         )
 
         private fun editDistance(a: String, b: String): Int {
@@ -304,41 +239,33 @@ class ZoyaWakeWordEngine(
             return prev[b.length]
         }
 
-        private fun matchesAnyStem(token: String, stems: List<String>): Boolean {
-            if (token.length < 3) return false
-            for (stem in stems) {
+        private fun matchesJervisStem(token: String, allowBroadTwoEdits: Boolean = false): Boolean {
+            if (token.length < 4) return false
+            if (token in standaloneJervisTokens) return true
+            for (stem in jervisFuzzyStems) {
                 if (token == stem) return true
-                if (token.length >= 4 && stem.length >= 4 && abs(token.length - stem.length) <= 1) {
-                    if (editDistance(token, stem) <= 1) return true
+                if (abs(token.length - stem.length) <= 1 && editDistance(token, stem) <= 1) {
+                    return true
+                }
+            }
+            if (allowBroadTwoEdits && token.length >= 6) {
+                val first = token.first()
+                if (first == 'j' || first == 'g' || first == 'z' || first == 'c') {
+                    if (editDistance(token, "jervis") <= 2 || editDistance(token, "jarvis") <= 2) {
+                        return true
+                    }
                 }
             }
             return false
         }
 
-        fun matchWakePhrase(rawText: String, customAssistantName: String = "Zoya"): String? {
+        fun matchWakePhrase(rawText: String, @Suppress("UNUSED_PARAMETER") customAssistantName: String = "Zoya"): String? {
             val normalized = rawText
                 .lowercase(Locale.ROOT)
-                .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+                .replace(Regex("[^\\p{L}\\p{M}\\p{N}\\s]"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (normalized.isEmpty()) return null
-
-            val cleanCustom = customAssistantName
-                .lowercase(Locale.ROOT)
-                .replace(Regex("[^\\p{L}\\p{N}]"), "")
-                .trim()
-            if (cleanCustom.length >= 2 && cleanCustom != "zoya" && cleanCustom != "arohi") {
-                for (prefix in greetingPrefixTokens) {
-                    if (normalized.contains("$prefix $cleanCustom")) {
-                        return "Hey ${customAssistantName.trim()}"
-                    }
-                }
-                for (prefix in wakePrefixTokens) {
-                    if (normalized.contains("$prefix $cleanCustom") || normalized.contains("$prefix up $cleanCustom")) {
-                        return "Wake up ${customAssistantName.trim()}"
-                    }
-                }
-            }
 
             // Layer 1: Direct exact & phonetic phrase matches
             for ((pattern, canonical) in wakePatterns) {
@@ -347,40 +274,47 @@ class ZoyaWakeWordEngine(
                 }
             }
 
-            // Layer 2: Token-level fuzzy/phonetic matching (allows 0-2 gap words)
+            // Layer 2: Token-level fuzzy/phonetic matching (allows 0-2 gap words & split tokens like "jar" + "vis")
             val tokens = normalized.split(' ').filter { it.isNotEmpty() }
             for (i in tokens.indices) {
                 val t = tokens[i]
-                val isWake = t in wakePrefixTokens
-                val isGreet = t in greetingPrefixTokens
-                if (!isWake && !isGreet) continue
+                if (t !in greetingPrefixTokens) continue
 
                 val maxLookAhead = (i + 3).coerceAtMost(tokens.lastIndex)
                 for (j in (i + 1)..maxLookAhead) {
                     val candidate = tokens[j]
-                    if (candidate == "up" || candidate == "of") continue
-                    if (cleanCustom.length >= 3 && (candidate == cleanCustom || editDistance(candidate, cleanCustom) <= 1)) {
-                        return if (isWake) "Wake up ${customAssistantName.trim()}" else "Hey ${customAssistantName.trim()}"
+                    if (candidate == "service" || matchesJervisStem(candidate, allowBroadTwoEdits = true)) {
+                        return CANONICAL_WAKE_PHRASE
                     }
-                    if (matchesAnyStem(candidate, zoyaFuzzyStems) || candidate in standaloneZoyaTokens) {
-                        return if (isWake) "Wake up Zoya" else "Hey Zoya"
-                    }
-                    if (matchesAnyStem(candidate, arohiFuzzyStems) || candidate in standaloneArohiTokens) {
-                        return "Hey Arohi"
+                    if (j + 1 <= tokens.lastIndex) {
+                        val merged = candidate + tokens[j + 1]
+                        if (matchesJervisStem(merged, allowBroadTwoEdits = true)) {
+                            return CANONICAL_WAKE_PHRASE
+                        }
                     }
                 }
             }
 
-            // Layer 3: Clipped-prefix rescue for short wake utterances
-            if (tokens.size <= 3) {
-                for (token in tokens) {
-                    if (token in standaloneZoyaTokens) {
-                        return "Hey Zoya"
+            // Layer 3: Clipped-prefix rescue for short wake utterances (e.g. soft "Hey" clipped -> "Jervis" / "জার্ভিস")
+            if (tokens.size <= 2) {
+                for (i in tokens.indices) {
+                    val token = tokens[i]
+                    if (token in standaloneJervisTokens) {
+                        return CANONICAL_WAKE_PHRASE
                     }
-                    if (token in standaloneArohiTokens ||
-                        (token.length >= 5 && (editDistance(token, "arohi") <= 1 || editDistance(token, "aarohi") <= 1))
-                    ) {
-                        return "Hey Arohi"
+                    if (token.length >= 5) {
+                        val first = token.first()
+                        if ((first == 'j' || first == 'g' || first == 'z') &&
+                            (editDistance(token, "jervis") <= 1 || editDistance(token, "jarvis") <= 1)
+                        ) {
+                            return CANONICAL_WAKE_PHRASE
+                        }
+                    }
+                    if (i + 1 <= tokens.lastIndex) {
+                        val merged = token + tokens[i + 1]
+                        if (merged in standaloneJervisTokens) {
+                            return CANONICAL_WAKE_PHRASE
+                        }
                     }
                 }
             }
@@ -542,10 +476,12 @@ class ZoyaWakeWordEngine(
         val processor = MicrophoneAudioProcessor(
             sampleRate = SAMPLE_RATE,
             frameSize = FRAME_SAMPLES,
-            preRollFramesCount = 22, // 440ms pre-roll keeps leading "Hey"/"Wake" crisp and unclipped
-            speechHangoverMs = 300L, // Keeps "Wake up Zoya" together with faster end-of-phrase detection
+            preRollFramesCount = 24, // 480ms pre-roll keeps leading "Hey" crisp and never clipped
+            speechHangoverMs = 340L, // Keeps "Hey Jervis" intact with snappy end-of-phrase dispatch
             minOnsetFrames = 2
-        )
+        ).apply {
+            setNoiseProfile(VoiceConfigManager.getNoiseFilterProfile(appCtx))
+        }
 
         captureThread = thread(start = true, name = "ZoyaSilentWakeVad") {
             try {
@@ -608,7 +544,7 @@ class ZoyaWakeWordEngine(
                         totalCapturedFrames = 0
                     }
 
-                    if (vadOut.speechRms >= 85.0) {
+                    if (vadOut.speechRms >= 72.0) {
                         genuineSpeechFrames++
                     }
 
@@ -617,10 +553,10 @@ class ZoyaWakeWordEngine(
                         totalCapturedFrames++
                     }
 
-                    // Cap single wake utterance check at ~2.6s (130 frames) so continuous chatter verifies promptly
-                    if (totalCapturedFrames >= 130) {
+                    // Cap single wake utterance check at ~2.2s (110 frames) so "Hey Jervis" verifies promptly
+                    if (totalCapturedFrames >= 110) {
                         val wavBytes = utteranceBytes.toByteArray()
-                        val validSpeech = genuineSpeechFrames >= 5
+                        val validSpeech = genuineSpeechFrames >= 4
                         utteranceBytes.reset()
                         inUtterance = false
                         genuineSpeechFrames = 0
@@ -631,9 +567,9 @@ class ZoyaWakeWordEngine(
                         }
                     }
                 } else if (inUtterance) {
-                    // Utterance ended naturally after 450ms silence hangover
+                    // Utterance ended naturally after silence hangover
                     val wavBytes = utteranceBytes.toByteArray()
-                    val validSpeech = genuineSpeechFrames >= 4 && wavBytes.size >= 8_000
+                    val validSpeech = genuineSpeechFrames >= 3 && wavBytes.size >= 6_400
                     utteranceBytes.reset()
                     inUtterance = false
                     genuineSpeechFrames = 0
@@ -676,18 +612,14 @@ class ZoyaWakeWordEngine(
 
     private fun dispatchSilentWakeVerification(appCtx: Context, pcmBytes: ByteArray) {
         if (!shouldBeListening.get()) return
-        val now = System.currentTimeMillis()
         if (!isVerifyingUtterance.compareAndSet(false, true)) {
-            // Queue the latest speech clip instead of dropping "Wake up Zoya" spoken right after a noise burst
+            // Queue the latest speech clip instead of dropping "Hey Jervis" spoken right after a noise burst
             pendingVerifyPcm = pcmBytes
             return
         }
-        if (now - lastVerificationAtMs < 350L) {
-            isVerifyingUtterance.set(false)
-            pendingVerifyPcm = pcmBytes
-            return
-        }
-        lastVerificationAtMs = now
+        val now = System.currentTimeMillis()
+        val cooldownWaitMs = (220L - (now - lastVerificationAtMs)).coerceAtLeast(0L)
+        lastVerificationAtMs = now + cooldownWaitMs
 
         val scope = verifyScope
         if (scope == null) {
@@ -696,6 +628,9 @@ class ZoyaWakeWordEngine(
         }
 
         scope.launch {
+            if (cooldownWaitMs > 0L) {
+                kotlinx.coroutines.delay(cooldownWaitMs)
+            }
             var currentPcm: ByteArray? = pcmBytes
             try {
                 while (currentPcm != null && shouldBeListening.get()) {
@@ -714,9 +649,7 @@ class ZoyaWakeWordEngine(
 
                     if (!transcript.isNullOrBlank() && !transcript.equals("NOISE", ignoreCase = true)) {
                         _lastHeardTextFlow.value = transcript.take(48)
-                        val customAssistantName = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .getString("assistant_name", "Zoya")?.trim()?.ifEmpty { "Zoya" } ?: "Zoya"
-                        val matched = matchWakePhrase(transcript, customAssistantName)
+                        val matched = matchWakePhrase(transcript)
                         if (matched != null) {
                             Log.i(TAG, "Silent VAD Wake-word matched: '$matched' (heard='$transcript')")
                             _lastDetectedPhraseFlow.value = matched

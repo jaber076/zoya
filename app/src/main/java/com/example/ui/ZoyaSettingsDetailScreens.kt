@@ -294,7 +294,7 @@ internal fun ZoyaSettingsDetailPageHost(
                         PersonalSectionCard(
                             icon = Icons.Rounded.Mic,
                             title = "Silent Zero-Beep Wake-Word",
-                            subtitle = "Kono 'ton-ton' sound charai background-e nirobe shune • 'Hey Zoya' bole jagao"
+                            subtitle = "Kono 'ton-ton' sound charai background-e nirobe shune • 'Hey Jervis' bole jagao"
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -313,7 +313,7 @@ internal fun ZoyaSettingsDetailPageHost(
                                             color = if (sleepWakeWordEnabled) EmeraldGlow else SilverMuted
                                         )
                                         Text(
-                                            text = "Wake phrases: Hey Zoya • Wake up Zoya • Hey Arohi",
+                                            text = "Wake phrase: Hey Jervis",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SilverMuted
                                         )
