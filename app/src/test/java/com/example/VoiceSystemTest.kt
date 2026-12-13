@@ -262,6 +262,9 @@ class VoiceSystemTest {
         assertTrue(session.isSessionReady.value)
         assertEquals(2, connectAttempt.get()) // Failed 1st, succeeded on 2nd candidate
         assertEquals(ZoyaState.LISTENING, session.zoyaState.value)
+        assertNotNull(session.lastConnectLatencyMs.value)
+        assertTrue((session.lastConnectLatencyMs.value ?: 0L) >= 1L)
+        assertEquals(0f, VoicePreviewPlayer.previewAudioLevelFlow.value, 0.001f)
 
         // Verify setup payload includes voiceName, endOfSpeechSensitivity, activityHandling, prefixPaddingMs, tools, and Brain Memory
         val setupObj = jsonParser.parseToJsonElement(capturedSetupJson).jsonObject["setup"]!!.jsonObject
@@ -280,7 +283,7 @@ class VoiceSystemTest {
             .getInt("live_cached_candidate_idx", -1)
         assertEquals(1, cachedIdx)
 
-        // Stream a single 20ms 16 kHz PCM16 frame (640 bytes) -> dispatches immediately without waiting
+        // Stream a single 20ms 16 kHz PCM16 frame (640 bytes) -> zero-copy fast path dispatches immediately
         val pcmChunk = ShortArray(320) { (it * 15).toShort() }
         session.sendPcm16Chunk(pcmChunk, 320)
         assertEquals(1, sentRealtimePcmFrames.size)

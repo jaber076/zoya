@@ -22,6 +22,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -166,6 +169,9 @@ object VoicePreviewPlayer {
     private var warmupTts: TextToSpeech? = null
     private val playbackSessionId = AtomicLong(0L)
 
+    private val _previewAudioLevelFlow = MutableStateFlow(0f)
+    val previewAudioLevelFlow: StateFlow<Float> = _previewAudioLevelFlow.asStateFlow()
+
     fun sanitizeApiKey(raw: String): String {
         return raw.trim()
             .removeSurrounding("\"")
@@ -223,15 +229,27 @@ object VoicePreviewPlayer {
         warmUpTts(appCtx)
         val key = resolveWelcomeApiKey(appCtx)
         if (isValidGeminiKey(key) && isNetworkConnected(appCtx)) {
-            playerScope.launch {
-                // Pre-resolve DNS/TLS connection pool to Gemini endpoint so first welcome frame streams faster
-                runCatching {
-                    val req = Request.Builder()
-                        .url("https://generativelanguage.googleapis.com/")
-                        .head()
-                        .build()
-                    client.newCall(req).execute().close()
-                }
+            prewarmGeminiConnectionPool()
+        }
+    }
+
+    fun warmUpPreviewConnection(context: Context) {
+        val appCtx = context.applicationContext
+        warmUpTts(appCtx)
+        val key = resolveApiKey(appCtx)
+        if (isValidGeminiKey(key) && isNetworkConnected(appCtx)) {
+            prewarmGeminiConnectionPool()
+        }
+    }
+
+    private fun prewarmGeminiConnectionPool() {
+        playerScope.launch {
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/")
+                    .head()
+                    .build()
+                client.newCall(req).execute().close()
             }
         }
     }
@@ -296,6 +314,7 @@ object VoicePreviewPlayer {
         runCatching { activeTts?.stop() }
         runCatching { activeTts?.shutdown() }
         activeTts = null
+        _previewAudioLevelFlow.value = 0f
         return newSession
     }
 
@@ -396,6 +415,7 @@ object VoicePreviewPlayer {
                     activeTrack = null
                     activeTts = null
                 }
+                _previewAudioLevelFlow.value = 0f
                 mainHandler.post {
                     onAudioLevel(0f)
                     onFinished()
@@ -429,6 +449,7 @@ object VoicePreviewPlayer {
                             var step = 0
                             while (isActive && !isStale()) {
                                 val level = (0.34f + 0.24f * sin(step * 0.65)).toFloat().coerceIn(0.15f, 0.72f)
+                                _previewAudioLevelFlow.value = level
                                 mainHandler.post {
                                     if (!isStale()) onAudioLevel(level)
                                 }
@@ -566,7 +587,10 @@ object VoicePreviewPlayer {
                     AudioPcmUtils.applyTurnStartSoftFadeIn(slice, PREVIEW_SAMPLE_RATE)
                     firstChunk = false
                 }
-                onAudioLevel(AudioPcmUtils.computePcm16BytesLevel(slice))
+                AudioPcmUtils.applySoftSpeakerBoost(slice, gain = 1.12f)
+                val level = AudioPcmUtils.computePcm16BytesLevel(slice)
+                _previewAudioLevelFlow.value = level
+                onAudioLevel(level)
                 track.write(slice, 0, slice.size, AudioTrack.WRITE_BLOCKING)
                 offset += len
             }
@@ -812,16 +836,22 @@ object VoicePreviewPlayer {
                         created.play()
                         val playChunk = chunk.copyOf()
                         AudioPcmUtils.applyTurnStartSoftFadeIn(playChunk, PREVIEW_SAMPLE_RATE)
+                        AudioPcmUtils.applySoftSpeakerBoost(playChunk, gain = 1.12f)
+                        val firstLevel = AudioPcmUtils.computePcm16BytesLevel(playChunk)
+                        _previewAudioLevelFlow.value = firstLevel
                         onStarted()
-                        onAudioLevel(AudioPcmUtils.computePcm16BytesLevel(playChunk))
+                        onAudioLevel(firstLevel)
                         created.write(playChunk, 0, playChunk.size, AudioTrack.WRITE_BLOCKING)
                         anyPlayed = true
                         continue
                     }
                     val active = track ?: break
-                    val level = AudioPcmUtils.computePcm16BytesLevel(chunk)
+                    val playChunk = chunk.copyOf()
+                    AudioPcmUtils.applySoftSpeakerBoost(playChunk, gain = 1.12f)
+                    val level = AudioPcmUtils.computePcm16BytesLevel(playChunk)
+                    _previewAudioLevelFlow.value = level
                     onAudioLevel(level)
-                    active.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
+                    active.write(playChunk, 0, playChunk.size, AudioTrack.WRITE_BLOCKING)
                     anyPlayed = true
                 }
                 if (anyPlayed && !isStale()) {

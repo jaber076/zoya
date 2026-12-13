@@ -47,6 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 enum class ZoyaState {
@@ -146,6 +147,9 @@ class LiveSessionManager(
     private val _activeLiveModel = MutableStateFlow("gemini-live")
     val activeLiveModel: StateFlow<String> = _activeLiveModel.asStateFlow()
 
+    private val _lastConnectLatencyMs = MutableStateFlow<Long?>(null)
+    val lastConnectLatencyMs: StateFlow<Long?> = _lastConnectLatencyMs.asStateFlow()
+
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val brainRepository = ZoyaBrainRepository(appContext)
 
@@ -156,6 +160,7 @@ class LiveSessionManager(
     private val isTurnStreamingFlag = AtomicBoolean(false)
     private val hasSentInitialGreeting = AtomicBoolean(false)
     private val isConnectingFlag = AtomicBoolean(false)
+    private val consecutiveReconnectAttempts = AtomicInteger(0)
 
     @Volatile
     private var destroyed = false
@@ -323,6 +328,7 @@ class LiveSessionManager(
         sessionActiveFlag.set(false)
         micStreamingFlag.set(false)
         hasSentInitialGreeting.set(false)
+        consecutiveReconnectAttempts.set(0)
         _isSessionReady.value = false
         isTurnStreamingFlag.set(false)
         pendingTextQueue.clear()
@@ -399,26 +405,37 @@ class LiveSessionManager(
         val ws = activeWebSocket ?: return
         if (!_isSessionReady.value) return
 
-        val bytesToSend: ByteArray? = synchronized(pcmSendLock) {
+        var directB64: String? = null
+        var batchedBytes: ByteArray? = null
+        synchronized(pcmSendLock) {
             val needed = length * 2
             if (pcmScratch.size < needed) {
                 pcmScratch = ByteArray(needed)
             }
             AudioPcmUtils.shortsToLittleEndianBytes(pcmSamples, length, pcmScratch, 0)
-            pcmBatchBuffer.write(pcmScratch, 0, needed)
-
             val now = System.currentTimeMillis()
-            if (lastPcmFlushAtMs == 0L) {
+            if (pcmBatchBuffer.size() == 0 && needed >= PCM_BATCH_MAX_BYTES) {
+                // Zero-copy fast path for standard 20ms (640-byte) frames: skip ByteArrayOutputStream allocation
                 lastPcmFlushAtMs = now
-            }
-            if (pcmBatchBuffer.size() >= PCM_BATCH_MAX_BYTES || (now - lastPcmFlushAtMs) >= PCM_BATCH_MAX_AGE_MS) {
-                lastPcmFlushAtMs = now
-                pcmBatchBuffer.toByteArray().also { pcmBatchBuffer.reset() }
+                directB64 = Base64.encodeToString(pcmScratch, 0, needed, Base64.NO_WRAP)
             } else {
-                null
+                pcmBatchBuffer.write(pcmScratch, 0, needed)
+                if (lastPcmFlushAtMs == 0L) {
+                    lastPcmFlushAtMs = now
+                }
+                if (pcmBatchBuffer.size() >= PCM_BATCH_MAX_BYTES || (now - lastPcmFlushAtMs) >= PCM_BATCH_MAX_AGE_MS) {
+                    lastPcmFlushAtMs = now
+                    batchedBytes = pcmBatchBuffer.toByteArray().also { pcmBatchBuffer.reset() }
+                }
             }
         }
 
+        val fastB64 = directB64
+        if (fastB64 != null) {
+            sendEncodedPcmBase64OverWebSocket(ws, fastB64)
+            return
+        }
+        val bytesToSend = batchedBytes
         if (bytesToSend != null && bytesToSend.isNotEmpty()) {
             sendPcmBytesOverWebSocket(ws, bytesToSend)
         }
@@ -444,17 +461,11 @@ class LiveSessionManager(
     }
 
     private fun sendPcmBytesOverWebSocket(ws: WebSocket, pcm16Bytes: ByteArray) {
-        val b64 = Base64.encodeToString(pcm16Bytes, Base64.NO_WRAP)
-        val msg = buildJsonObject {
-            putJsonObject("realtimeInput") {
-                putJsonArray("mediaChunks") {
-                    add(buildJsonObject {
-                        put("mimeType", "audio/pcm;rate=16000")
-                        put("data", b64)
-                    })
-                }
-            }
-        }.toString()
+        sendEncodedPcmBase64OverWebSocket(ws, Base64.encodeToString(pcm16Bytes, Base64.NO_WRAP))
+    }
+
+    private fun sendEncodedPcmBase64OverWebSocket(ws: WebSocket, b64: String) {
+        val msg = "{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$b64\"}]}}"
         runCatching { ws.send(msg) }
     }
 
@@ -601,6 +612,7 @@ class LiveSessionManager(
     ): Boolean {
         val handshakeDone = kotlinx.coroutines.CompletableDeferred<Boolean>()
         val setupCompleted = AtomicBoolean(false)
+        val connectStartedAtMs = System.currentTimeMillis()
 
         val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(candidate.versionPath, apiKey)
         val listener = object : WebSocketListener() {
@@ -620,11 +632,15 @@ class LiveSessionManager(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleIncomingMessage(gen, apiKey, candidateIdx, candidate, webSocket, text, setupCompleted, handshakeDone)
+                handleIncomingMessage(
+                    gen, apiKey, candidateIdx, candidate, webSocket, text, setupCompleted, handshakeDone, connectStartedAtMs
+                )
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                handleIncomingMessage(gen, apiKey, candidateIdx, candidate, webSocket, bytes.utf8(), setupCompleted, handshakeDone)
+                handleIncomingMessage(
+                    gen, apiKey, candidateIdx, candidate, webSocket, bytes.utf8(), setupCompleted, handshakeDone, connectStartedAtMs
+                )
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -690,11 +706,17 @@ class LiveSessionManager(
 
     private fun scheduleAutoReconnect(gen: Long, apiKey: String) {
         if (reconnectJob?.isActive == true) return
+        val attempt = consecutiveReconnectAttempts.getAndIncrement()
+        val delayMs = when (attempt) {
+            0 -> 220L
+            1 -> 550L
+            else -> 1100L
+        }
         reconnectJob = scope.launch {
-            delay(450L)
+            delay(delayMs)
             if (!destroyed && sessionGeneration.get() == gen && sessionActiveFlag.get() && !isConnectionWarmAndReady()) {
                 if (isNetworkConnected() && VoicePreviewPlayer.isValidGeminiKey(apiKey)) {
-                    Log.i(TAG, "Auto-reconnecting Gemini Live WebSocket...")
+                    Log.i(TAG, "Auto-reconnecting Gemini Live WebSocket (attempt ${attempt + 1}, ${delayMs}ms)...")
                     openLiveConnection(apiKey, resetGreeting = false)
                 }
             }
@@ -709,7 +731,8 @@ class LiveSessionManager(
         webSocket: WebSocket,
         raw: String,
         setupCompleted: AtomicBoolean,
-        handshakeDone: kotlinx.coroutines.CompletableDeferred<Boolean>
+        handshakeDone: kotlinx.coroutines.CompletableDeferred<Boolean>,
+        connectStartedAtMs: Long
     ) {
         if (destroyed || sessionGeneration.get() != gen) return
 
@@ -717,6 +740,8 @@ class LiveSessionManager(
 
         if (root.containsKey("setupComplete")) {
             setupCompleted.set(true)
+            consecutiveReconnectAttempts.set(0)
+            _lastConnectLatencyMs.value = (System.currentTimeMillis() - connectStartedAtMs).coerceAtLeast(1L)
             persistWorkingCandidateIndex(apiKey, candidateIdx)
             _activeLiveModel.value = candidate.modelName.removePrefix("models/")
             _isSessionReady.value = true
@@ -726,7 +751,7 @@ class LiveSessionManager(
             if (!handshakeDone.isCompleted) {
                 handshakeDone.complete(true)
             }
-            Log.i(TAG, "Gemini Live ready: ${candidate.modelName} (${candidate.versionPath}, compat=${candidate.compatMode})")
+            Log.i(TAG, "Gemini Live ready: ${candidate.modelName} (${candidate.versionPath}, compat=${candidate.compatMode}, ${_lastConnectLatencyMs.value}ms)")
 
             if (pendingTextQueue.isNotEmpty()) {
                 flushPendingTextMessages(webSocket)

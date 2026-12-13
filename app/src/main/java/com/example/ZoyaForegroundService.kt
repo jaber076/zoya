@@ -192,6 +192,12 @@ class ZoyaForegroundService : Service() {
         private val _audioLevelFlow = MutableStateFlow(0f)
         val audioLevelFlow: StateFlow<Float> = _audioLevelFlow.asStateFlow()
 
+        private val _connectLatencyMsFlow = MutableStateFlow<Long?>(null)
+        val connectLatencyMsFlow: StateFlow<Long?> = _connectLatencyMsFlow.asStateFlow()
+
+        private val _activeLiveModelFlow = MutableStateFlow("gemini-live")
+        val activeLiveModelFlow: StateFlow<String> = _activeLiveModelFlow.asStateFlow()
+
         var currentState: ZoyaState = ZoyaState.IDLE
             private set
         var onStateChange: ((ZoyaState) -> Unit)? = null
@@ -443,6 +449,18 @@ class ZoyaForegroundService : Service() {
             scope.launch {
                 liveSessionManager.messages.collect { msgList ->
                     _messages.value = msgList
+                }
+            }
+
+            scope.launch {
+                liveSessionManager.lastConnectLatencyMs.collect { latencyMs ->
+                    _connectLatencyMsFlow.value = latencyMs
+                }
+            }
+
+            scope.launch {
+                liveSessionManager.activeLiveModel.collect { modelId ->
+                    _activeLiveModelFlow.value = modelId
                 }
             }
 
