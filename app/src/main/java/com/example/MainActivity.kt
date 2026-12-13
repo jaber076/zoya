@@ -71,6 +71,9 @@ class MainActivity : ComponentActivity() {
         val integrityStatus = com.example.security.ZoyaIntegrityGuard.verify(applicationContext)
         if (integrityStatus.isTrusted) {
             ZoyaLicenseController.startLaunchVerification(applicationContext)
+            if (!ZoyaOnboardingPrefs.isCompleted(applicationContext)) {
+                com.example.live.VoicePreviewPlayer.warmUpWelcomeAudio(applicationContext)
+            }
         }
 
         setContent {

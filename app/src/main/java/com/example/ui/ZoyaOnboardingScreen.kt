@@ -87,6 +87,7 @@ object ZoyaOnboardingPrefs {
     private const val PREFS_NAME = "ZoyaPrefs"
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed_v4"
     private const val KEY_PENDING_BOSS_WELCOME = "pending_boss_welcome"
+    private const val KEY_WELCOME_VARIANT_INDEX = "zoya_welcome_variant_idx"
 
     fun isCompleted(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -115,6 +116,13 @@ object ZoyaOnboardingPrefs {
         }
         return pending
     }
+
+    fun nextWelcomeVariant(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val current = prefs.getInt(KEY_WELCOME_VARIANT_INDEX, 0).coerceAtLeast(0) % 3
+        prefs.edit().putInt(KEY_WELCOME_VARIANT_INDEX, (current + 1) % 3).apply()
+        return current
+    }
 }
 
 private data class OnboardingVoiceScript(
@@ -130,23 +138,43 @@ private class OnboardingVoiceController(
     var enabled: Boolean = true
 
     fun warmUp() {
-        VoicePreviewPlayer.warmUpTts(context)
+        VoicePreviewPlayer.warmUpWelcomeAudio(context)
+    }
+
+    private fun preferredVoice(): String {
+        val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        return prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
     }
 
     fun speak(cacheKey: String, script: OnboardingVoiceScript) {
         if (!enabled) return
-        val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-        val preferredVoice = prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" } ?: "Aoede"
+        val voice = preferredVoice()
         VoicePreviewPlayer.speakGuideText(
             context = context,
-            cacheKey = "${preferredVoice}_clean_$cacheKey",
+            cacheKey = "${voice}_welcome_v5_$cacheKey",
             spokenText = script.banglish,
-            voiceName = preferredVoice,
+            voiceName = voice,
             bengaliText = script.bengali,
             englishText = script.english,
+            useWelcomeKey = true,
+            cuteWelcomeStyle = true,
             onStarted = { onSpeakingChanged(true) },
             onAudioLevel = {},
             onFinished = { onSpeakingChanged(false) }
+        )
+    }
+
+    fun prefetch(cacheKey: String, script: OnboardingVoiceScript) {
+        val voice = preferredVoice()
+        VoicePreviewPlayer.prefetchGuideText(
+            context = context,
+            cacheKey = "${voice}_welcome_v5_$cacheKey",
+            spokenText = script.banglish,
+            voiceName = voice,
+            bengaliText = script.bengali,
+            englishText = script.english,
+            useWelcomeKey = true,
+            cuteWelcomeStyle = true
         )
     }
 
@@ -156,21 +184,33 @@ private class OnboardingVoiceController(
     }
 }
 
-private fun voiceScriptForStep(step: Int): OnboardingVoiceScript = when (step) {
-    1 -> OnboardingVoiceScript(
-        banglish = "Welcome to Zoya Assistant! Ami Zoya. Prothome free Gemini API key paste koro, ba chaile ekhon skip-o korte paro.",
-        bengali = "জোয়া অ্যাসিস্ট্যান্টে স্বাগতম! আমি জোয়া। প্রথমে ফ্রি জেমিনি এপিআই কি পেস্ট করো, অথবা চাইলে এখন স্কিপ করেও শুরু করতে পারো।",
-        english = "Welcome to Zoya Assistant! I am Zoya. First, paste your free Gemini API key, or you can skip for now."
-    )
+private fun voiceScriptForStep(step: Int, welcomeVariant: Int = 0): OnboardingVoiceScript = when (step) {
+    1 -> when (welcomeVariant % 3) {
+        0 -> OnboardingVoiceScript(
+            banglish = "Hii! Ami Zoya, tomar notun cute AI shongi! Tomar sathe dekha hoye khub bhalo lagche—cholo free API key-ta boshiye eksathe shuru kori!",
+            bengali = "হাই! আমি জোয়া, তোমার নতুন কিউট এআই সঙ্গী! তোমার সাথে দেখা হয়ে খুব ভালো লাগছে—চলো ফ্রি এপিআই কি-টা বসিয়ে একসাথে শুরু করি!",
+            english = "Hii! I'm Zoya, your cute new AI companion! So happy to meet you—let's drop in your free API key and begin together!"
+        )
+        1 -> OnboardingVoiceScript(
+            banglish = "Are hello! Obosheshe tumi eshecho! Ami Zoya—aj theke tomar shob kaj ar golper shathi amii. Chotpot free API key-ta boshiye dao, tarpor eksathe shuru kori!",
+            bengali = "আরে হ্যালো! অবশেষে তুমি এসেছো! আমি জোয়া—আজ থেকে তোমার সব কাজ আর গল্পের সাথী আমিই। চটপট ফ্রি এপিআই কি-টা বসিয়ে দাও, তারপর একসাথে শুরু করি!",
+            english = "Oh hello, you're finally here! I'm Zoya—your buddy for everything starting today. Pop in your free API key real quick and let's start together!"
+        )
+        else -> OnboardingVoiceScript(
+            banglish = "Heyy, welcome! Ami Zoya, tomar smart bondhu! Matro koyek seconde setup-ta sere feli—prothome free Gemini key-ta paste kore dao!",
+            bengali = "হেই, ওয়েলকাম! আমি জোয়া, তোমার স্মার্ট বন্ধু! মাত্র কয়েক সেকেন্ডে সেটআপটা সেরে ফেলি—প্রথমে ফ্রি জেমিনি কি-টা পেস্ট করে দাও!",
+            english = "Heyy, welcome! I'm Zoya, your smart buddy! Let's finish setup in just a few seconds—paste your free Gemini key to start!"
+        )
+    }
     2 -> OnboardingVoiceScript(
-        banglish = "Ebar microphone ar phone access allow koro, jeno ami tomar kotha shune sob kaj korte pari.",
-        bengali = "এবার মাইক্রোফোন আর ফোনের পারমিশন অ্যালাউ করো, যেন আমি তোমার কথা শুনে সব কাজ করতে পারি।",
-        english = "Now allow microphone and phone permissions so I can hear you and help with everything."
+        banglish = "Darun! Ebar shudhu microphone ar phone permission-gulo allow kore dao, taholei ami tomar kotha shune chotpot shob kaj kore dite parbo!",
+        bengali = "দারুণ! এবার শুধু মাইক্রোফোন আর ফোনের পারমিশনগুলো অ্যালাউ করে দাও, তাহলেই আমি তোমার কথা শুনে চটপট সব কাজ করে দিতে পারব!",
+        english = "Awesome! Now just allow microphone and phone permissions so I can hear your voice and help with everything right away!"
     )
     else -> OnboardingVoiceScript(
-        banglish = "Last step! Battery ar Floating Orb on kore Start Zoya tap koro.",
-        bengali = "শেষ ধাপ! ব্যাটারি আনরেস্ট্রিক্টেড আর ফ্লোটিং অর্ব চালু করে স্টার্ট জোয়া ট্যাপ করো।",
-        english = "Final step! Enable battery unrestricted and floating orb, then tap Start Zoya."
+        banglish = "Yay, pray shesh! Battery ar Floating Orb on kore Start Zoya chapo—tarpori amader golpo shuru!",
+        bengali = "ইয়েস, প্রায় শেষ! ব্যাটারি আর ফ্লোটিং অর্ব চালু করে স্টার্ট জোয়া চাপো—তারপরই আমাদের গল্প শুরু!",
+        english = "Yay, almost done! Enable battery unrestricted and the floating orb, then tap Start Zoya—and let's start talking!"
     )
 }
 
@@ -182,6 +222,7 @@ fun ZoyaOnboardingScreen(
     val scope = rememberCoroutineScope()
 
     var currentStep by remember { mutableIntStateOf(1) }
+    var welcomeVariant by remember { mutableIntStateOf(ZoyaOnboardingPrefs.nextWelcomeVariant(context)) }
     var isVoiceEnabled by remember { mutableStateOf(true) }
     var isSpeaking by remember { mutableStateOf(false) }
     var isFinishing by remember { mutableStateOf(false) }
@@ -193,15 +234,29 @@ fun ZoyaOnboardingScreen(
         )
     }
 
+    fun cacheKeyFor(step: Int, variant: Int): String =
+        if (step == 1) "step_1_v$variant" else "step_$step"
+
     DisposableEffect(voiceController) {
         voiceController.warmUp()
         onDispose { voiceController.stop() }
     }
 
+    // Trigger Step 1 welcome IMMEDIATELY on screen entry with zero artificial delay,
+    // and pre-fetch Steps 2 & 3 in background so transitions speak instantaneously.
     LaunchedEffect(currentStep) {
         if (isVoiceEnabled) {
-            delay(if (currentStep == 1) 260L else 140L)
-            voiceController.speak("step_$currentStep", voiceScriptForStep(currentStep))
+            if (currentStep > 1) {
+                delay(30L)
+            }
+            voiceController.speak(
+                cacheKeyFor(currentStep, welcomeVariant),
+                voiceScriptForStep(currentStep, welcomeVariant)
+            )
+        }
+        if (currentStep == 1) {
+            voiceController.prefetch("step_2", voiceScriptForStep(2))
+            voiceController.prefetch("step_3", voiceScriptForStep(3))
         }
     }
 
@@ -278,7 +333,7 @@ fun ZoyaOnboardingScreen(
                 MinimalStepDots(
                     currentStep = currentStep,
                     onSelectStep = { step ->
-                        if (!isFinishing) currentStep = step
+                        if (!isFinishing && step < currentStep) currentStep = step
                     }
                 )
 
@@ -287,13 +342,22 @@ fun ZoyaOnboardingScreen(
                         if (!isVoiceEnabled) {
                             isVoiceEnabled = true
                             voiceController.enabled = true
-                            voiceController.speak("step_$currentStep", voiceScriptForStep(currentStep))
+                            voiceController.speak(
+                                cacheKeyFor(currentStep, welcomeVariant),
+                                voiceScriptForStep(currentStep, welcomeVariant)
+                            )
                         } else if (isSpeaking) {
                             isVoiceEnabled = false
                             voiceController.enabled = false
                             voiceController.stop()
                         } else {
-                            voiceController.speak("step_$currentStep", voiceScriptForStep(currentStep))
+                            if (currentStep == 1) {
+                                welcomeVariant = (welcomeVariant + 1) % 3
+                            }
+                            voiceController.speak(
+                                cacheKeyFor(currentStep, welcomeVariant),
+                                voiceScriptForStep(currentStep, welcomeVariant)
+                            )
                         }
                     },
                     modifier = Modifier
@@ -330,7 +394,13 @@ fun ZoyaOnboardingScreen(
                 onReplay = {
                     isVoiceEnabled = true
                     voiceController.enabled = true
-                    voiceController.speak("step_$currentStep", voiceScriptForStep(currentStep))
+                    if (currentStep == 1) {
+                        welcomeVariant = (welcomeVariant + 1) % 3
+                    }
+                    voiceController.speak(
+                        cacheKeyFor(currentStep, welcomeVariant),
+                        voiceScriptForStep(currentStep, welcomeVariant)
+                    )
                 }
             )
 

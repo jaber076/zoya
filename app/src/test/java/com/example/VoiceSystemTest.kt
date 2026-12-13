@@ -14,6 +14,7 @@ import com.example.live.NoiseFilterProfile
 import com.example.live.SttHttpExecutor
 import com.example.live.SttHttpResponse
 import com.example.live.VoiceConfigManager
+import com.example.live.VoicePreviewPlayer
 import com.example.live.VoiceSttEngine
 import com.example.live.ZoyaLanguage
 import com.example.live.ZoyaPersonality
@@ -22,6 +23,7 @@ import com.example.live.ZoyaVoices
 import com.example.live.ZoyaWakeWordEngine
 import com.example.tools.ContactNameMatcher
 import com.example.tools.ToolExecutionEngine
+import com.example.ui.ZoyaOnboardingPrefs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -515,5 +517,22 @@ class VoiceSystemTest {
         assertTrue(quietNoEmotionPayload.contains("START_OF_SPEECH_SENSITIVITY_HIGH"))
 
         session.destroy()
+    }
+
+    @Test
+    fun `welcome api key validation and cute welcome greeting rotation work cleanly`() {
+        assertFalse(VoicePreviewPlayer.isValidGeminiKey("MY_WELCOME_GEMINI_API_KEY"))
+        assertFalse(VoicePreviewPlayer.isValidGeminiKey("MY_GEMINI_API_KEY"))
+        assertTrue(VoicePreviewPlayer.isValidGeminiKey(testApiKey))
+
+        // Welcome key falls back cleanly to saved user key when WELCOME_GEMINI_API_KEY is unset placeholder
+        val resolvedWelcome = VoicePreviewPlayer.resolveWelcomeApiKey(context)
+        assertTrue(VoicePreviewPlayer.isValidGeminiKey(resolvedWelcome))
+
+        // Welcome greeting rotates smoothly across 3 distinct cute greetings
+        assertEquals(0, ZoyaOnboardingPrefs.nextWelcomeVariant(context))
+        assertEquals(1, ZoyaOnboardingPrefs.nextWelcomeVariant(context))
+        assertEquals(2, ZoyaOnboardingPrefs.nextWelcomeVariant(context))
+        assertEquals(0, ZoyaOnboardingPrefs.nextWelcomeVariant(context))
     }
 }

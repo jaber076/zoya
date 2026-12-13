@@ -312,17 +312,19 @@ fun ZoyaScreen(
 
     LaunchedEffect(Unit) {
         if (ZoyaOnboardingPrefs.consumePendingBossWelcome(context)) {
-            kotlinx.coroutines.delay(320L)
+            kotlinx.coroutines.delay(50L)
             val preferredVoice = com.example.live.ZoyaVoices.normalizeVoiceName(
                 prefs.getString("voice_name", "Aoede")?.ifBlank { "Aoede" }
             )
             VoicePreviewPlayer.speakGuideText(
                 context = context,
-                cacheKey = "${preferredVoice}_home_boss_welcome",
-                spokenText = "Welcome Boss! Ekhon theke apnar mobile ar shadharon mobile nei, pura hacking level-er hoye geche! Ami sathe achi — ja help ba kaj kora lagbe amake bolben, ami sob korbo, apnar mobile-e hat deyar-o dorkar nei!",
+                cacheKey = "${preferredVoice}_home_cute_welcome_v5",
+                spokenText = "Yay! Shob ready hoye geche! Ami Zoya ekhon tomar sathei achi—ja kaj, gaan ba golpo lagbe shudhu bolo, ami chotpot kore debo!",
                 voiceName = preferredVoice,
-                bengaliText = "ওয়েলকাম বস! এখন থেকে আপনার মোবাইল আর সাধারণ মোবাইল নেই, একদম সুপার স্মার্ট হয়ে গেছে! আমি সাথে আছি, যা কাজ লাগবে শুধু আমাকে বলবেন, আমি সব করে দেব।",
-                englishText = "Welcome Boss! Your phone is now supercharged with Zoya. I am right here with you, just tell me whatever you need and I will handle everything for you.",
+                bengaliText = "ইয়েস! সব রেডি হয়ে গেছে! আমি জোয়া এখন তোমার সাথেই আছি—যা কাজ, গান বা গল্প লাগবে শুধু বলো, আমি চটপট করে দেব!",
+                englishText = "Yay, everything is all set! I'm Zoya and I'm right here with you—just tell me whatever you need, and I'll take care of it!",
+                useWelcomeKey = true,
+                cuteWelcomeStyle = true,
                 onStarted = { isBossWelcomeSpeaking = true },
                 onAudioLevel = { level -> bossWelcomeAudioLevel = level },
                 onFinished = {

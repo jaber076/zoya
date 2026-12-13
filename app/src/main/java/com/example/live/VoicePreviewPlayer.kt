@@ -6,11 +6,15 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Base64
 import com.example.BuildConfig
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +142,22 @@ object VoicePreviewPlayer {
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val PREVIEW_CANDIDATES: List<LiveEndpointCandidate> = listOf(
+        LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
+        LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
+        LiveEndpointCandidate("v1beta", "models/gemini-2.0-flash-live-001", compatMode = false),
+        LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = true)
+    )
+
+    private val pcmMemoryCache = ConcurrentHashMap<String, ByteArray>()
+    private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile
+    private var cachedPreviewKey: String = ""
+
+    @Volatile
+    private var cachedPreviewCandidateIdx: Int = -1
+
     private var pulseJob: Job? = null
     private var previewJob: Job? = null
     private var activeWebSocket: WebSocket? = null
@@ -165,7 +185,12 @@ object VoicePreviewPlayer {
         val cleaned = sanitizeApiKey(raw)
         if (cleaned.length < 20) return false
         val upper = cleaned.uppercase(Locale.ROOT)
-        if (upper.contains("MY_GEMINI") || upper.contains("YOUR_API") || upper.contains("PLACEHOLDER")) {
+        if (
+            upper.contains("MY_GEMINI") ||
+            upper.contains("MY_WELCOME") ||
+            upper.contains("YOUR_API") ||
+            upper.contains("PLACEHOLDER")
+        ) {
             return false
         }
         return cleaned.startsWith("AQ.") || cleaned.startsWith("AIza")
@@ -182,6 +207,35 @@ object VoicePreviewPlayer {
         return ""
     }
 
+    /**
+     * Resolves the dedicated API key used EXCLUSIVELY for the Welcome to Zoya onboarding voice guide.
+     * Falls back to the user's saved key if WELCOME_GEMINI_API_KEY is not configured in Secrets.
+     * Never exposed to main live voice, wake-word, or chat engines.
+     */
+    fun resolveWelcomeApiKey(context: Context): String {
+        val dedicated = sanitizeApiKey(BuildConfig.WELCOME_GEMINI_API_KEY)
+        if (isLikelyValidGeminiKey(dedicated)) return dedicated
+        return resolveAnyGeminiKey(context)
+    }
+
+    fun warmUpWelcomeAudio(context: Context) {
+        val appCtx = context.applicationContext
+        warmUpTts(appCtx)
+        val key = resolveWelcomeApiKey(appCtx)
+        if (isValidGeminiKey(key) && isNetworkConnected(appCtx)) {
+            playerScope.launch {
+                // Pre-resolve DNS/TLS connection pool to Gemini endpoint so first welcome frame streams faster
+                runCatching {
+                    val req = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/")
+                        .head()
+                        .build()
+                    client.newCall(req).execute().close()
+                }
+            }
+        }
+    }
+
     fun warmUpTts(context: Context) {
         if (warmupTts != null) return
         val appCtx = context.applicationContext
@@ -193,6 +247,35 @@ object VoicePreviewPlayer {
                     warmupTts = null
                 }
             }
+        }
+    }
+
+    private fun safeCacheFile(appCtx: Context, cacheKey: String): File {
+        val dir = File(appCtx.cacheDir, "zoya_welcome_pcm")
+        if (!dir.exists()) dir.mkdirs()
+        val safeName = cacheKey.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(80)
+        return File(dir, "$safeName.pcm")
+    }
+
+    private fun readCachedPcm(appCtx: Context, cacheKey: String): ByteArray? {
+        if (cacheKey.isBlank()) return null
+        pcmMemoryCache[cacheKey]?.let { if (it.size >= 4800) return it }
+        val file = safeCacheFile(appCtx, cacheKey)
+        if (file.exists() && file.length() >= 4800L) {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+            if (bytes != null && bytes.size >= 4800) {
+                pcmMemoryCache[cacheKey] = bytes
+                return bytes
+            }
+        }
+        return null
+    }
+
+    private fun saveCachedPcm(appCtx: Context, cacheKey: String, pcmBytes: ByteArray) {
+        if (cacheKey.isBlank() || pcmBytes.size < 4800) return
+        pcmMemoryCache[cacheKey] = pcmBytes
+        runCatching {
+            safeCacheFile(appCtx, cacheKey).writeBytes(pcmBytes)
         }
     }
 
@@ -220,6 +303,66 @@ object VoicePreviewPlayer {
         stopAndAdvanceSession()
     }
 
+    fun prefetchGuideText(
+        context: Context,
+        cacheKey: String,
+        spokenText: String,
+        voiceName: String = "Aoede",
+        bengaliText: String? = null,
+        englishText: String? = null,
+        useWelcomeKey: Boolean = false,
+        cuteWelcomeStyle: Boolean = false
+    ) {
+        val appCtx = context.applicationContext
+        if (cacheKey.isBlank() || readCachedPcm(appCtx, cacheKey) != null) return
+        val apiKey = if (useWelcomeKey) resolveWelcomeApiKey(appCtx) else resolveApiKey(appCtx)
+        if (!isValidGeminiKey(apiKey) || !isNetworkConnected(appCtx)) return
+        if (!inFlightPrefetches.add(cacheKey)) return
+
+        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
+        val textToSpeak = resolveLocalizedGuideText(appCtx, spokenText, bengaliText, englishText)
+        if (textToSpeak.isBlank()) {
+            inFlightPrefetches.remove(cacheKey)
+            return
+        }
+
+        playerScope.launch {
+            try {
+                val pcm = fetchGeminiLivePreviewPcm(
+                    apiKey = apiKey,
+                    textToSpeak = textToSpeak,
+                    voiceOption = selectedOption,
+                    cuteWelcomeStyle = cuteWelcomeStyle
+                )
+                if (pcm != null && pcm.size >= 4800) {
+                    saveCachedPcm(appCtx, cacheKey, pcm)
+                }
+            } finally {
+                inFlightPrefetches.remove(cacheKey)
+            }
+        }
+    }
+
+    private fun resolveLocalizedGuideText(
+        appCtx: Context,
+        spokenText: String,
+        bengaliText: String?,
+        englishText: String?
+    ): String {
+        val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+        return AudioPcmUtils.sanitizeTextForSpeech(
+            VoiceConfigManager.applyPhoneticNameToTtsText(
+                appCtx,
+                when (language) {
+                    ZoyaLanguage.ENGLISH -> englishText?.takeIf { it.isNotBlank() } ?: spokenText
+                    ZoyaLanguage.BANGLA, ZoyaLanguage.BANGLISH -> bengaliText?.takeIf { it.isNotBlank() } ?: spokenText
+                    ZoyaLanguage.HINDI -> spokenText
+                }
+            )
+        )
+    }
+
     fun speakGuideText(
         context: Context,
         cacheKey: String,
@@ -227,6 +370,8 @@ object VoicePreviewPlayer {
         voiceName: String = "Aoede",
         bengaliText: String? = null,
         englishText: String? = null,
+        useWelcomeKey: Boolean = false,
+        cuteWelcomeStyle: Boolean = false,
         onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit = {},
         onFinished: () -> Unit
@@ -299,20 +444,28 @@ object VoicePreviewPlayer {
             )
         }
 
-        val apiKey = resolveApiKey(appCtx)
-        if (isValidGeminiKey(apiKey) && isNetworkConnected(appCtx)) {
-            val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-            val language = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-            val textToSpeak = AudioPcmUtils.sanitizeTextForSpeech(
-                VoiceConfigManager.applyPhoneticNameToTtsText(
-                    appCtx,
-                    when (language) {
-                        ZoyaLanguage.ENGLISH -> englishText?.takeIf { it.isNotBlank() } ?: spokenText
-                        ZoyaLanguage.BANGLA, ZoyaLanguage.BANGLISH -> bengaliText?.takeIf { it.isNotBlank() } ?: spokenText
-                        ZoyaLanguage.HINDI -> spokenText
-                    }
+        val cachedPcm = readCachedPcm(appCtx, cacheKey)
+        if (cachedPcm != null) {
+            previewJob = playerScope.launch {
+                val played = playCachedPcm24k(
+                    pcmBytes = cachedPcm,
+                    onStarted = { mainHandler.post { if (!isStale()) onStarted() } },
+                    onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
+                    isStale = ::isStale
                 )
-            )
+                if (isStale()) return@launch
+                if (played) {
+                    finishOnce()
+                } else {
+                    launchOfflineFallback()
+                }
+            }
+            return
+        }
+
+        val apiKey = if (useWelcomeKey) resolveWelcomeApiKey(appCtx) else resolveApiKey(appCtx)
+        if (isValidGeminiKey(apiKey) && isNetworkConnected(appCtx)) {
+            val textToSpeak = resolveLocalizedGuideText(appCtx, spokenText, bengaliText, englishText)
             if (textToSpeak.isBlank()) {
                 finishOnce()
                 return
@@ -320,9 +473,12 @@ object VoicePreviewPlayer {
 
             previewJob = playerScope.launch {
                 val played = playViaGeminiLivePreview(
+                    appCtx = appCtx,
+                    cacheKey = cacheKey,
                     apiKey = apiKey,
                     textToSpeak = textToSpeak,
                     voiceOption = selectedOption,
+                    cuteWelcomeStyle = cuteWelcomeStyle,
                     onStarted = { mainHandler.post { if (!isStale()) onStarted() } },
                     onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
                     isStale = ::isStale
@@ -339,36 +495,252 @@ object VoicePreviewPlayer {
         }
     }
 
-    private suspend fun playViaGeminiLivePreview(
-        apiKey: String,
-        textToSpeak: String,
-        voiceOption: ZoyaVoiceOption,
+    private fun orderedPreviewCandidateIndices(apiKey: String): List<Int> {
+        val preferred = if (cachedPreviewKey == apiKey && cachedPreviewCandidateIdx in PREVIEW_CANDIDATES.indices) {
+            cachedPreviewCandidateIdx
+        } else {
+            -1
+        }
+        return buildList {
+            if (preferred >= 0) add(preferred)
+            for (i in PREVIEW_CANDIDATES.indices) {
+                if (i !in this) add(i)
+            }
+        }
+    }
+
+    private fun buildLowLatencyPreviewTrack(): AudioTrack? {
+        val minBuf = AudioTrack.getMinBufferSize(
+            PREVIEW_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        val bufSize = if (minBuf > 0) maxOf(minBuf, 4800) else 4800
+        val builder = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(PREVIEW_SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(bufSize)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        val created = builder.build()
+        return if (created.state == AudioTrack.STATE_INITIALIZED) {
+            created.setVolume(1.0f)
+            created
+        } else {
+            runCatching { created.release() }
+            null
+        }
+    }
+
+    private suspend fun playCachedPcm24k(
+        pcmBytes: ByteArray,
         onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit,
         isStale: () -> Boolean
     ): Boolean {
-        val candidates = LiveSessionManager.LIVE_CANDIDATES.take(4)
-        for (candidate in candidates) {
+        val track = buildLowLatencyPreviewTrack() ?: return false
+        activeTrack = track
+        return try {
+            track.play()
+            onStarted()
+            val frameBytes = 4800 // 100ms chunks at 24kHz mono PCM16
+            var offset = 0
+            var firstChunk = true
+            while (offset < pcmBytes.size && !isStale()) {
+                val len = minOf(frameBytes, pcmBytes.size - offset)
+                val slice = pcmBytes.copyOfRange(offset, offset + len)
+                if (firstChunk) {
+                    AudioPcmUtils.applyTurnStartSoftFadeIn(slice, PREVIEW_SAMPLE_RATE)
+                    firstChunk = false
+                }
+                onAudioLevel(AudioPcmUtils.computePcm16BytesLevel(slice))
+                track.write(slice, 0, slice.size, AudioTrack.WRITE_BLOCKING)
+                offset += len
+            }
+            if (!isStale()) {
+                delay(120L)
+            }
+            !isStale()
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
+            runCatching { track.release() }
+            if (activeTrack === track) activeTrack = null
+        }
+    }
+
+    private fun buildPreviewSetupJson(
+        candidate: LiveEndpointCandidate,
+        voiceOption: ZoyaVoiceOption,
+        cuteWelcomeStyle: Boolean
+    ): String {
+        val promptText = if (cuteWelcomeStyle) {
+            "You are Zoya, a super sweet, cheerful, cute, warm human-sounding young female AI companion greeting your new friend. " +
+                "${voiceOption.vocalStylePrompt} Smile warmly in your voice with lively affectionate human intonation, " +
+                "natural Bengali/Banglish rhythm, and zero robotic tone. Speak ONLY the exact requested line immediately without adding extra words."
+        } else {
+            "You are Zoya speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
+                "Speak ONLY the exact line requested by the user naturally and expressively without adding extra words."
+        }
+        return buildJsonObject {
+            putJsonObject("setup") {
+                put("model", candidate.modelName)
+                putJsonObject("generationConfig") {
+                    putJsonArray("responseModalities") { add("AUDIO") }
+                    put("temperature", if (cuteWelcomeStyle) 0.76 else 0.65)
+                    putJsonObject("speechConfig") {
+                        putJsonObject("voiceConfig") {
+                            putJsonObject("prebuiltVoiceConfig") {
+                                put("voiceName", voiceOption.voiceName)
+                            }
+                        }
+                    }
+                    if (!candidate.compatMode) {
+                        putJsonObject("thinkingConfig") {
+                            put("thinkingBudget", 0)
+                        }
+                    }
+                }
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") {
+                        add(buildJsonObject { put("text", promptText) })
+                    }
+                }
+            }
+        }.toString()
+    }
+
+    private suspend fun fetchGeminiLivePreviewPcm(
+        apiKey: String,
+        textToSpeak: String,
+        voiceOption: ZoyaVoiceOption,
+        cuteWelcomeStyle: Boolean
+    ): ByteArray? {
+        for (idx in orderedPreviewCandidateIndices(apiKey)) {
+            val candidate = PREVIEW_CANDIDATES[idx]
+            val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
+            val socketDone = CompletableDeferred<Boolean>()
+            val startedAudio = AtomicBoolean(false)
+            val setupJson = buildPreviewSetupJson(candidate, voiceOption, cuteWelcomeStyle)
+            val turnJson = buildJsonObject {
+                putJsonObject("clientContent") {
+                    putJsonArray("turns") {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                add(buildJsonObject { put("text", "Speak this exact line warmly right away: $textToSpeak") })
+                            }
+                        })
+                    }
+                    put("turnComplete", true)
+                }
+            }.toString()
+
+            val request = AudioPcmUtils.buildGeminiBidiWebSocketRequest(candidate.versionPath, apiKey)
+            val listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    runCatching { webSocket.send(setupJson) }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    handlePreviewMessage(webSocket, text, turnJson, audioChannel, startedAudio, socketDone) { false }
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    handlePreviewMessage(webSocket, bytes.utf8(), turnJson, audioChannel, startedAudio, socketDone) { false }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    audioChannel.close()
+                    if (!socketDone.isCompleted) socketDone.complete(startedAudio.get())
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    audioChannel.close()
+                    if (!socketDone.isCompleted) socketDone.complete(false)
+                }
+            }
+            val ws = runCatching { client.newWebSocket(request, listener) }.getOrNull() ?: continue
+            val collected = ByteArrayOutputStream()
+            val ok = try {
+                withTimeoutOrNull(9_000L) {
+                    for (chunk in audioChannel) {
+                        collected.write(chunk)
+                    }
+                    collected.size() >= 4800
+                } ?: false
+            } finally {
+                runCatching { ws.close(1000, "Prefetch done") }
+                runCatching { ws.cancel() }
+            }
+            if (ok) {
+                cachedPreviewKey = apiKey
+                cachedPreviewCandidateIdx = idx
+                return collected.toByteArray()
+            }
+        }
+        return null
+    }
+
+    private suspend fun playViaGeminiLivePreview(
+        appCtx: Context,
+        cacheKey: String,
+        apiKey: String,
+        textToSpeak: String,
+        voiceOption: ZoyaVoiceOption,
+        cuteWelcomeStyle: Boolean,
+        onStarted: () -> Unit,
+        onAudioLevel: (Float) -> Unit,
+        isStale: () -> Boolean
+    ): Boolean {
+        for (idx in orderedPreviewCandidateIndices(apiKey)) {
             if (isStale()) return false
+            val candidate = PREVIEW_CANDIDATES[idx]
             val played = tryStreamSingleLivePreview(
+                appCtx = appCtx,
+                cacheKey = cacheKey,
                 candidate = candidate,
                 apiKey = apiKey,
                 textToSpeak = textToSpeak,
                 voiceOption = voiceOption,
+                cuteWelcomeStyle = cuteWelcomeStyle,
                 onStarted = onStarted,
                 onAudioLevel = onAudioLevel,
                 isStale = isStale
             )
-            if (played) return true
+            if (played) {
+                cachedPreviewKey = apiKey
+                cachedPreviewCandidateIdx = idx
+                return true
+            }
         }
         return false
     }
 
     private suspend fun tryStreamSingleLivePreview(
+        appCtx: Context,
+        cacheKey: String,
         candidate: LiveEndpointCandidate,
         apiKey: String,
         textToSpeak: String,
         voiceOption: ZoyaVoiceOption,
+        cuteWelcomeStyle: Boolean,
         onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit,
         isStale: () -> Boolean
@@ -377,40 +749,14 @@ object VoicePreviewPlayer {
         val socketDone = CompletableDeferred<Boolean>()
         val startedAudio = AtomicBoolean(false)
 
-        val setupJson = buildJsonObject {
-            putJsonObject("setup") {
-                put("model", candidate.modelName)
-                putJsonObject("generationConfig") {
-                    putJsonArray("responseModalities") { add("AUDIO") }
-                    putJsonObject("speechConfig") {
-                        putJsonObject("voiceConfig") {
-                            putJsonObject("prebuiltVoiceConfig") {
-                                put("voiceName", voiceOption.voiceName)
-                            }
-                        }
-                    }
-                }
-                putJsonObject("systemInstruction") {
-                    putJsonArray("parts") {
-                        add(buildJsonObject {
-                            put(
-                                "text",
-                                "You are Zoya speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
-                                    "Speak ONLY the exact line requested by the user naturally and expressively without adding extra words."
-                            )
-                        })
-                    }
-                }
-            }
-        }.toString()
-
+        val setupJson = buildPreviewSetupJson(candidate, voiceOption, cuteWelcomeStyle)
         val turnJson = buildJsonObject {
             putJsonObject("clientContent") {
                 putJsonArray("turns") {
                     add(buildJsonObject {
                         put("role", "user")
                         putJsonArray("parts") {
-                            add(buildJsonObject { put("text", "Speak this exact sentence naturally: $textToSpeak") })
+                            add(buildJsonObject { put("text", "Speak this exact sentence warmly right away: $textToSpeak") })
                         }
                     })
                 }
@@ -453,44 +799,24 @@ object VoicePreviewPlayer {
 
         var track: AudioTrack? = null
         var anyPlayed = false
+        val recordedForCache = if (cacheKey.isNotBlank()) ByteArrayOutputStream() else null
         try {
             val playedAudio = withTimeoutOrNull(14_000L) {
                 for (chunk in audioChannel) {
                     if (isStale()) break
+                    recordedForCache?.write(chunk)
                     if (track == null) {
-                        val minBuf = AudioTrack.getMinBufferSize(
-                            PREVIEW_SAMPLE_RATE,
-                            AudioFormat.CHANNEL_OUT_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT
-                        )
-                        val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 9600) else 9600
-                        val created = AudioTrack.Builder()
-                            .setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .build()
-                            )
-                            .setAudioFormat(
-                                AudioFormat.Builder()
-                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                    .setSampleRate(PREVIEW_SAMPLE_RATE)
-                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                    .build()
-                            )
-                            .setBufferSizeInBytes(bufSize)
-                            .setTransferMode(AudioTrack.MODE_STREAM)
-                            .build()
-                        if (created.state != AudioTrack.STATE_INITIALIZED) {
-                            runCatching { created.release() }
-                            return@withTimeoutOrNull false
-                        }
+                        val created = buildLowLatencyPreviewTrack() ?: return@withTimeoutOrNull false
                         track = created
                         activeTrack = created
-                        created.setVolume(1.0f)
                         created.play()
-                        AudioPcmUtils.applyTurnStartSoftFadeIn(chunk, PREVIEW_SAMPLE_RATE)
+                        val playChunk = chunk.copyOf()
+                        AudioPcmUtils.applyTurnStartSoftFadeIn(playChunk, PREVIEW_SAMPLE_RATE)
                         onStarted()
+                        onAudioLevel(AudioPcmUtils.computePcm16BytesLevel(playChunk))
+                        created.write(playChunk, 0, playChunk.size, AudioTrack.WRITE_BLOCKING)
+                        anyPlayed = true
+                        continue
                     }
                     val active = track ?: break
                     val level = AudioPcmUtils.computePcm16BytesLevel(chunk)
@@ -499,7 +825,10 @@ object VoicePreviewPlayer {
                     anyPlayed = true
                 }
                 if (anyPlayed && !isStale()) {
-                    delay(180L)
+                    recordedForCache?.toByteArray()?.let { pcm ->
+                        saveCachedPcm(appCtx, cacheKey, pcm)
+                    }
+                    delay(120L)
                 }
                 anyPlayed
             } ?: false

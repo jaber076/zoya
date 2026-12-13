@@ -128,7 +128,7 @@ internal fun OnboardingStep1ApiKey(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Free Gemini API key connect koro, ba chaile ekhon skip koreo shuru korte paro.",
+                text = "Shuru korar jonno tomar free Gemini API key ekhane connect koro.",
                 style = MaterialTheme.typography.bodyMedium.copy(
                     color = SilverMuted,
                     lineHeight = 22.sp
@@ -296,32 +296,28 @@ internal fun OnboardingStep1ApiKey(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             CleanPrimaryButton(
-                text = if (apiKeyText.isNotBlank()) "Save & Continue" else "Continue",
+                text = "Save & Continue",
                 onClick = {
                     val cleaned = VoicePreviewPlayer.sanitizeApiKey(apiKeyText)
-                    if (cleaned.isNotEmpty()) {
-                        if (cleaned.length < 15) {
-                            feedbackMessage = "Valid key paste koro, ba khali rekhe skip koro."
-                            isFeedbackError = true
+                    if (cleaned.isEmpty()) {
+                        if (hasBundledOrSavedKey) {
+                            onNextStep()
                             return@CleanPrimaryButton
                         }
-                        prefs.edit().putString("api_key", cleaned).apply()
+                        feedbackMessage = "Shuru korar jonno valid Gemini API key paste koro."
+                        isFeedbackError = true
+                        return@CleanPrimaryButton
                     }
+                    if (!VoicePreviewPlayer.isValidGeminiKey(cleaned)) {
+                        feedbackMessage = "Valid Gemini API key paste koro ('AIza...' ba 'AQ...' diye shuru)."
+                        isFeedbackError = true
+                        return@CleanPrimaryButton
+                    }
+                    prefs.edit().putString("api_key", cleaned).apply()
                     onNextStep()
                 },
                 testTag = "onboarding_save_key_next_button"
             )
-
-            TextButton(
-                onClick = onNextStep,
-                modifier = Modifier.testTag("onboarding_skip_step1_button")
-            ) {
-                Text(
-                    text = if (hasBundledOrSavedKey) "Key ready ache • Skip" else "Skip for now",
-                    color = SilverMuted,
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
         }
     }
 }
@@ -504,15 +500,17 @@ internal fun OnboardingStep2Permissions(
                     onClick = { multiPermLauncher.launch(missingPermissions.toTypedArray()) },
                     testTag = "onboarding_allow_all_button"
                 )
-                TextButton(
-                    onClick = onNextStep,
-                    modifier = Modifier.testTag("onboarding_step2_next_button")
-                ) {
-                    Text(
-                        text = if (micGranted) "Continue to next step →" else "Skip for now",
-                        color = if (micGranted) SkyGlowLight else SilverMuted,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                if (micGranted) {
+                    TextButton(
+                        onClick = onNextStep,
+                        modifier = Modifier.testTag("onboarding_step2_next_button")
+                    ) {
+                        Text(
+                            text = "Continue to next step →",
+                            color = SkyGlowLight,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             } else {
                 CleanPrimaryButton(
