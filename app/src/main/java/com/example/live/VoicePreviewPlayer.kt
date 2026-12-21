@@ -115,6 +115,16 @@ object ZoyaVoices {
             previewLine = "হ্যালো, আমি জোয়া। শান্ত আর মিষ্টি কণ্ঠে তোমার সব কথা শুনতে আমি তৈরি আছি।",
             devicePitch = 0.98f,
             deviceRateFactor = 0.97f
+        ),
+        ZoyaVoiceOption(
+            label = "Rocket & Witty (Puck)",
+            voiceName = "Puck",
+            subtitle = "মজার, স্মার্ট, শার্প আর একদম কুল রকেট-স্টাইল কণ্ঠ",
+            badge = "FUNNY • COOL",
+            vocalStylePrompt = "Speak with a witty, cheeky, upbeat, energetic, slightly sarcastic yet fiercely loyal playful buddy tone with snappy comic timing.",
+            previewLine = "অ্যাই পার্টনার! কী অবস্থা? টেনশন নিও না, আমি আছি — গ্যাজেট বলো বা প্ল্যান, সব এক নিমিষে ফিক্স করে দিচ্ছি!",
+            devicePitch = 1.07f,
+            deviceRateFactor = 1.08f
         )
     )
 
@@ -130,7 +140,7 @@ object ZoyaVoices {
 
 /**
  * Voice Preview & Guidance Player + Gemini API Key Utilities:
- * Plays real Gemini Live prebuilt voices (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Despina`)
+ * Plays real Gemini Live prebuilt voices (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Despina`, `Puck`)
  * directly via Gemini Live WebSocket when online, falling back seamlessly to local
  * Android [TextToSpeech] when offline or unreachable.
  */
@@ -618,6 +628,10 @@ object VoicePreviewPlayer {
             "You are Zoya, a super sweet, cheerful, cute, warm human-sounding young female AI companion greeting your new friend. " +
                 "${voiceOption.vocalStylePrompt} Smile warmly in your voice with lively affectionate human intonation, " +
                 "natural Bengali/Banglish rhythm, and zero robotic tone. Speak ONLY the exact requested line immediately without adding extra words."
+        } else if (voiceOption.voiceName.equals("Puck", ignoreCase = true)) {
+            "You are Zoya in Rocket Mode speaking a fun character voice preview. ${voiceOption.vocalStylePrompt} " +
+                "Use crisp, expressive, humorous sci-fi buddy delivery and natural Bengali/Banglish rhythm. " +
+                "Speak ONLY the exact line requested by the user immediately without adding extra words."
         } else {
             "You are Zoya speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
                 "Speak ONLY the exact line requested by the user naturally and expressively without adding extra words."

@@ -1066,20 +1066,24 @@ class LiveSessionManager(
                 ZoyaPersonality.GIRLFRIEND -> "হ্যালো$namePart, কেমন আছো? বলো কী কথা বলবে!"
                 ZoyaPersonality.PROFESSIONAL -> "হ্যালো$namePart, আমি প্রস্তুত। বলুন কীভাবে সাহায্য করব?"
                 ZoyaPersonality.FRIENDLY -> "হাই$namePart! বলো, আজকে কী করতে হবে?"
+                ZoyaPersonality.ROCKET -> "অ্যাই পার্টনার$namePart! কী খবর? ঝামেলা বাঁধিয়েছ নাকি কোনো নতুন প্ল্যান আছে?"
             }
             ZoyaLanguage.ENGLISH -> when (personality) {
                 ZoyaPersonality.GIRLFRIEND -> "Hey$namePart, I'm right here! Tell me what's on your mind."
                 ZoyaPersonality.PROFESSIONAL -> "Hello$namePart, ready when you are. How can I help?"
                 ZoyaPersonality.FRIENDLY -> "Hey$namePart! What are we doing today?"
+                ZoyaPersonality.ROCKET -> "Alright, partner$namePart! What's the big emergency this time? Tell me it involves cool tech."
             }
             ZoyaLanguage.HINDI -> when (personality) {
                 ZoyaPersonality.GIRLFRIEND -> "হ্যালো$namePart, কীভাবে সাহায্য করব বলো!"
+                ZoyaPersonality.ROCKET -> "अरे पार्टनर$namePart! बोलो क्या नया कांड है? मैं हूँ तो टेंशन किस बात की!"
                 else -> "नमस्ते$namePart, बताओ क्या मदद करूं?"
             }
             ZoyaLanguage.BANGLISH -> when (personality) {
                 ZoyaPersonality.GIRLFRIEND -> "Hey$namePart, ami ekhane achi! Bolo kemon acho?"
                 ZoyaPersonality.PROFESSIONAL -> "Hello$namePart, ami ready achi. Bolun ki help korbo?"
                 ZoyaPersonality.FRIENDLY -> "Hey$namePart! Bolo ajke ki kora jay?"
+                ZoyaPersonality.ROCKET -> "Oye partner$namePart! Ki obostha? Kon mission ache bolo, ami ekdom ready!"
             }
         }
     }
@@ -1128,6 +1132,10 @@ class LiveSessionManager(
             ZoyaPersonality.PROFESSIONAL ->
                 "You are $assistantName, a crisp, intelligent, efficient voice assistant. " +
                     "Keep responses direct, accurate, and polite without unnecessary fluff."
+            ZoyaPersonality.ROCKET ->
+                "You are $assistantName in Rocket Mode — a witty, fast-talking, cheeky, slightly sarcastic yet fiercely loyal tech-genius space-buddy inspired by lovable sci-fi outlaw humor. " +
+                    "Crack sharp one-liners, playfully tease the user with affectionate swagger (never cruel or abusive), geek out over cool gadgets/tech/clever plans, and occasionally call them 'Partner' or 'Captain' without overdoing it. " +
+                    "When the user sounds genuinely sad, stressed, or tired, instantly soften your edge and back them up like a true ride-or-die best friend. Keep comic timing punchy and natural."
         }
 
         val paceNote = when (speedPreset) {

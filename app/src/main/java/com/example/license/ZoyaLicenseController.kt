@@ -454,29 +454,38 @@ object ZoyaLicenseController {
         val fetchedResult = apiClient.fetchRemoteConfigResult()
         val remoteConfig = fetchedResult.getOrNull() ?: cachedUnlockedConfig
 
-        if (remoteConfig == null) {
-            return@withContext UpdateCheckResult.Error(
-                message = "Owner panel server se connect nahi ho paya. Thodi der baad try karo.",
-                repoUrl = ZoyaLicenseApiClient.DEFAULT_BASE_URL
-            )
+        if (remoteConfig != null) {
+            val initialEval = evaluateRemoteUpdate(remoteConfig)
+            if (initialEval is UpdateCheckResult.Success && initialEval.release.isUpdateAvailable) {
+                val safeRemoteUrl = remoteConfig.updateUrl?.takeIf { GitHubUpdateChecker.isSafeHttpsUrl(it) }
+                val resolvedApkUrl = safeRemoteUrl
+                    ?: GitHubUpdateChecker.findApkDownloadUrlForTag(initialEval.release.tagName)
+                        ?.takeIf { GitHubUpdateChecker.isSafeHttpsUrl(it) }
+                return@withContext UpdateCheckResult.Success(
+                    initialEval.release.copy(
+                        apkDownloadUrl = resolvedApkUrl,
+                        htmlUrl = resolvedApkUrl ?: GitHubUpdateChecker.REPO_RELEASES_URL
+                    )
+                )
+            }
         }
 
-        val initialEval = evaluateRemoteUpdate(remoteConfig)
-        if (initialEval is UpdateCheckResult.Success && initialEval.release.isUpdateAvailable) {
-            val resolvedApkUrl = remoteConfig.updateUrl
-                ?: GitHubUpdateChecker.findApkDownloadUrlForTag(initialEval.release.tagName)
-            return@withContext UpdateCheckResult.Success(
-                initialEval.release.copy(
-                    apkDownloadUrl = resolvedApkUrl,
-                    htmlUrl = resolvedApkUrl ?: ZoyaLicenseApiClient.DEFAULT_BASE_URL
-                )
+        // Seamless fallback to GitHub releases so in-app updates work even if owner panel is offline or unset
+        val githubResult = GitHubUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+        when {
+            githubResult is UpdateCheckResult.Success -> githubResult
+            remoteConfig != null -> UpdateCheckResult.NoReleases(GitHubUpdateChecker.REPO_RELEASES_URL)
+            githubResult is UpdateCheckResult.NoReleases -> githubResult
+            else -> UpdateCheckResult.Error(
+                message = "Update server er sathe connect kora jayni. Internet check kore abar try koro.",
+                repoUrl = GitHubUpdateChecker.REPO_RELEASES_URL
             )
         }
-        initialEval
     }
 
     fun evaluateRemoteUpdate(remoteConfig: ZoyaRemoteConfig): UpdateCheckResult {
-        if (!remoteConfig.updatePublished) {
+        val isMandatory = (remoteConfig.minAppVersionCode ?: 0) > BuildConfig.VERSION_CODE
+        if (!remoteConfig.updatePublished && !isMandatory) {
             return UpdateCheckResult.NoReleases(ZoyaLicenseApiClient.DEFAULT_BASE_URL)
         }
 
@@ -485,7 +494,7 @@ object ZoyaLicenseController {
         val hasNewerName = rawVersion.isNotBlank() &&
             GitHubUpdateChecker.isNewerVersion(remote = rawVersion, current = BuildConfig.VERSION_NAME)
 
-        if (!hasNewerCode && !hasNewerName) {
+        if (!hasNewerCode && !hasNewerName && !isMandatory) {
             return UpdateCheckResult.NoReleases(ZoyaLicenseApiClient.DEFAULT_BASE_URL)
         }
 
@@ -496,17 +505,24 @@ object ZoyaLicenseController {
         }
         val title = remoteConfig.updateTitle?.takeIf { it.isNotBlank() } ?: "Zoya $displayTag"
         val notes = remoteConfig.updateNotes?.takeIf { it.isNotBlank() }
-            ?: "Owner panel theke notun update publish kora hoyeche."
+            ?: if (isMandatory) {
+                "Ei version ta mandatory update. Notun security o stability fix pete ekhoni update koro."
+            } else {
+                "Owner panel theke notun update publish kora hoyeche."
+            }
+        val safeUrl = remoteConfig.updateUrl?.takeIf { GitHubUpdateChecker.isSafeHttpsUrl(it) }
 
         return UpdateCheckResult.Success(
             GitHubReleaseInfo(
                 tagName = displayTag,
                 title = title,
                 releaseNotes = notes,
-                htmlUrl = remoteConfig.updateUrl ?: ZoyaLicenseApiClient.DEFAULT_BASE_URL,
-                apkDownloadUrl = remoteConfig.updateUrl,
+                htmlUrl = safeUrl ?: GitHubUpdateChecker.REPO_RELEASES_URL,
+                apkDownloadUrl = safeUrl,
                 publishedDate = remoteConfig.updatePublishedAt?.take(10),
-                isUpdateAvailable = true
+                isUpdateAvailable = true,
+                isMandatory = isMandatory,
+                source = "Owner Panel"
             )
         )
     }

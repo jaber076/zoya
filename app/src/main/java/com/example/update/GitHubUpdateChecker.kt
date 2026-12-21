@@ -8,6 +8,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.example.BuildConfig
+import java.net.InetAddress
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -19,7 +22,10 @@ data class GitHubReleaseInfo(
     val htmlUrl: String,
     val apkDownloadUrl: String?,
     val publishedDate: String?,
-    val isUpdateAvailable: Boolean
+    val isUpdateAvailable: Boolean,
+    val isMandatory: Boolean = false,
+    val apkSizeBytes: Long? = null,
+    val source: String = "GitHub"
 )
 
 sealed class UpdateCheckResult {
@@ -48,7 +54,49 @@ object GitHubUpdateChecker {
     private const val TAGS_ATOM_URL = "$GITHUB_BASE/$REPO_OWNER/$REPO_NAME/tags.atom"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     private const val TAGS_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/tags?per_page=1"
-    private const val USER_AGENT = "Zoya-Assistant-Android/1.4"
+    private val USER_AGENT = "Zoya-Assistant-Android/${BuildConfig.VERSION_NAME}"
+
+    fun isSafeHttpsUrl(rawUrl: String?): Boolean {
+        val candidate = rawUrl?.trim().orEmpty()
+        if (candidate.isBlank() || !candidate.startsWith("https://", ignoreCase = true)) {
+            return false
+        }
+        return try {
+            val uri = URI(candidate)
+            if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+            val host = uri.host?.lowercase()?.trim().orEmpty()
+            if (host.isBlank()) return false
+            if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+                return false
+            }
+            if (host == "127.0.0.1" || host == "0.0.0.0" || host == "::1" || host == "[::1]" || host == "169.254.169.254") {
+                return false
+            }
+            if (isPrivateOrLoopbackLiteral(host)) {
+                return false
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isPrivateOrLoopbackLiteral(host: String): Boolean {
+        val bare = host.removePrefix("[").removeSuffix("]")
+        val looksNumericIpv4 = bare.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}$"""))
+        val looksIpv6 = bare.contains(":")
+        if (!looksNumericIpv4 && !looksIpv6) return false
+        return try {
+            val addr = InetAddress.getByName(bare)
+            addr.isAnyLocalAddress ||
+                addr.isLoopbackAddress ||
+                addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress ||
+                addr.isMulticastAddress
+        } catch (_: Exception) {
+            true
+        }
+    }
 
     @Volatile
     private var apiRateLimitedUntilMs: Long = 0L
@@ -177,14 +225,22 @@ object GitHubUpdateChecker {
         val htmlUrl = obj["html_url"]?.jsonPrimitive?.content.orEmpty().ifBlank { REPO_RELEASES_URL }
         val publishedAt = obj["published_at"]?.jsonPrimitive?.content?.take(10)
 
-        val apkAssetUrl = obj["assets"]?.jsonArray
+        val apkAssetObj = obj["assets"]?.jsonArray
             ?.mapNotNull { it.jsonObject }
             ?.firstOrNull { asset ->
                 asset["name"]?.jsonPrimitive?.content?.endsWith(".apk", ignoreCase = true) == true
             }
+        val apkAssetUrl = apkAssetObj
             ?.get("browser_download_url")
             ?.jsonPrimitive
             ?.content
+            ?.takeIf { isSafeHttpsUrl(it) }
+        val apkAssetSize = apkAssetObj
+            ?.get("size")
+            ?.jsonPrimitive
+            ?.content
+            ?.toLongOrNull()
+            ?.takeIf { it > 0L }
 
         val updateAvailable = isNewerVersion(remote = tag, current = currentVersion)
         return UpdateCheckResult.Success(
@@ -192,10 +248,13 @@ object GitHubUpdateChecker {
                 tagName = tag,
                 title = title,
                 releaseNotes = notes,
-                htmlUrl = htmlUrl,
+                htmlUrl = htmlUrl.takeIf { isSafeHttpsUrl(it) } ?: REPO_RELEASES_URL,
                 apkDownloadUrl = apkAssetUrl,
                 publishedDate = publishedAt,
-                isUpdateAvailable = updateAvailable
+                isUpdateAvailable = updateAvailable,
+                isMandatory = false,
+                apkSizeBytes = apkAssetSize,
+                source = "GitHub Release"
             )
         )
     }

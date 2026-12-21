@@ -25,6 +25,12 @@ enum class ZoyaPersonality(
         label = "Professional",
         callName = "Boss",
         description = "Fast, crisp & clear, no extra emotion"
+    ),
+    ROCKET(
+        key = "Rocket",
+        label = "Rocket",
+        callName = "Partner",
+        description = "Witty, sarcastic, tech-genius & hilariously cool"
     );
 
     companion object {
@@ -149,6 +155,19 @@ object EmotionalContextHandler {
         if (personality == ZoyaPersonality.PROFESSIONAL) {
             return "[Mode=PROFESSIONAL; Language=${language.label}; Reply naturally, crisply, and directly.]\n$userText"
         }
+        if (personality == ZoyaPersonality.ROCKET) {
+            val rocketMoodNote = when (detectedTone) {
+                EmotionalTone.SAD, EmotionalTone.STRESSED, EmotionalTone.TIRED ->
+                    "User mood=${detectedTone.name}; Drop the heavy sarcasm and show your fiercely loyal, reassuring side with a tiny light chuckle to cheer them up."
+                EmotionalTone.HAPPY ->
+                    "User mood=HAPPY; Celebrate loudly with witty swagger, clever jokes, and hyped buddy energy!"
+                EmotionalTone.GRATEFUL ->
+                    "User mood=GRATEFUL; Act playfully humble/smug for a second, then stay warmly loyal."
+                EmotionalTone.NEUTRAL ->
+                    "Keep it snappy, witty, cheeky, and hilariously clever like a tiny tech-genius space buddy."
+            }
+            return "[Mode=ROCKET; Language=${language.label}; $rocketMoodNote Do NOT repeat the user's name in every reply.]\n$userText"
+        }
         if (detectedTone == EmotionalTone.NEUTRAL) {
             return "[Mode=${personality.label}; Language=${language.label}; Talk naturally like a real human—do NOT repeat the user's name in every reply.]\n$userText"
         }
@@ -182,6 +201,14 @@ object EmotionalContextHandler {
                 EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.05f, pitch = 1.03f)
                 EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.01f, pitch = 1.02f)
                 EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.01f, pitch = 1.01f)
+            }
+            ZoyaPersonality.ROCKET -> when (tone) {
+                EmotionalTone.SAD -> VoiceProsodyProfile(speechRate = 0.98f, pitch = 1.01f)
+                EmotionalTone.TIRED -> VoiceProsodyProfile(speechRate = 0.96f, pitch = 1.00f)
+                EmotionalTone.STRESSED -> VoiceProsodyProfile(speechRate = 1.01f, pitch = 1.02f)
+                EmotionalTone.HAPPY -> VoiceProsodyProfile(speechRate = 1.13f, pitch = 1.09f)
+                EmotionalTone.GRATEFUL -> VoiceProsodyProfile(speechRate = 1.07f, pitch = 1.05f)
+                EmotionalTone.NEUTRAL -> VoiceProsodyProfile(speechRate = 1.10f, pitch = 1.06f)
             }
         }
     }

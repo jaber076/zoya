@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -104,12 +105,14 @@ import com.example.live.NoiseFilterProfile
 import com.example.live.TtsSpeedPreset
 import com.example.live.VoiceConfigManager
 import com.example.live.VoicePreviewPlayer
+import com.example.live.ZoyaPersonality
 import com.example.live.ZoyaState
 import com.example.live.ZoyaVoiceOption
 import com.example.live.ZoyaVoices
 import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CardBottomShade
 import com.example.ui.theme.CardTopHighlight
+import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.DockSurface
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.ObsidianDeep
@@ -132,6 +135,7 @@ private fun voiceAccentColor(voiceName: String): Color = when (voiceName.lowerca
     "leda" -> RoseSilk
     "zephyr" -> AmberWarm
     "despina" -> EmeraldGlow
+    "puck" -> CrimsonSoft
     else -> SkyGlowLight
 }
 
@@ -141,6 +145,7 @@ private fun voiceEmblemIcon(voiceName: String): ImageVector = when (voiceName.lo
     "leda" -> Icons.Rounded.Favorite
     "zephyr" -> Icons.Rounded.Bolt
     "despina" -> Icons.AutoMirrored.Rounded.VolumeUp
+    "puck" -> Icons.Rounded.RocketLaunch
     else -> Icons.Rounded.GraphicEq
 }
 
@@ -218,11 +223,17 @@ fun VoiceEngineScreen(
 
     fun selectVoice(voice: ZoyaVoiceOption) {
         selectedVoice = voice.voiceName
-        prefs.edit()
+        val editor = prefs.edit()
             .putString("voice_name", voice.voiceName)
             .putString("selected_voice", voice.voiceName)
-            .apply()
-        applyLiveVoiceUpdate("${voice.voiceName} কণ্ঠ সেভ ও লাইভ আপডেট হয়েছে")
+        if (voice.voiceName.equals("Puck", ignoreCase = true)) {
+            editor.putString("personality_mode", ZoyaPersonality.ROCKET.key)
+            editor.apply()
+            applyLiveVoiceUpdate("Rocket Mode Active! (Puck কণ্ঠ সেভ হয়েছে)")
+        } else {
+            editor.apply()
+            applyLiveVoiceUpdate("${voice.voiceName} কণ্ঠ সেভ ও লাইভ আপডেট হয়েছে")
+        }
     }
 
     fun toggleVoicePreview(voice: ZoyaVoiceOption) {

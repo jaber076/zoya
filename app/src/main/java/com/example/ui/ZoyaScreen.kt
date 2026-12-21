@@ -199,7 +199,9 @@ import com.example.features.ZoyaRomanticFeaturesManager
 import com.example.overlay.ZoyaChargingAnimationManager
 import com.example.overlay.ZoyaOverlayManager
 import com.example.screenshare.ZoyaScreenShareManager
+import com.example.update.InAppDownloadState
 import com.example.update.UpdateCheckResult
+import com.example.update.ZoyaInAppUpdateManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.ui.theme.AmberWarm
@@ -283,8 +285,13 @@ fun ZoyaScreen(
     var permissionsSummary by remember { mutableStateOf(countGrantedPermissions(context)) }
     var activeSubScreen by remember { mutableStateOf(ZoyaSubScreen.NONE) }
     var pendingSettingsDetailPage by remember { mutableStateOf(SettingsDetailPage.HUB) }
-    var updateResult by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
-    var availableUpdateTag by remember { mutableStateOf<String?>(null) }
+    val updateResult by ZoyaInAppUpdateManager.checkResultFlow.collectAsStateWithLifecycle()
+    val updateDownloadState by ZoyaInAppUpdateManager.downloadStateFlow.collectAsStateWithLifecycle()
+    val updateLastCheckedMs by ZoyaInAppUpdateManager.lastCheckedAtMsFlow.collectAsStateWithLifecycle()
+    val updateAutoCheckEnabled by ZoyaInAppUpdateManager.autoCheckEnabledFlow.collectAsStateWithLifecycle()
+    var bannerDismissedForSession by remember { mutableStateOf(false) }
+    val availableRelease = (updateResult as? UpdateCheckResult.Success)?.release?.takeIf { it.isUpdateAvailable }
+    val availableUpdateTag = availableRelease?.tagName
     val coroutineScope = rememberCoroutineScope()
     var currentTab by remember { mutableStateOf(ZoyaTab.HOME) }
     val zoyaState by ZoyaForegroundService.stateFlow.collectAsState()
@@ -413,22 +420,27 @@ fun ZoyaScreen(
     fun triggerUpdateCheck(autoShowOnlyIfAvailable: Boolean = false) {
         if (!autoShowOnlyIfAvailable) {
             showUpdateDialog = true
-            updateResult = UpdateCheckResult.Loading
         }
-        coroutineScope.launch {
-            val res = ZoyaLicenseController.checkPublishedUpdate(context)
-            updateResult = res
-            if (res is UpdateCheckResult.Success && res.release.isUpdateAvailable) {
-                availableUpdateTag = res.release.tagName
-                showUpdateDialog = true
-            } else {
-                availableUpdateTag = null
+        ZoyaInAppUpdateManager.checkForUpdates(
+            context = context,
+            manual = !autoShowOnlyIfAvailable,
+            onResult = { res ->
+                if (res is UpdateCheckResult.Success && res.release.isUpdateAvailable) {
+                    val skipped = !res.release.isMandatory &&
+                        ZoyaInAppUpdateManager.isVersionSkipped(context, res.release.tagName)
+                    if (res.release.isMandatory || (!skipped && !autoShowOnlyIfAvailable)) {
+                        showUpdateDialog = true
+                    } else if (!skipped && autoShowOnlyIfAvailable) {
+                        bannerDismissedForSession = false
+                    }
+                }
             }
-        }
+        )
     }
 
     LaunchedEffect(
         fullLicenseState?.remoteConfig?.updatePublished,
+        fullLicenseState?.remoteConfig?.minAppVersionCode,
         fullLicenseState?.remoteConfig?.latestAppVersion,
         fullLicenseState?.remoteConfig?.latestAppVersionCode,
         fullLicenseState?.remoteConfig?.updateNotes,
@@ -436,22 +448,20 @@ fun ZoyaScreen(
     ) {
         val rc = fullLicenseState?.remoteConfig
         if (rc != null) {
-            val evaluated = ZoyaLicenseController.evaluateRemoteUpdate(rc)
+            val evaluated = ZoyaInAppUpdateManager.applyRemoteConfigUpdate(context, rc)
             if (evaluated is UpdateCheckResult.Success && evaluated.release.isUpdateAvailable) {
+                if (evaluated.release.isMandatory) {
+                    showUpdateDialog = true
+                }
                 if (rc.updateUrl.isNullOrBlank()) {
                     triggerUpdateCheck(autoShowOnlyIfAvailable = true)
-                } else {
-                    updateResult = evaluated
-                    availableUpdateTag = evaluated.release.tagName
                 }
-            } else if (updateResult !is UpdateCheckResult.Loading) {
-                availableUpdateTag = null
-                updateResult = evaluated
             }
         }
     }
 
     LaunchedEffect(Unit) {
+        ZoyaInAppUpdateManager.ensureInitialized(context)
         kotlinx.coroutines.delay(500L)
         triggerUpdateCheck(autoShowOnlyIfAvailable = true)
     }
@@ -932,6 +942,24 @@ fun ZoyaScreen(
                     }
                 }
 
+                val activeUpdateRelease = availableRelease
+                val showBanner = activeUpdateRelease != null &&
+                    !showUpdateDialog &&
+                    (activeUpdateRelease.isMandatory ||
+                        (!bannerDismissedForSession && !ZoyaInAppUpdateManager.isVersionSkipped(context, activeUpdateRelease.tagName)))
+                AnimatedVisibility(visible = showBanner && activeUpdateRelease != null) {
+                    activeUpdateRelease?.let { rel ->
+                        InAppUpdateBanner(
+                            versionTag = rel.tagName,
+                            isMandatory = rel.isMandatory,
+                            downloadState = updateDownloadState,
+                            onOpenUpdate = { showUpdateDialog = true },
+                            onDismiss = { bannerDismissedForSession = true },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 // Main Content Area above the Floating Dock
                 Box(
                     modifier = Modifier
@@ -1356,13 +1384,35 @@ fun ZoyaScreen(
     if (showUpdateDialog) {
         AppUpdateCardDialog(
             result = updateResult,
-            onCheckNow = { triggerUpdateCheck() },
-            onOpenUrl = { url ->
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+            downloadState = updateDownloadState,
+            lastCheckedAtMs = updateLastCheckedMs,
+            autoCheckEnabled = updateAutoCheckEnabled,
+            onToggleAutoCheck = { enabled ->
+                ZoyaInAppUpdateManager.setAutoCheckEnabled(context, enabled)
             },
-            onDismiss = { showUpdateDialog = false }
+            onCheckNow = { triggerUpdateCheck(autoShowOnlyIfAvailable = false) },
+            onStartDownload = { rel ->
+                ZoyaInAppUpdateManager.startInAppDownload(context, rel)
+            },
+            onCancelDownload = {
+                ZoyaInAppUpdateManager.cancelActiveDownload(context)
+            },
+            onOpenDownloads = {
+                ZoyaInAppUpdateManager.openDownloadsApp(context)
+            },
+            onOpenUrl = { url ->
+                ZoyaInAppUpdateManager.openSafeExternalUrl(context, url)
+            },
+            onSkipVersion = { tag ->
+                ZoyaInAppUpdateManager.skipVersion(context, tag)
+                bannerDismissedForSession = true
+                showUpdateDialog = false
+            },
+            onDismiss = {
+                if (availableRelease?.isMandatory != true) {
+                    showUpdateDialog = false
+                }
+            }
         )
     }
 
