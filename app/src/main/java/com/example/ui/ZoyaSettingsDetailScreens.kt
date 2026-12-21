@@ -208,9 +208,18 @@ internal fun ZoyaSettingsDetailPageHost(
                                         selected = selectedPersonality == personality,
                                         onClick = {
                                             selectedPersonality = personality
-                                            prefs.edit().putString("personality_mode", personality.key).apply()
+                                            val editor = prefs.edit().putString("personality_mode", personality.key)
+                                            if (personality == ZoyaPersonality.ROCKET) {
+                                                editor.putString("voice_name", "Fenrir")
+                                                editor.putString("selected_voice", "Fenrir")
+                                            } else if (prefs.getString("voice_name", null).equals("Fenrir", ignoreCase = true)) {
+                                                editor.putString("voice_name", "Aoede")
+                                                editor.putString("selected_voice", "Aoede")
+                                            }
+                                            editor.apply()
                                             ZoyaForegroundService.activeService?.refreshSession()
-                                            Toast.makeText(context, "Zoya (${personality.label}) active!", Toast.LENGTH_SHORT).show()
+                                            val toastName = if (personality == ZoyaPersonality.ROCKET) "Rocket Male" else "Zoya (${personality.label})"
+                                            Toast.makeText(context, "$toastName active!", Toast.LENGTH_SHORT).show()
                                         }
                                     )
                                 }

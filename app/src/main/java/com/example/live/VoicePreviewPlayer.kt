@@ -61,7 +61,8 @@ data class ZoyaVoiceOption(
     val vocalStylePrompt: String,
     val previewLine: String,
     val devicePitch: Float = 1.04f,
-    val deviceRateFactor: Float = 1.00f
+    val deviceRateFactor: Float = 1.00f,
+    val isMaleVoice: Boolean = false
 )
 
 object ZoyaVoices {
@@ -117,19 +118,23 @@ object ZoyaVoices {
             deviceRateFactor = 0.97f
         ),
         ZoyaVoiceOption(
-            label = "Rocket & Witty (Puck)",
-            voiceName = "Puck",
-            subtitle = "মজার, স্মার্ট, শার্প আর একদম কুল রকেট-স্টাইল কণ্ঠ",
-            badge = "FUNNY • COOL",
-            vocalStylePrompt = "Speak with a witty, cheeky, upbeat, energetic, slightly sarcastic yet fiercely loyal playful buddy tone with snappy comic timing.",
-            previewLine = "অ্যাই পার্টনার! কী অবস্থা? টেনশন নিও না, আমি আছি — গ্যাজেট বলো বা প্ল্যান, সব এক নিমিষে ফিক্স করে দিচ্ছি!",
-            devicePitch = 1.07f,
-            deviceRateFactor = 1.08f
+            label = "Rocket Male • Osthir (Fenrir)",
+            voiceName = "Fenrir",
+            subtitle = "রকেট-স্টাইল রাফ-টাফ ছেলে কণ্ঠ, অস্থির রোস্ট আর তীক্ষ্ণ হিউমার",
+            badge = "MALE • SAVAGE",
+            vocalStylePrompt = "Speak in a bold, gritty, fast-talking, slightly raspy MALE voice with savage comedic swagger, street-smart attitude, and snappy Rocket-style banter.",
+            previewLine = "অ্যাই বলদ! কী ঝামেলা বাঁধাইছোস? টেনশন নিস না, তোর এই গ্যাজেট-গুরু রকেট আছে — একদম অস্থির লেভেলের সমাধান দিচ্ছি!",
+            devicePitch = 0.86f,
+            deviceRateFactor = 1.09f,
+            isMaleVoice = true
         )
     )
 
     fun findByVoiceName(voiceName: String?): ZoyaVoiceOption {
         val cleaned = voiceName?.trim().orEmpty()
+        if (cleaned.equals("Puck", ignoreCase = true)) {
+            return all.firstOrNull { it.voiceName.equals("Fenrir", ignoreCase = true) } ?: all.first()
+        }
         return all.firstOrNull { it.voiceName.equals(cleaned, ignoreCase = true) } ?: all.first()
     }
 
@@ -140,7 +145,7 @@ object ZoyaVoices {
 
 /**
  * Voice Preview & Guidance Player + Gemini API Key Utilities:
- * Plays real Gemini Live prebuilt voices (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Despina`, `Puck`)
+ * Plays real Gemini Live prebuilt voices (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Despina`, `Fenrir`)
  * directly via Gemini Live WebSocket when online, falling back seamlessly to local
  * Android [TextToSpeech] when offline or unreachable.
  */
@@ -628,9 +633,9 @@ object VoicePreviewPlayer {
             "You are Zoya, a super sweet, cheerful, cute, warm human-sounding young female AI companion greeting your new friend. " +
                 "${voiceOption.vocalStylePrompt} Smile warmly in your voice with lively affectionate human intonation, " +
                 "natural Bengali/Banglish rhythm, and zero robotic tone. Speak ONLY the exact requested line immediately without adding extra words."
-        } else if (voiceOption.voiceName.equals("Puck", ignoreCase = true)) {
-            "You are Zoya in Rocket Mode speaking a fun character voice preview. ${voiceOption.vocalStylePrompt} " +
-                "Use crisp, expressive, humorous sci-fi buddy delivery and natural Bengali/Banglish rhythm. " +
+        } else if (voiceOption.isMaleVoice || voiceOption.voiceName.equals("Fenrir", ignoreCase = true)) {
+            "You are Rocket, a bold, gritty, fast-talking MALE sci-fi tech-genius buddy speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
+                "Deliver the line in a confident masculine voice with punchy, humorous Bengali/Banglish street-buddy timing and zero robotic stiffness. " +
                 "Speak ONLY the exact line requested by the user immediately without adding extra words."
         } else {
             "You are Zoya speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
@@ -958,12 +963,21 @@ object VoicePreviewPlayer {
             return
         }
         val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
-        val voiceName = ZoyaVoices.normalizeVoiceName(
+        val voiceOption = ZoyaVoices.findByVoiceName(
             prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
                 ?: prefs.getString("selected_voice", "Aoede")
         )
-        val banglaLine = "হ্যালো $target! আমি জোয়া, তোমার সাথে কথা বলতে পেরে খুব ভালো লাগছে!"
-        val englishLine = "Hello $target! I am Zoya, nice talking to you!"
+        val voiceName = voiceOption.voiceName
+        val banglaLine = if (voiceOption.isMaleVoice) {
+            "অ্যাই $target! আমি রকেট, বল কী ঝামেলা বাঁধিয়েছিস আজকে?"
+        } else {
+            "হ্যালো $target! আমি জোয়া, তোমার সাথে কথা বলতে পেরে খুব ভালো লাগছে!"
+        }
+        val englishLine = if (voiceOption.isMaleVoice) {
+            "Yo $target! I'm Rocket — yeah, the smart guy around here. What's the plan?"
+        } else {
+            "Hello $target! I am Zoya, nice talking to you!"
+        }
         speakGuideText(
             context = context,
             cacheKey = "name_test_local_${voiceName}_$target",
@@ -986,14 +1000,19 @@ object VoicePreviewPlayer {
         val option = ZoyaVoices.findByVoiceName(voiceName)
         val spokenUser = VoiceConfigManager.getSpokenUserName(context)
         val previewBangla = if (spokenUser.isNotEmpty()) {
-            "হাই $spokenUser! ${option.previewLine}"
+            if (option.isMaleVoice) "অ্যাই $spokenUser! ${option.previewLine}" else "হাই $spokenUser! ${option.previewLine}"
         } else {
             option.previewLine
         }
-        val previewEnglish = if (spokenUser.isNotEmpty()) {
-            "Hi $spokenUser! I am Zoya speaking with the ${option.voiceName} voice preset."
-        } else {
-            "Hi! I am Zoya speaking with the ${option.voiceName} voice preset."
+        val previewEnglish = when {
+            option.isMaleVoice && spokenUser.isNotEmpty() ->
+                "Yo $spokenUser! I'm Rocket — yeah, the smart guy around here. Try not to break anything while testing my voice."
+            option.isMaleVoice ->
+                "Yo! I'm Rocket — yeah, the smart guy around here. Try not to break anything while testing my voice."
+            spokenUser.isNotEmpty() ->
+                "Hi $spokenUser! I am Zoya speaking with the ${option.voiceName} voice preset."
+            else ->
+                "Hi! I am Zoya speaking with the ${option.voiceName} voice preset."
         }
         speakGuideText(
             context = context,

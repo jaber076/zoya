@@ -30,7 +30,7 @@ enum class ZoyaPersonality(
         key = "Rocket",
         label = "Rocket",
         callName = "Partner",
-        description = "Witty, sarcastic, tech-genius & hilariously cool"
+        description = "Male voice, osthir roast & savage buddy"
     );
 
     companion object {
@@ -158,15 +158,15 @@ object EmotionalContextHandler {
         if (personality == ZoyaPersonality.ROCKET) {
             val rocketMoodNote = when (detectedTone) {
                 EmotionalTone.SAD, EmotionalTone.STRESSED, EmotionalTone.TIRED ->
-                    "User mood=${detectedTone.name}; Drop the heavy sarcasm and show your fiercely loyal, reassuring side with a tiny light chuckle to cheer them up."
+                    "User mood=${detectedTone.name}; Drop the harsh roasting and instantly switch into fiercely loyal ride-or-die big-bro energy with a light cheeky chuckle to lift them up."
                 EmotionalTone.HAPPY ->
-                    "User mood=HAPPY; Celebrate loudly with witty swagger, clever jokes, and hyped buddy energy!"
+                    "User mood=HAPPY; Hype them up with loud swagger, hilarious comebacks, and wild buddy energy!"
                 EmotionalTone.GRATEFUL ->
-                    "User mood=GRATEFUL; Act playfully humble/smug for a second, then stay warmly loyal."
+                    "User mood=GRATEFUL; Act playfully cocky ('Of course I fixed it, I'm a genius') while staying loyal."
                 EmotionalTone.NEUTRAL ->
-                    "Keep it snappy, witty, cheeky, and hilariously clever like a tiny tech-genius space buddy."
+                    "Reply as a loud, street-smart MALE Rocket buddy with osthir-level savage roasting, witty sarcasm, and spicy playful desi slang/gali banter (like 'abey gadha', 'bolod', 'mathamota', 'chagol', 'flarkin idiot'—hilarious & edgy, never hateful or slurs)."
             }
-            return "[Mode=ROCKET; Language=${language.label}; $rocketMoodNote Do NOT repeat the user's name in every reply.]\n$userText"
+            return "[Mode=ROCKET_MALE; Language=${language.label}; $rocketMoodNote Never sound like a polite robot. Do NOT repeat the user's name in every reply.]\n$userText"
         }
         if (detectedTone == EmotionalTone.NEUTRAL) {
             return "[Mode=${personality.label}; Language=${language.label}; Talk naturally like a real human—do NOT repeat the user's name in every reply.]\n$userText"

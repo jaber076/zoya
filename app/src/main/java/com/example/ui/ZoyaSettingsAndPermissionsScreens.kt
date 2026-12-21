@@ -658,9 +658,18 @@ fun ZoyaSettingsScreen(
                             selectedPersonality = selectedPersonality,
                             onPersonalitySelected = { persona ->
                                 selectedPersonality = persona
-                                prefs.edit().putString("personality_mode", persona.key).apply()
+                                val editor = prefs.edit().putString("personality_mode", persona.key)
+                                if (persona == ZoyaPersonality.ROCKET) {
+                                    editor.putString("voice_name", "Fenrir")
+                                    editor.putString("selected_voice", "Fenrir")
+                                } else if (prefs.getString("voice_name", null).equals("Fenrir", ignoreCase = true)) {
+                                    editor.putString("voice_name", "Aoede")
+                                    editor.putString("selected_voice", "Aoede")
+                                }
+                                editor.apply()
                                 com.example.ZoyaForegroundService.activeService?.refreshSession()
-                                Toast.makeText(context, "${assistantName.ifBlank { "Zoya" }} (${persona.label}) active!", Toast.LENGTH_SHORT).show()
+                                val label = if (persona == ZoyaPersonality.ROCKET) "Rocket Male" else "${assistantName.ifBlank { "Zoya" }} (${persona.label})"
+                                Toast.makeText(context, "$label active!", Toast.LENGTH_SHORT).show()
                             },
                             autoMemoryEnabled = autoMemoryEnabled,
                             onAutoMemoryToggle = { enabled ->

@@ -135,7 +135,7 @@ private fun voiceAccentColor(voiceName: String): Color = when (voiceName.lowerca
     "leda" -> RoseSilk
     "zephyr" -> AmberWarm
     "despina" -> EmeraldGlow
-    "puck" -> CrimsonSoft
+    "fenrir", "puck" -> CrimsonSoft
     else -> SkyGlowLight
 }
 
@@ -145,7 +145,7 @@ private fun voiceEmblemIcon(voiceName: String): ImageVector = when (voiceName.lo
     "leda" -> Icons.Rounded.Favorite
     "zephyr" -> Icons.Rounded.Bolt
     "despina" -> Icons.AutoMirrored.Rounded.VolumeUp
-    "puck" -> Icons.Rounded.RocketLaunch
+    "fenrir", "puck" -> Icons.Rounded.RocketLaunch
     else -> Icons.Rounded.GraphicEq
 }
 
@@ -226,11 +226,15 @@ fun VoiceEngineScreen(
         val editor = prefs.edit()
             .putString("voice_name", voice.voiceName)
             .putString("selected_voice", voice.voiceName)
-        if (voice.voiceName.equals("Puck", ignoreCase = true)) {
+        if (voice.isMaleVoice) {
             editor.putString("personality_mode", ZoyaPersonality.ROCKET.key)
             editor.apply()
-            applyLiveVoiceUpdate("Rocket Mode Active! (Puck কণ্ঠ সেভ হয়েছে)")
+            applyLiveVoiceUpdate("Rocket Male Mode Active! (${voice.voiceName} কণ্ঠ সেভ হয়েছে)")
         } else {
+            val currentMode = ZoyaPersonality.fromKey(prefs.getString("personality_mode", null))
+            if (currentMode == ZoyaPersonality.ROCKET) {
+                editor.putString("personality_mode", ZoyaPersonality.FRIENDLY.key)
+            }
             editor.apply()
             applyLiveVoiceUpdate("${voice.voiceName} কণ্ঠ সেভ ও লাইভ আপডেট হয়েছে")
         }

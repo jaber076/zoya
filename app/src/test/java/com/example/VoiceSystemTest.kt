@@ -169,11 +169,14 @@ class VoiceSystemTest {
         assertFalse(phoneticOut.contains("[smiling]"))
         assertFalse(phoneticOut.contains("😊"))
 
-        // Verify local voice tone presets preserve the 6 named options including Rocket (Puck)
+        // Verify local voice tone presets preserve the 6 named options including Rocket Male (Fenrir)
         assertEquals(6, ZoyaVoices.all.size)
         assertTrue(ZoyaVoices.findByVoiceName("Leda").devicePitch > ZoyaVoices.findByVoiceName("Despina").devicePitch)
-        val rocketVoice = ZoyaVoices.findByVoiceName("Puck")
-        assertEquals("Puck", rocketVoice.voiceName)
+        val rocketVoice = ZoyaVoices.findByVoiceName("Fenrir")
+        assertEquals("Fenrir", rocketVoice.voiceName)
+        assertTrue(rocketVoice.isMaleVoice)
+        assertTrue(rocketVoice.devicePitch < 0.92f)
+        assertEquals("Fenrir", ZoyaVoices.findByVoiceName("Puck").voiceName)
         assertTrue(rocketVoice.label.contains("Rocket", ignoreCase = true))
         val rocketProsody = EmotionalContextHandler.resolveProsodyProfile(ZoyaPersonality.ROCKET, EmotionalTone.NEUTRAL)
         assertTrue(rocketProsody.speechRate > 1.05f)
@@ -183,7 +186,7 @@ class VoiceSystemTest {
             ZoyaPersonality.ROCKET,
             ZoyaLanguage.BANGLISH
         )
-        assertTrue(rocketEnriched.contains("Mode=ROCKET"))
+        assertTrue(rocketEnriched.contains("Mode=ROCKET_MALE"))
 
         // Verify Bengali script transliterates cleanly to speakable Latin fallback
         val transliterated = AudioPcmUtils.transliterateBengaliForSpeech("হ্যালো! আমি জোয়া।")

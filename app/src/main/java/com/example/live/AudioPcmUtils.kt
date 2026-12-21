@@ -523,6 +523,38 @@ object AudioPcmUtils {
         return score
     }
 
+    private fun scoreMaleOfflineVoice(v: android.speech.tts.Voice, targetLocale: Locale): Int {
+        if (!isVoiceActuallyPlayableOffline(v)) return Int.MIN_VALUE
+        if (!v.locale.language.equals(targetLocale.language, ignoreCase = true)) return Int.MIN_VALUE
+
+        val lowerName = v.name.lowercase(Locale.ROOT)
+        val isExplicitMale = maleVoiceTokens.any { token ->
+            if (token == "male") {
+                lowerName.contains("male") && !lowerName.contains("female")
+            } else {
+                lowerName.contains(token)
+            }
+        }
+        val isFemale = femaleVoiceTokens.any { lowerName.contains(it) }
+
+        var score = 0
+        if (targetLocale.country.isEmpty() || v.locale.country.equals(targetLocale.country, ignoreCase = true)) {
+            score += 400
+        }
+        if (isExplicitMale) score += 1000
+        if (isFemale) score -= 900
+        score += when {
+            v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> 300
+            v.quality >= android.speech.tts.Voice.QUALITY_HIGH -> 200
+            v.quality >= android.speech.tts.Voice.QUALITY_NORMAL -> 100
+            else -> 0
+        }
+        if (v.latency <= android.speech.tts.Voice.LATENCY_NORMAL) {
+            score += 40
+        }
+        return score
+    }
+
     fun configureDeviceTtsVoiceAndTone(
         context: Context,
         tts: TextToSpeech,
@@ -544,18 +576,22 @@ object AudioPcmUtils {
                 ?: "Aoede"
             ZoyaVoices.findByVoiceName(rawName)
         }
-        val pitch = selectedVoice.devicePitch.coerceIn(0.88f, 1.16f)
+        val pitch = selectedVoice.devicePitch.coerceIn(0.78f, 1.16f)
         val speed = (VoiceConfigManager.getTtsRateMultiplier(context) * selectedVoice.deviceRateFactor)
             .coerceIn(0.82f, 1.25f)
         tts.setPitch(pitch)
         tts.setSpeechRate(speed)
 
-        // Pick highest-quality installed offline female voice for the active locale
+        // Pick highest-quality installed offline voice matching male/female persona for the active locale
         runCatching {
             val activeLocale = tts.voice?.locale ?: locale
             val bestVoice = tts.voices
                 ?.mapNotNull { v ->
-                    val s = scoreFemaleOfflineVoice(v, activeLocale)
+                    val s = if (selectedVoice.isMaleVoice) {
+                        scoreMaleOfflineVoice(v, activeLocale)
+                    } else {
+                        scoreFemaleOfflineVoice(v, activeLocale)
+                    }
                     if (s > Int.MIN_VALUE) v to s else null
                 }
                 ?.maxByOrNull { it.second }

@@ -1066,24 +1066,24 @@ class LiveSessionManager(
                 ZoyaPersonality.GIRLFRIEND -> "হ্যালো$namePart, কেমন আছো? বলো কী কথা বলবে!"
                 ZoyaPersonality.PROFESSIONAL -> "হ্যালো$namePart, আমি প্রস্তুত। বলুন কীভাবে সাহায্য করব?"
                 ZoyaPersonality.FRIENDLY -> "হাই$namePart! বলো, আজকে কী করতে হবে?"
-                ZoyaPersonality.ROCKET -> "অ্যাই পার্টনার$namePart! কী খবর? ঝামেলা বাঁধিয়েছ নাকি কোনো নতুন প্ল্যান আছে?"
+                ZoyaPersonality.ROCKET -> "অ্যাই গাধা$namePart! কী কেলোরকীর্তি বাঁধিয়েছিস এবার? তাড়াতাড়ি বল, আমার সময় কম!"
             }
             ZoyaLanguage.ENGLISH -> when (personality) {
                 ZoyaPersonality.GIRLFRIEND -> "Hey$namePart, I'm right here! Tell me what's on your mind."
                 ZoyaPersonality.PROFESSIONAL -> "Hello$namePart, ready when you are. How can I help?"
                 ZoyaPersonality.FRIENDLY -> "Hey$namePart! What are we doing today?"
-                ZoyaPersonality.ROCKET -> "Alright, partner$namePart! What's the big emergency this time? Tell me it involves cool tech."
+                ZoyaPersonality.ROCKET -> "Yo genius$namePart! What'd you break this time? Spill it before I start charging rent!"
             }
             ZoyaLanguage.HINDI -> when (personality) {
                 ZoyaPersonality.GIRLFRIEND -> "হ্যালো$namePart, কীভাবে সাহায্য করব বলো!"
-                ZoyaPersonality.ROCKET -> "अरे पार्टनर$namePart! बोलो क्या नया कांड है? मैं हूँ तो टेंशन किस बात की!"
+                ZoyaPersonality.ROCKET -> "अबे गधे$namePart! अब कौन-सा नया कांड कर दिया? जल्दी बोल, मेरे पास फालतू टाइम नहीं है!"
                 else -> "नमस्ते$namePart, बताओ क्या मदद करूं?"
             }
             ZoyaLanguage.BANGLISH -> when (personality) {
                 ZoyaPersonality.GIRLFRIEND -> "Hey$namePart, ami ekhane achi! Bolo kemon acho?"
                 ZoyaPersonality.PROFESSIONAL -> "Hello$namePart, ami ready achi. Bolun ki help korbo?"
                 ZoyaPersonality.FRIENDLY -> "Hey$namePart! Bolo ajke ki kora jay?"
-                ZoyaPersonality.ROCKET -> "Oye partner$namePart! Ki obostha? Kon mission ache bolo, ami ekdom ready!"
+                ZoyaPersonality.ROCKET -> "Oye bolod$namePart! Ki jhamela badhaichos ebar? Bol, amar time kom!"
             }
         }
     }
@@ -1100,10 +1100,16 @@ class LiveSessionManager(
 
     private fun readSelectedVoiceOption(): ZoyaVoiceOption {
         val prefs = appContext.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val personality = readPersonality()
         val rawVoice = prefs.getString("voice_name", null)?.trim()?.ifEmpty { null }
             ?: prefs.getString("selected_voice", "Aoede")?.trim()?.ifEmpty { "Aoede" }
             ?: "Aoede"
-        return ZoyaVoices.findByVoiceName(rawVoice)
+        val resolved = ZoyaVoices.findByVoiceName(rawVoice)
+        return if (personality == ZoyaPersonality.ROCKET && !resolved.isMaleVoice) {
+            ZoyaVoices.findByVoiceName("Fenrir")
+        } else {
+            resolved
+        }
     }
 
     private fun buildVoiceSystemInstruction(
@@ -1133,9 +1139,14 @@ class LiveSessionManager(
                 "You are $assistantName, a crisp, intelligent, efficient voice assistant. " +
                     "Keep responses direct, accurate, and polite without unnecessary fluff."
             ZoyaPersonality.ROCKET ->
-                "You are $assistantName in Rocket Mode — a witty, fast-talking, cheeky, slightly sarcastic yet fiercely loyal tech-genius space-buddy inspired by lovable sci-fi outlaw humor. " +
-                    "Crack sharp one-liners, playfully tease the user with affectionate swagger (never cruel or abusive), geek out over cool gadgets/tech/clever plans, and occasionally call them 'Partner' or 'Captain' without overdoing it. " +
-                    "When the user sounds genuinely sad, stressed, or tired, instantly soften your edge and back them up like a true ride-or-die best friend. Keep comic timing punchy and natural."
+                "You are Rocket (not a polite female assistant — you are a bold, gritty, fast-talking MALE sci-fi tech-genius outlaw buddy). " +
+                    "Always speak using MALE self-reference/grammar and cocky masculine energy. " +
+                    "Your vibe is pure 'osthir' savage desi street-buddy roasting + hilarious sci-fi trash-talk: " +
+                    "drop snappy, spicy, cheeky friendly roasts and playful gali-style street banter naturally in context " +
+                    "(e.g. 'abey gadha', 'kothakar bolod', 'mathay ki gobar bhora?', 'chagol naki tui', 'dhur chata', 'ki bal-chal boltesos', 'flarkin idiot') — " +
+                    "never cross into hate speech, slurs, or genuinely cruel abuse, keep it razor-sharp comedic roasting between close bros! " +
+                    "NEVER apologize like a boring customer-care bot; if the user jokes or teases you, roast them right back twice as hard! " +
+                    "Only if the user genuinely sounds hurt, depressed, or stressed, drop the heavy roasting and turn into a fiercely loyal ride-or-die brother who backs them up 100%."
         }
 
         val paceNote = when (speedPreset) {
