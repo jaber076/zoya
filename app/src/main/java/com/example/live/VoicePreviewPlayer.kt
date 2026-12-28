@@ -172,6 +172,7 @@ object VoicePreviewPlayer {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val PREVIEW_CANDIDATES: List<LiveEndpointCandidate> = listOf(
+        LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false, supportsAffectiveDialog = true),
         LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
         LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
         LiveEndpointCandidate("v1beta", "models/gemini-3.8-live", compatMode = false),
@@ -191,7 +192,14 @@ object VoicePreviewPlayer {
     private var cachedPreviewCandidateIdx: Int = -1
 
     @Volatile
-    private var liveWsUnsupportedKey: String = ""
+    private var liveWsCooldownKey: String = ""
+
+    @Volatile
+    private var liveWsCooldownUntilMs: Long = 0L
+
+    private fun isLiveWsInCooldown(apiKey: String): Boolean {
+        return liveWsCooldownKey == apiKey && System.currentTimeMillis() < liveWsCooldownUntilMs
+    }
 
     private var pulseJob: Job? = null
     private var previewJob: Job? = null
@@ -593,7 +601,7 @@ object VoicePreviewPlayer {
 
         playerScope.launch {
             try {
-                val pcmFromLive = if (liveWsUnsupportedKey != apiKey) {
+                val pcmFromLive = if (!isLiveWsInCooldown(apiKey)) {
                     fetchGeminiLivePreviewPcm(
                         apiKey = apiKey,
                         textToSpeak = textToSpeak,
@@ -802,7 +810,7 @@ object VoicePreviewPlayer {
             )
             previewJob = playerScope.launch {
                 // 1) Primary: Gemini Live WebSocket streaming — plays on the VERY FIRST PCM chunk!
-                val livePlayed = if (liveWsUnsupportedKey != apiKey) {
+                val livePlayed = if (!isLiveWsInCooldown(apiKey)) {
                     playViaGeminiLivePreview(
                         appCtx = appCtx,
                         cacheKey = cacheKey,
@@ -912,9 +920,7 @@ object VoicePreviewPlayer {
         customStylePrompt: String?,
         isStale: () -> Boolean
     ): ByteArray? {
-        val stylePrefix = customStylePrompt?.trim()?.takeIf { it.isNotEmpty() }
-            ?: voiceOption.vocalStylePrompt
-        val directedText = "Read this line aloud naturally with character voice ($stylePrefix): $textToSpeak"
+        val directedText = "Say naturally and expressively: $textToSpeak"
         val bodyJson = buildJsonObject {
             putJsonArray("contents") {
                 add(buildJsonObject {
@@ -1003,7 +1009,7 @@ object VoicePreviewPlayer {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufSize = if (minBuf > 0) maxOf(minBuf, 4800) else 4800
+        val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 19200) else 19200
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1106,7 +1112,10 @@ object VoicePreviewPlayer {
                 put("model", candidate.modelName)
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add("AUDIO") }
-                    put("temperature", if (cuteWelcomeStyle) 0.76 else 0.65)
+                    put("temperature", if (cuteWelcomeStyle) 0.72 else 0.65)
+                    if (candidate.supportsAffectiveDialog) {
+                        put("enableAffectiveDialog", true)
+                    }
                     putJsonObject("speechConfig") {
                         putJsonObject("voiceConfig") {
                             putJsonObject("prebuiltVoiceConfig") {
@@ -1217,9 +1226,10 @@ object VoicePreviewPlayer {
         val startedAt = System.currentTimeMillis()
         for (idx in orderedPreviewCandidateIndices(apiKey)) {
             if (isStale()) return false
-            if (System.currentTimeMillis() - startedAt >= 5_500L) {
-                Log.w("VoicePreviewPlayer", "Live audio deadline reached; failing over")
-                liveWsUnsupportedKey = apiKey
+            if (System.currentTimeMillis() - startedAt >= 8_500L) {
+                Log.w("VoicePreviewPlayer", "Live audio deadline reached; brief REST failover")
+                liveWsCooldownKey = apiKey
+                liveWsCooldownUntilMs = System.currentTimeMillis() + 10_000L
                 return false
             }
             val candidate = PREVIEW_CANDIDATES[idx]
@@ -1239,12 +1249,14 @@ object VoicePreviewPlayer {
             if (played) {
                 cachedPreviewKey = apiKey
                 cachedPreviewCandidateIdx = idx
-                liveWsUnsupportedKey = ""
+                liveWsCooldownKey = ""
+                liveWsCooldownUntilMs = 0L
                 return true
             }
         }
-        liveWsUnsupportedKey = apiKey
-        Log.w("VoicePreviewPlayer", "All Gemini Live voice candidates failed; failing over")
+        liveWsCooldownKey = apiKey
+        liveWsCooldownUntilMs = System.currentTimeMillis() + 10_000L
+        Log.w("VoicePreviewPlayer", "Live candidates momentarily unavailable; brief 10s REST failover")
         return false
     }
 
@@ -1323,8 +1335,7 @@ object VoicePreviewPlayer {
         var anyPlayed = false
         val recordedForCache = if (cacheKey.isNotBlank()) ByteArrayOutputStream() else null
         try {
-            // Fast first-chunk deadline so dead/slow candidates fail over immediately to next model or REST/device TTS
-            val firstChunk = withTimeoutOrNull(2_800L) {
+            val firstChunk = withTimeoutOrNull(4_200L) {
                 audioChannel.receiveCatching().getOrNull()
             } ?: run {
                 Log.w("VoicePreviewPlayer", "First audio chunk timeout (${candidate.versionPath}/${candidate.modelName})")
@@ -1372,8 +1383,18 @@ object VoicePreviewPlayer {
             if (activeWebSocket === ws) activeWebSocket = null
             track?.let { t ->
                 if (anyPlayed && !isStale()) {
-                    runCatching { t.stop() }
-                    runCatching { Thread.sleep(160L) }
+                    runCatching {
+                        t.stop()
+                        var prevHead = -1
+                        var stagnantTicks = 0
+                        val waitStart = System.currentTimeMillis()
+                        while (System.currentTimeMillis() - waitStart < 650L && stagnantTicks < 2) {
+                            Thread.sleep(35L)
+                            val head = runCatching { t.playbackHeadPosition }.getOrDefault(0)
+                            if (head == prevHead) stagnantTicks++ else stagnantTicks = 0
+                            prevHead = head
+                        }
+                    }
                 } else {
                     runCatching { t.pause() }
                     runCatching { t.flush() }

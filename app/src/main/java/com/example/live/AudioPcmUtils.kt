@@ -511,9 +511,11 @@ object AudioPcmUtils {
         }
         if (isFemale) score += 1000
         if (isExplicitMale) score -= 900
+        if (lowerName.contains("espeak") || lowerName.contains("pico")) score -= 2000
+        if (lowerName.contains("network") && !v.isNetworkConnectionRequired) score += 120
         score += when {
-            v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> 300
-            v.quality >= android.speech.tts.Voice.QUALITY_HIGH -> 200
+            v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> 400
+            v.quality >= android.speech.tts.Voice.QUALITY_HIGH -> 250
             v.quality >= android.speech.tts.Voice.QUALITY_NORMAL -> 100
             else -> 0
         }
@@ -543,9 +545,11 @@ object AudioPcmUtils {
         }
         if (isExplicitMale) score += 1000
         if (isFemale) score -= 900
+        if (lowerName.contains("espeak") || lowerName.contains("pico")) score -= 2000
+        if (lowerName.contains("network") && !v.isNetworkConnectionRequired) score += 120
         score += when {
-            v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> 300
-            v.quality >= android.speech.tts.Voice.QUALITY_HIGH -> 200
+            v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> 400
+            v.quality >= android.speech.tts.Voice.QUALITY_HIGH -> 250
             v.quality >= android.speech.tts.Voice.QUALITY_NORMAL -> 100
             else -> 0
         }
@@ -576,9 +580,10 @@ object AudioPcmUtils {
                 ?: "Aoede"
             ZoyaVoices.findByVoiceName(rawName)
         }
-        val pitch = selectedVoice.devicePitch.coerceIn(0.78f, 1.16f)
+        // Keep fallback device TTS pitch close to 1.0 to avoid synthetic formant robot distortion
+        val pitch = selectedVoice.devicePitch.coerceIn(0.92f, 1.06f)
         val speed = (VoiceConfigManager.getTtsRateMultiplier(context) * selectedVoice.deviceRateFactor)
-            .coerceIn(0.82f, 1.25f)
+            .coerceIn(0.88f, 1.15f)
         tts.setPitch(pitch)
         tts.setSpeechRate(speed)
 

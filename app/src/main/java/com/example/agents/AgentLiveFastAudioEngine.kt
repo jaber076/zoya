@@ -21,7 +21,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,8 +70,9 @@ object AgentLiveFastAudioEngine {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    // Fastest native-audio Live endpoints first, with compat fallback for strict endpoints
+    // Fastest expressive native-audio Live endpoints first, with compat fallback for strict endpoints
     private val LIVE_CANDIDATES: List<LiveEndpointCandidate> = listOf(
+        LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false, supportsAffectiveDialog = true),
         LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
         LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
         LiveEndpointCandidate("v1beta", "models/gemini-3.8-live", compatMode = false),
@@ -206,7 +210,7 @@ object AgentLiveFastAudioEngine {
     }
 
     /**
-     * Pre-warms warm ready Live sockets sequentially across all distinct agent voices so calling ANY
+     * Pre-warms warm ready Live sockets IN PARALLEL across all distinct agent voices so calling ANY
      * agent by name (Scout, Finn, Mimi, Kora, or Bablu) connects with zero handshake lag.
      */
     fun prewarmRoster(
@@ -223,8 +227,10 @@ object AgentLiveFastAudioEngine {
         )
         val uniqueVoices = voiceNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         engineScope.launch {
-            for (vName in uniqueVoices) {
-                prewarmSingleVoiceSuspend(appCtx, apiKey, vName, resolvedLang)
+            coroutineScope {
+                uniqueVoices.map { vName ->
+                    async { prewarmSingleVoiceSuspend(appCtx, apiKey, vName, resolvedLang) }
+                }.awaitAll()
             }
         }
     }
@@ -364,6 +370,9 @@ object AgentLiveFastAudioEngine {
                 abandonTransientAudioFocus()
                 return@withContext null
             }
+
+        // Immediately start warming the next socket for this voice in parallel with playback
+        prewarm(appCtx, agent.voiceName, lang)
 
         if (isCancelled()) {
             runCatching { session.ws.close(1000, "Cancelled") }
@@ -517,9 +526,41 @@ object AgentLiveFastAudioEngine {
                     isError = volumeZero
                 )
             }
-            // Immediately re-warm this agent's voice in the background for zero-lag follow-ups
+            // Ensure voice socket stays warm for rapid follow-ups
             prewarm(appCtx, agent.voiceName, lang)
         }
+    }
+
+    /**
+     * Speaks a pre-composed line immediately using the pre-warmed Gemini Live neural voice pool
+     * so deterministic messages (roll call, FB confirmation, errors) never sound robotic.
+     */
+    suspend fun speakExactLineFast(
+        context: Context,
+        apiKey: String,
+        agent: ZoyaAgentProfile,
+        lang: ZoyaLanguage,
+        exactText: String,
+        onStarted: () -> Unit = {}
+    ): Boolean {
+        val clean = exactText.trim().take(240)
+        if (clean.isEmpty() || apiKey.isEmpty()) return false
+        val instruction = "${agent.voiceStylePrompt} ${lang.promptInstruction} " +
+            "Speak ONLY the exact line provided warmly, clearly, and like a real human studio professional — " +
+            "zero robotic monotony, zero extra commentary."
+        val res = streamReplyDirectly(
+            context = context,
+            apiKey = apiKey,
+            agent = agent,
+            lang = lang,
+            systemInstruction = instruction,
+            userPrompt = "Say this exact line naturally right away: $clean",
+            recentContext = emptyList(),
+            speakAudio = true,
+            onStarted = onStarted,
+            onTranscriptUpdate = {}
+        )
+        return res?.playedAudio == true
     }
 
     private suspend fun cleanupSession(session: WarmSession, drain: Boolean, track: AudioTrack?) {
@@ -531,8 +572,19 @@ object AgentLiveFastAudioEngine {
         runCatching { session.ws.cancel() }
         track?.let { t ->
             if (drain) {
-                runCatching { t.stop() }
-                delay(160L)
+                runCatching {
+                    t.stop()
+                    // Wait smoothly while AudioTrack drains remaining buffered audio so final words aren't cut off
+                    var prevHead = -1
+                    var stagnantTicks = 0
+                    val startMs = System.currentTimeMillis()
+                    while (System.currentTimeMillis() - startMs < 700L && stagnantTicks < 2) {
+                        delay(35L)
+                        val head = runCatching { t.playbackHeadPosition }.getOrDefault(0)
+                        if (head == prevHead) stagnantTicks++ else stagnantTicks = 0
+                        prevHead = head
+                    }
+                }
             } else {
                 runCatching { t.pause() }
                 runCatching { t.flush() }
@@ -549,8 +601,8 @@ object AgentLiveFastAudioEngine {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        // Compact 100ms-scale stream buffer so first PCM chunk starts outputting instantaneously
-        val bufSize = if (minBuf > 0) maxOf(minBuf, 4800) else 4800
+        // 400ms ring headroom prevents network jitter underruns/robotic chop while starting instantly on first write
+        val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 19200) else 19200
         val created = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -608,7 +660,10 @@ object AgentLiveFastAudioEngine {
                 put("model", candidate.modelName)
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add("AUDIO") }
-                    put("temperature", 0.72)
+                    put("temperature", 0.65)
+                    if (candidate.supportsAffectiveDialog) {
+                        put("enableAffectiveDialog", true)
+                    }
                     putJsonObject("speechConfig") {
                         putJsonObject("voiceConfig") {
                             putJsonObject("prebuiltVoiceConfig") {
@@ -629,10 +684,11 @@ object AgentLiveFastAudioEngine {
                         add(buildJsonObject {
                             put(
                                 "text",
-                                "You are a witty, super-fast creator studio teammate on a live voice call. " +
+                                "You are a sharp, intelligent, composed creator studio specialist on a live voice call. " +
                                     "Language rule: ${lang.promptInstruction} " +
-                                    "Start speaking immediately in 1-2 crisp, funny, punchy natural sentences. " +
-                                    "Never output markdown, asterisks, or long lists."
+                                    "Speak with natural human warmth, crisp pacing, and executive clarity — never sound robotic or silly. " +
+                                    "Start answering immediately with high-value actionable insight in 1-2 tight sentences. " +
+                                    "Never output markdown, asterisks, or long bullet lists."
                             )
                         })
                     }

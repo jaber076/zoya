@@ -25,11 +25,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -1000,29 +1003,60 @@ object LivePlatformConnectors {
         _state.value = _state.value.copy(lastStatusNote = "Facebook & Instagram Graph API disconnected.")
     }
 
-    suspend fun publishToFacebookPage(context: Context, message: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun publishToFacebookPage(
+        context: Context,
+        message: String,
+        imagePath: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val token = prefs.getString(KEY_META_TOKEN, "").orEmpty().trim()
         val pageId = prefs.getString(KEY_FB_PAGE_ID, "").orEmpty().trim()
         if (token.isEmpty() || pageId.isEmpty() || !prefs.getBoolean(KEY_FB_CONNECTED, false)) {
             return@withContext Result.failure(IllegalStateException("Facebook Page is not connected yet. Open Live Apps to connect."))
         }
-        val form = FormBody.Builder()
-            .add("message", message.trim())
-            .add("access_token", token)
-            .build()
-        val req = Request.Builder()
-            .url("https://graph.facebook.com/v21.0/$pageId/feed")
-            .post(form)
-            .build()
+        val cleanMsg = message.trim()
+        val imageFile = imagePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+
+        val req = if (imageFile != null) {
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("caption", cleanMsg)
+                .addFormDataPart("access_token", token)
+                .addFormDataPart(
+                    "source",
+                    imageFile.name,
+                    imageFile.asRequestBody("image/png".toMediaType())
+                )
+                .build()
+            Request.Builder()
+                .url("https://graph.facebook.com/v21.0/$pageId/photos")
+                .post(multipart)
+                .build()
+        } else {
+            val form = FormBody.Builder()
+                .add("message", cleanMsg)
+                .add("access_token", token)
+                .build()
+            Request.Builder()
+                .url("https://graph.facebook.com/v21.0/$pageId/feed")
+                .post(form)
+                .build()
+        }
+
         runCatching {
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val err = extractMetaError(body) ?: "HTTP ${resp.code}"
-                    Result.failure<String>(IllegalStateException("FB Publish failed: $err"))
+                    val hint = if (err.contains("permission", true) || err.contains("#200") || err.contains("pages_manage_posts")) {
+                        " (Graph API Explorer-e 'pages_manage_posts' permission add kore Page Token reconnect koro)"
+                    } else ""
+                    Result.failure<String>(IllegalStateException("FB Publish failed: $err$hint"))
                 } else {
-                    val postId = json.parseToJsonElement(body).jsonObject["id"]?.jsonPrimitive?.contentOrNull ?: "ok"
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    val postId = obj["post_id"]?.jsonPrimitive?.contentOrNull
+                        ?: obj["id"]?.jsonPrimitive?.contentOrNull
+                        ?: "ok"
                     Result.success("Published LIVE to Facebook Page (${prefs.getString(KEY_FB_PAGE_NAME, pageId)})! Post ID: $postId")
                 }
             }

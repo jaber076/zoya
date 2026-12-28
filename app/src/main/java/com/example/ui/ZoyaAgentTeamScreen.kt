@@ -351,9 +351,9 @@ fun ZoyaAgentTeamScreen() {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLangTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
                     putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 }
 
@@ -402,7 +402,7 @@ fun ZoyaAgentTeamScreen() {
         if (handsFreeEnabled && lastInputWasVoice && lastReplyCompletedMs > lastHandledReplyMs) {
             lastHandledReplyMs = lastReplyCompletedMs
             lastInputWasVoice = false
-            delay(420L)
+            delay(200L)
             if (!isMicActive && !isBusy && !showLiveAppsSheet && !showSettingsSheet && !showOptionsSheet) {
                 startVoicePrompt()
             }

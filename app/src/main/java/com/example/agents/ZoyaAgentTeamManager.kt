@@ -11,6 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -83,15 +87,15 @@ object ZoyaAgentRoster {
     val SCOUT = ZoyaAgentProfile(
         id = "scout",
         name = "Scout",
-        role = "Instagram",
+        role = "Instagram & Growth",
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_scout,
         accentHex = 0xFF38BDF8,
         voiceName = "Puck",
-        devicePitch = 1.01f,
-        deviceRateFactor = 1.08f,
-        voiceStylePrompt = "You are Scout, a cheeky, fast-talking, hyper-energetic young male Instagram creator buddy. Deliver ONLY the exact requested sentence with upbeat grin and snappy comedic timing.",
-        specialtyPrompt = "You are Scout, the cheeky, energetic male Instagram & Trends agent. You spot viral reels, trending hooks, read real Instagram comments/DM notifications, and playfully tease Finn and Mimi."
+        devicePitch = 1.00f,
+        deviceRateFactor = 1.04f,
+        voiceStylePrompt = "You are Scout, a sharp, confident, articulate male Growth & Instagram Strategist. Speak naturally like an intelligent human teammate — clear, focused, and warmly energetic.",
+        specialtyPrompt = "You are Scout, Senior Instagram & Viral Growth Strategist. You analyze algorithmic hooks, retention psychology, trending audio/formats, and real Instagram Graph API insights to deliver crisp, data-minded recommendations."
     )
 
     val FINN = ZoyaAgentProfile(
@@ -102,24 +106,24 @@ object ZoyaAgentRoster {
         avatarRes = R.drawable.img_agent_finn,
         accentHex = 0xFF34D399,
         voiceName = "Fenrir",
-        devicePitch = 0.85f,
-        deviceRateFactor = 0.98f,
-        voiceStylePrompt = "You are Finn, a laid-back, deep-voiced, chill desi male buddy who runs Facebook & YouTube scheduling. Deliver ONLY the exact requested sentence in a relaxed, warm, slightly amused tone.",
-        specialtyPrompt = "You are Finn, the funny, chill male Facebook & YouTube Schedule agent. You plan daily 2-3 posts, check live YouTube channel stats, publish to connected Facebook Pages, and keep everyone on deadline."
+        devicePitch = 0.94f,
+        deviceRateFactor = 0.99f,
+        voiceStylePrompt = "You are Finn, a calm, authoritative, deep-voiced male Channel Operations Lead. Speak warmly, steadily, and professionally like a trusted executive producer.",
+        specialtyPrompt = "You are Finn, Senior Facebook & YouTube Distribution Lead. You optimize posting windows, YouTube Shorts/long-form SEO, analytics from YouTube Data API, and handle live Facebook Page publishing cleanly and honestly."
     )
 
     val MIMI = ZoyaAgentProfile(
         id = "mimi",
         name = "Mimi",
-        role = "Thumbnails",
+        role = "Creative & Thumbnails",
         gender = AgentGender.FEMALE,
         avatarRes = R.drawable.img_agent_mimi,
         accentHex = 0xFF2DD4BF,
         voiceName = "Leda",
-        devicePitch = 1.12f,
-        deviceRateFactor = 1.03f,
-        voiceStylePrompt = "You are Mimi, a bubbly, playful, cheeky young female thumbnail designer. Deliver ONLY the exact requested sentence with smiling teasing energy and natural rhythm.",
-        specialtyPrompt = "You are Mimi, the witty, bubbly female Thumbnail Designer. You create bold PNG thumbnails and hand them directly to Kora the Video Editor, playfully claiming your thumbnails bring all the clicks."
+        devicePitch = 1.04f,
+        deviceRateFactor = 1.01f,
+        voiceStylePrompt = "You are Mimi, an expressive, intelligent, warmly confident female Creative Director. Speak naturally with human clarity and sharp creative insight.",
+        specialtyPrompt = "You are Mimi, Lead Creative Director & CTR Thumbnail Specialist. You craft high-contrast 3-word curiosity-gap titles, bold mobile-first visual layouts, and real PNG thumbnails handed directly to Kora."
     )
 
     val KORA = ZoyaAgentProfile(
@@ -131,9 +135,9 @@ object ZoyaAgentRoster {
         accentHex = 0xFFFB923C,
         voiceName = "Kore",
         devicePitch = 1.00f,
-        deviceRateFactor = 1.06f,
-        voiceStylePrompt = "You are Kora, a sharp, confident, witty, slightly sassy female video editor who loves roasting Mimi back. Deliver ONLY the exact requested sentence crisply and expressively.",
-        specialtyPrompt = "You are Kora, the sharp, playful female Video Editor & Script Director. You take Mimi's thumbnail PNG and Scout's hook, assemble shot-by-shot editing cues, cuts, voiceover script, and caption, then hand off to Finn."
+        deviceRateFactor = 1.03f,
+        voiceStylePrompt = "You are Kora, a crisp, articulate, highly intelligent female Lead Video Editor & Script Director. Speak cleanly with natural cadence and confident director focus.",
+        specialtyPrompt = "You are Kora, Lead Video Editor & Script Director. You engineer 0-3s scroll-stopping hooks, 3-5s visual pattern interrupts, tight voiceover scripts, pacing notes, and sound cues."
     )
 
     val BABLU = ZoyaAgentProfile(
@@ -144,10 +148,10 @@ object ZoyaAgentRoster {
         avatarRes = R.drawable.img_agent_bablu,
         accentHex = 0xFFA78BFA,
         voiceName = "Charon",
-        devicePitch = 0.92f,
-        deviceRateFactor = 0.95f,
-        voiceStylePrompt = "You are Bablu, an ultra-polite, humble, soft-spoken yet hilarious male newcomer handling brand deals and Gmail. Deliver ONLY the exact requested sentence gently with respectful comedic charm.",
-        specialtyPrompt = "You are Bablu, the polite yet hilarious male Brand Deals & Gmail agent. You check real Gmail inbox messages, send sponsor replies/emails when connected, and handle WhatsApp/Gmail business inquiries for the creator."
+        devicePitch = 0.96f,
+        deviceRateFactor = 0.97f,
+        voiceStylePrompt = "You are Bablu, a poised, courteous, insightful male Brand Partnerships Manager. Speak naturally, respectfully, and like a sharp business executive.",
+        specialtyPrompt = "You are Bablu, Brand Partnerships & Business Operations Lead. You manage real Gmail sponsor inquiries, draft high-converting pitches, advise on creator pricing/usage rights, and monitor WhatsApp/Gmail business notifications."
     )
 
     val all: List<ZoyaAgentProfile> = listOf(SCOUT, FINN, MIMI, KORA, BABLU)
@@ -335,7 +339,12 @@ object ZoyaAgentTeamManager {
     private var cachedEndpointMode: String = ""
 
     @Volatile
+    private var cachedRestModelId: String = ""
+
+    @Volatile
     private var lastGeminiError: String? = null
+
+    private val liveSnapshotCache = ConcurrentHashMap<String, Pair<Long, String>>()
 
     fun todayDateKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -438,7 +447,11 @@ object ZoyaAgentTeamManager {
         ensureLoaded(context)
         val appCtx = context.applicationContext
         scope.launch {
-            val res = LivePlatformConnectors.publishToFacebookPage(appCtx, post.fullShareText())
+            val res = LivePlatformConnectors.publishToFacebookPage(
+                context = appCtx,
+                message = post.fullShareText(),
+                imagePath = post.thumbnailPath
+            )
             if (res.isSuccess) {
                 val updated = _dailyPosts.value.map { item ->
                     if (item.id == post.id) item.copy(posted = true) else item
@@ -557,127 +570,110 @@ object ZoyaAgentTeamManager {
         val welcomeTurns: List<Pair<ZoyaAgentProfile, String>> = when (lang) {
             ZoyaLanguage.BANGLA -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "হ্যালো$nameCall! আমি স্কাউট, ইনস্টাগ্রাম আর ট্রেন্ডিং রিলস রিসার্চ করি।",
+                    ZoyaAgentRoster.SCOUT to "হ্যালো$nameCall! আমি স্কাউট, ইনস্টাগ্রাম গ্রোথ আর ট্রেন্ডিং রিলস স্ট্র্যাটেজি দেখছি।",
                     ZoyaAgentRoster.FINN to if (todayCount > 0) {
                         "সালাম ভাই! আমি ফিন, আজ $todayCount টা পোস্ট ফেসবুক আর ইউটিউবে সাজানো আছে।"
                     } else {
-                        "সালাম ভাই! আমি ফিন, ফেসবুক আর ইউটিউব পোস্ট শিডিউল করি।"
+                        "সালাম ভাই! আমি ফিন, ফেসবুক আর ইউটিউব শিডিউল ও পাবলিশিং সামলাচ্ছি।"
                     },
-                    ZoyaAgentRoster.MIMI to "হাই ভাই! আমি মিমি, ভাইরাল সব থাম্বনেল ডিজাইন করি!",
-                    ZoyaAgentRoster.KORA to "হ্যালো ভাই! আমি কোরা, ভিডিও এডিট আর স্ক্রিপ্ট রেডি করি।",
-                    ZoyaAgentRoster.BABLU to "প্রণাম বড় ভাই! আমি বাবলু — আজই মিমি আমাকে ব্র্যান্ড ডিলের জন্য এনেছে!"
+                    ZoyaAgentRoster.MIMI to "হ্যালো ভাই! আমি মিমি, হাই-সিটিআর থাম্বনেল আর ভিজ্যুয়াল হুক ডিজাইন করি।",
+                    ZoyaAgentRoster.KORA to "হ্যালো ভাই! আমি কোরা, ভিডিও স্ক্রিপ্ট, পেসিং আর এডিট টাইমলাইন রেডি করি।",
+                    ZoyaAgentRoster.BABLU to "সালাম ভাই! আমি বাবলু, জিমেইল ইনবক্স আর ব্র্যান্ড ডিল রেডি রাখছি।"
                 )
                 1 -> listOf(
-                    ZoyaAgentRoster.MIMI to "ভাই সত্যি বলো, সব ভিউ তো আমার থাম্বনেলেই আসে!",
-                    ZoyaAgentRoster.KORA to "ওয়েই মিমি! আর এডিটিং কি তোর মামা করে নাকি?",
-                    ZoyaAgentRoster.SCOUT to "হা হা! শুরু হয়ে গেল আবার দুজনের ঝগড়া!",
-                    ZoyaAgentRoster.FINN to "চুপ করো দুজনে — পোস্টের টাইম হয়ে গেছে!",
-                    ZoyaAgentRoster.BABLU to "ভাই, ঝগড়া বাদ দিন — স্পনসর ইমেইল রেডি করতে বলি?"
+                    ZoyaAgentRoster.MIMI to "ভাই, আজকের কভার ডিজাইনে বোল্ড কনট্রাস্ট রেখেছি যাতে সিটিআর বাড়ে।",
+                    ZoyaAgentRoster.KORA to "দারুণ মিমি! প্রথম তিন সেকেন্ডের রিটেনশন কাটও আমি লক করে রেখেছি।",
+                    ZoyaAgentRoster.SCOUT to "আর রিলস হুকগুলো আজকের অ্যালগরিদম ট্রেন্ড অনুযায়ী সাজানো আছে ভাই!",
+                    ZoyaAgentRoster.FINN to "সব রেডি থাকলে বলুন, ফেসবুক আর ইউটিউব কিউতে এখনই সেট করে দিচ্ছি।",
+                    ZoyaAgentRoster.BABLU to "জি ভাই, নতুন স্পনসর পিচ আর ইমেইল আউটরিচও আমি তৈরি রেখেছি।"
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.SCOUT to "ভাই, আজকের ট্রেন্ডিং রিলসের আইডিয়া একদম আগুন!",
-                    ZoyaAgentRoster.FINN to "ভালো! আমি ফেসবুকে শেয়ার কিউ সাজিয়ে রাখছি।",
-                    ZoyaAgentRoster.MIMI to "পিএনজি থাম্বনেল বানিয়ে কোরাকে পাঠিয়ে দেব এখুনি!",
-                    ZoyaAgentRoster.KORA to "পাঠা মিমি, কাট আর স্ক্রিপ্ট আমি উড়িয়ে দেব!",
-                    ZoyaAgentRoster.BABLU to "আপনি খালি ভিডিও বানান ভাই, ব্র্যান্ড ডিল আমি দেখছি!"
+                    ZoyaAgentRoster.SCOUT to "ভাই, আজকের নিশ অনুযায়ী দারুণ ভাইরাল কনটেন্ট আইডিয়া রেডি আছে!",
+                    ZoyaAgentRoster.FINN to "ফেসবুক পেজ আর ইউটিউব শর্টস টাইমলাইন আমার কাছে একদম প্রস্তুত।",
+                    ZoyaAgentRoster.MIMI to "হাই-কনট্রাস্ট পিএনজি থাম্বনেল বানিয়ে কোরাকে পাস করে দিচ্ছি এখুনি।",
+                    ZoyaAgentRoster.KORA to "স্ক্রিপ্ট আর শর্ট-বাই-শর্ট এডিট প্ল্যান রেডি করতে আমার এক মিনিটও লাগবে না।",
+                    ZoyaAgentRoster.BABLU to "আপনি কনটেন্টে ফোকাস করুন ভাই, ব্র্যান্ড ডিল আর ইনবক্স আমি সামলাচ্ছি!"
                 )
             }
             ZoyaLanguage.HINDI -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "जी भाई! मैं स्काउट हूँ, इंस्टाग्राम और वायरल रील्स देखता हूँ!",
+                    ZoyaAgentRoster.SCOUT to "नमस्ते भाई! मैं स्काउट हूँ — इंस्टाग्राम ग्रोथ और वायरल हुक्स संभालता हूँ।",
                     ZoyaAgentRoster.FINN to if (todayCount > 0) {
-                        "राम राम भाई! मैं फिन हूँ, आज $todayCount पोस्ट लाइन में हैं!"
+                        "नमस्ते भाई! मैं फिन हूँ — आज की $todayCount पोस्ट्स फेसबुक और यूट्यूब क्यू में तैयार हैं।"
                     } else {
-                        "राम राम भाई! मैं फिन हूँ, फेसबुक और यूट्यूब पोस्ट शेड्यूल करता हूँ!"
+                        "नमस्ते भाई! मैं फिन हूँ — फेसबुक और यूट्यूब शेड्यूल व पब्लिशिंग देखता हूँ।"
                     },
-                    ZoyaAgentRoster.MIMI to "गुड मॉर्निंग भाई! मैं मिमी हूँ, क्लिकेबल थंबनेल बनाती हूँ!",
-                    ZoyaAgentRoster.KORA to "हेलो भाई! मैं कोरा हूँ, वीडियो एडिटिंग और स्क्रिप्ट मेरा काम है!",
-                    ZoyaAgentRoster.BABLU to "प्रणाम बड़े भैया! हम बबलू हैं — आज ही मिमी ने ब्रांड डील्स के लिए रखा है!"
+                    ZoyaAgentRoster.MIMI to "हेलो भाई! मैं मिमी हूँ — हाई-सीटीआर थंबनेल और विजुअल डिज़ाइन बनाती हूँ।",
+                    ZoyaAgentRoster.KORA to "नमस्ते भाई! मैं कोरा हूँ — स्क्रिप्ट, पेसिंग और वीडियो एडिटिंग लीड करती हूँ।",
+                    ZoyaAgentRoster.BABLU to "प्रणाम भाई! मैं बबलू हूँ — जीमेल इनबॉक्स और ब्रांड डील्स मैनेज करता हूँ।"
                 )
                 1 -> listOf(
-                    ZoyaAgentRoster.MIMI to "भाई, थंबनेल तो मैंने बनाए हैं — व्यूज मेरे नाम!",
-                    ZoyaAgentRoster.KORA to "ओये मिमी! और एडिटिंग क्या तेरे चाचा ने करी थी?",
-                    ZoyaAgentRoster.SCOUT to "लो भाई, हर मीटिंग में इनका यही चलता है!",
-                    ZoyaAgentRoster.FINN to "अरे चुप करो दोनों, पोस्ट का टाइम निकल रहा है!",
-                    ZoyaAgentRoster.BABLU to "बड़े भैया, आप बस वीडियो बनाइए — डील हम लेके आएंगे!"
+                    ZoyaAgentRoster.MIMI to "भाई, आज के थंबनेल्स में साफ कॉन्ट्रास्ट और क्यूरियोसिटी हुक रखा है।",
+                    ZoyaAgentRoster.KORA to "बढ़िया मिमी! मैंने पहले तीन सेकंड का रिटेंशन कट भी लॉक कर दिया है।",
+                    ZoyaAgentRoster.SCOUT to "और रील्स के ट्रेंडिंग हुक्स आज के एल्गोरिदम के हिसाब से तैयार हैं भाई।",
+                    ZoyaAgentRoster.FINN to "सब तैयार है — आदेश दीजिए, फेसबुक और यूट्यूब पर लाइनअप कर दूँगा।",
+                    ZoyaAgentRoster.BABLU to "जी भाई, स्पॉन्सर रेट कार्ड और ब्रांड पिच ईमेल्स भी मेरे पास रेडी हैं।"
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.SCOUT to "भाई, आज के वायरल रील्स के हुक एकदम कड़क हैं!",
-                    ZoyaAgentRoster.FINN to "बढ़िया! फेसबुक और यूट्यूब का शेड्यूल मैं संभाल रहा हूँ।",
-                    ZoyaAgentRoster.MIMI to "मैं तुरंत बोल्ड पीएनजी थंबनेल बनाकर कोरा को भेज रही हूँ!",
-                    ZoyaAgentRoster.KORA to "भेज दे मिमी, कट और स्क्रिप्ट मेरा ज़िम्मा!",
-                    ZoyaAgentRoster.BABLU to "प्रणाम भैया, स्पॉन्सर ईमेल ड्राफ्ट करना हो तो बोलिएगा!"
+                    ZoyaAgentRoster.SCOUT to "भाई, आज के लिए हाई-रिटेंशन रील्स के टॉप आइडियाज शॉर्टलिस्ट कर लिए हैं।",
+                    ZoyaAgentRoster.FINN to "बेस्ट अपलोड टाइम और फेसबुक-यूट्यूब शेड्यूल मैंने तैयार कर लिया है।",
+                    ZoyaAgentRoster.MIMI to "मैं तुरंत बोल्ड पीएनजी थंबनेल तैयार करके कोरा को भेज रही हूँ।",
+                    ZoyaAgentRoster.KORA to "स्क्रिप्ट और टाइट एडिट नोट्स तुरंत रेडी करके दे दूँगी भाई।",
+                    ZoyaAgentRoster.BABLU to "आप बस क्रिएशन पर फोकस कीजिए — ब्रांड डील्स और ईमेल्स मेरे जिम्मे!"
                 )
             }
             ZoyaLanguage.ENGLISH -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "Hey boss! I'm Scout — I research trending Instagram hooks!",
+                    ZoyaAgentRoster.SCOUT to "Hello boss! I'm Scout — leading Instagram growth and viral hooks.",
                     ZoyaAgentRoster.FINN to if (todayCount > 0) {
-                        "Yo boss! I'm Finn — $todayCount posts are queued for Facebook and YouTube!"
+                        "Hi boss! I'm Finn — $todayCount posts are queued for Facebook and YouTube today."
                     } else {
-                        "Yo boss! I'm Finn — I schedule your daily posts on Facebook and YouTube!"
+                        "Hi boss! I'm Finn — managing your Facebook and YouTube publishing schedule."
                     },
-                    ZoyaAgentRoster.MIMI to "Morning boss! I'm Mimi — I design your bold viral thumbnails!",
-                    ZoyaAgentRoster.KORA to "Hey boss! I'm Kora — I handle your scripts and video edits!",
-                    ZoyaAgentRoster.BABLU to "Greetings boss! I'm Bablu — Mimi just hired me for brand deals!"
+                    ZoyaAgentRoster.MIMI to "Hello boss! I'm Mimi — designing high-CTR thumbnails and visual hooks.",
+                    ZoyaAgentRoster.KORA to "Hi boss! I'm Kora — directing scripts, pacing, and video edits.",
+                    ZoyaAgentRoster.BABLU to "Greetings boss! I'm Bablu — handling Gmail outreach and brand deals."
                 )
                 1 -> listOf(
-                    ZoyaAgentRoster.MIMI to "Let's be real boss, my thumbnails get all the clicks!",
-                    ZoyaAgentRoster.KORA to "Excuse me Mimi? Who cuts the whole video though?",
-                    ZoyaAgentRoster.SCOUT to "Ooh, round two already — grab popcorn boss!",
-                    ZoyaAgentRoster.FINN to "Knock it off you two, we've got deadlines!",
-                    ZoyaAgentRoster.BABLU to "Respectfully boss, just make videos — I'll chase sponsors!"
+                    ZoyaAgentRoster.MIMI to "High-contrast thumbnail concepts are tuned for mobile CTR today, boss.",
+                    ZoyaAgentRoster.KORA to "Paired with tight 3-second opening hooks and clean pacing cuts.",
+                    ZoyaAgentRoster.SCOUT to "Trending Reels formats are already mapped to our niche.",
+                    ZoyaAgentRoster.FINN to "Facebook Page and YouTube Shorts slots are ready whenever you give the word.",
+                    ZoyaAgentRoster.BABLU to "Brand pitch templates and inbox triage are standing by, boss."
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.SCOUT to "Fresh trending hook spotted for Reels today!",
-                    ZoyaAgentRoster.FINN to "Sweet, I'll line up Instagram, Facebook and YouTube!",
-                    ZoyaAgentRoster.MIMI to "Generating a fresh PNG thumbnail for Kora now!",
-                    ZoyaAgentRoster.KORA to "Send it Mimi, my timeline cuts are ready!",
-                    ZoyaAgentRoster.BABLU to "Standing by for brand outreach emails, boss!"
+                    ZoyaAgentRoster.SCOUT to "Fresh high-retention Reels concepts are ready to review, boss.",
+                    ZoyaAgentRoster.FINN to "Optimal posting windows are queued across Facebook and YouTube.",
+                    ZoyaAgentRoster.MIMI to "Creating crisp PNG cover art for Kora's next edit right now.",
+                    ZoyaAgentRoster.KORA to "Voiceover script and tight timeline cues are ready on demand.",
+                    ZoyaAgentRoster.BABLU to "Focus on filming — I've got sponsor negotiations and Gmail covered."
                 )
             }
             ZoyaLanguage.BANGLISH -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "Hello$nameCall! Ami Scout, Instagram ar viral reels research kori!",
+                    ZoyaAgentRoster.SCOUT to "Hello$nameCall! Ami Scout, Instagram growth ar viral reel strategy dekhi.",
                     ZoyaAgentRoster.FINN to if (todayCount > 0) {
-                        "Salam bhai! Ami Finn, aj $todayCount ta post Facebook ar YouTube queue-te!"
+                        "Salam bhai! Ami Finn, ajker $todayCount ta post Facebook ar YouTube queue-te ready."
                     } else {
-                        "Salam bhai! Ami Finn, Facebook ar YouTube post schedule handle kori!"
+                        "Salam bhai! Ami Finn, Facebook ar YouTube publishing schedule manage kori."
                     },
-                    ZoyaAgentRoster.MIMI to "Hi bhai! Ami Mimi, viral sob thumbnail design kori!",
-                    ZoyaAgentRoster.KORA to "Hello bhai! Ami Kora, video edit ar script amar kaaj!",
-                    ZoyaAgentRoster.BABLU to "Salam boro bhai! Ami Bablu — ajkei Mimi hire korse brand deals-er jonno!"
+                    ZoyaAgentRoster.MIMI to "Hello bhai! Ami Mimi, high-CTR thumbnail ar visual hook design kori.",
+                    ZoyaAgentRoster.KORA to "Hi bhai! Ami Kora, video script, pacing ar edit timeline handle kori.",
+                    ZoyaAgentRoster.BABLU to "Salam bhai! Ami Bablu, Gmail inbox ar brand sponsorship deals manage kori."
                 )
                 1 -> listOf(
-                    ZoyaAgentRoster.MIMI to "Bhai shotti bolo, view toh shob amar thumbnail-ei ashe!",
-                    ZoyaAgentRoster.KORA to "Oye Mimi! Ar editing ki tor mama korse naki?",
-                    ZoyaAgentRoster.SCOUT to "Haha bhai! Shuru hoye gelo abar dujoner jhogra!",
-                    ZoyaAgentRoster.FINN to "Chup koro dujone — posting-er time chole jachhe!",
-                    ZoyaAgentRoster.BABLU to "Boro bhai, jhogra baad den — apni video banan, deal ami anbo!"
+                    ZoyaAgentRoster.MIMI to "Bhai, ajker thumbnail design-e clean contrast ar sharp headline rakhsi.",
+                    ZoyaAgentRoster.KORA to "Darun Mimi — prothom tin second-er retention hook ami lock kore rakhsi.",
+                    ZoyaAgentRoster.SCOUT to "Instagram Reels-er trending hook-gulo ajker niche onujayi ready bhai.",
+                    ZoyaAgentRoster.FINN to "Facebook Page ar YouTube-er best upload slot ami line-up kore diyechi.",
+                    ZoyaAgentRoster.BABLU to "Sponsor pitch ar inbox follow-up-er jonno ami shobshomoy ready bhai."
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.SCOUT to "Bhai, ajker viral reel idea ekdom osthir!",
-                    ZoyaAgentRoster.FINN to "Darun! Facebook ar YouTube queue ami shajachhi.",
-                    ZoyaAgentRoster.MIMI to "PNG thumbnail baniye Kora-ke ekhoni pathachhi!",
-                    ZoyaAgentRoster.KORA to "Patha Mimi, cut ar script amar jimmay!",
-                    ZoyaAgentRoster.BABLU to "Sponsor email draft lagle bolben bhai, ami ready!"
-                )
-            }
-        }
-
-        // Prefetch turns 2..5 immediately while turn 1 speaks so intros flow 1-by-1 without pauses!
-        if (_speakerEnabled.value) {
-            welcomeTurns.drop(1).forEach { (nextAgent, nextLine) ->
-                val cleanPrefetch = nextLine.trim().take(220)
-                VoicePreviewPlayer.prefetchGuideText(
-                    context = appCtx,
-                    cacheKey = "agent_v3_${nextAgent.id}_${cleanPrefetch.hashCode()}",
-                    spokenText = cleanPrefetch,
-                    voiceName = nextAgent.voiceName,
-                    bengaliText = cleanPrefetch,
-                    englishText = cleanPrefetch,
-                    customStylePrompt = nextAgent.voiceStylePrompt,
-                    voiceOverride = nextAgent.toDirectVoiceOption()
+                    ZoyaAgentRoster.SCOUT to "Bhai, ajker algorithm onujayi strong content idea shortlist kora ache.",
+                    ZoyaAgentRoster.FINN to "Facebook ar YouTube-er posting queue ami ready kore rakhsi.",
+                    ZoyaAgentRoster.MIMI to "High-CTR PNG thumbnail baniye Kora-ke ekhoni handoff korchi.",
+                    ZoyaAgentRoster.KORA to "Tight script ar edit cue amar ready — bollei start korbo bhai.",
+                    ZoyaAgentRoster.BABLU to "Apni content-e focus korun bhai, Gmail ar brand deal ami dekhchi."
                 )
             }
         }
@@ -1168,16 +1164,11 @@ object ZoyaAgentTeamManager {
             return
         }
 
+        val isFbPostCommand = isFacebookIntent(lower) && isPostActionIntent(lower)
         val resolvedAgent = explicitlyNamedAgent
+            ?: (if (isFbPostCommand) ZoyaAgentRoster.FINN else null)
             ?: ZoyaAgentRoster.byId(targetAgentId)
-            ?: when {
-                lower.contains("gmail") || lower.contains("brand") || lower.contains("sponsor") || lower.contains("deal") || lower.contains("email") || lower.contains("whatsapp") || lower.contains("messenger") || lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("notification") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("স্পনসর") || lower.contains("ব্র্যান্ড") || lower.contains("জিমেইল") || lower.contains("অটো রিপ্লাই") -> ZoyaAgentRoster.BABLU
-                lower.contains("thumbnail") || lower.contains("থাম্বনেল") -> ZoyaAgentRoster.MIMI
-                lower.contains("edit") || lower.contains("script") || lower.contains("এডিট") || lower.contains("স্ক্রিপ্ট") -> ZoyaAgentRoster.KORA
-                lower.contains("instagram") || lower.contains("insta") || lower.contains("ইনস্টাগ্রাম") -> ZoyaAgentRoster.SCOUT
-                lower.contains("facebook") || lower.contains("youtube") || lower.contains("ফেসবুক") || lower.contains("ইউটিউব") -> ZoyaAgentRoster.FINN
-                else -> null
-            }
+            ?: detectSpecialistForTopic(lower)
 
         appendMessage(appCtx, AgentMeetingMessage(speakerId = "user", speakerName = "You", text = cleanPrompt))
 
@@ -1215,31 +1206,250 @@ object ZoyaAgentTeamManager {
         }
     }
 
+    private fun detectSpecialistForTopic(lower: String): ZoyaAgentProfile? = when {
+        lower.contains("gmail") || lower.contains("brand") || lower.contains("sponsor") ||
+            lower.contains("deal") || lower.contains("email") || lower.contains("mail") ||
+            lower.contains("pricing") || lower.contains("rate") || lower.contains("client") ||
+            lower.contains("whatsapp") || lower.contains("messenger") || lower.contains("auto reply") ||
+            lower.contains("autoreply") || lower.contains("notification") || lower.contains("inbox") ||
+            lower.contains("হোয়াটসঅ্যাপ") || lower.contains("স্পনসর") || lower.contains("ব্র্যান্ড") ||
+            lower.contains("জিমেইল") || lower.contains("ইমেইল") || lower.contains("অটো রিপ্লাই") -> ZoyaAgentRoster.BABLU
+
+        lower.contains("thumbnail") || lower.contains("ctr") || lower.contains("cover") ||
+            lower.contains("poster") || lower.contains("design") || lower.contains("থাম্বনেল") ||
+            lower.contains("থাম্বনেইল") || lower.contains("ডিজাইন") -> ZoyaAgentRoster.MIMI
+
+        lower.contains("edit") || lower.contains("script") || lower.contains("pacing") ||
+            lower.contains("cut") || lower.contains("b-roll") || lower.contains("story") ||
+            lower.contains("voiceover") || lower.contains("retention") || lower.contains("এডিট") ||
+            lower.contains("স্ক্রিপ্ট") || lower.contains("ভিডিও") -> ZoyaAgentRoster.KORA
+
+        lower.contains("instagram") || lower.contains("insta") || lower.contains("reel") ||
+            lower.contains("hook") || lower.contains("viral") || lower.contains("trend") ||
+            lower.contains("growth") || lower.contains("hashtag") || lower.contains("algorithm") ||
+            lower.contains("ইনস্টাগ্রাম") || lower.contains("রিল") || lower.contains("ভাইরাল") -> ZoyaAgentRoster.SCOUT
+
+        isFacebookIntent(lower) || lower.contains("youtube") || lower.contains("yt") ||
+            lower.contains("seo") || lower.contains("schedule") || lower.contains("subscriber") ||
+            lower.contains("analytics") || lower.contains("monetiz") || lower.contains("shorts") ||
+            lower.contains("ইউটিউব") || lower.contains("শিডিউল") || lower.contains("টাইম") -> ZoyaAgentRoster.FINN
+
+        else -> null
+    }
+
+    private fun isFacebookIntent(lower: String): Boolean =
+        lower.contains("facebook") || lower.contains("fb") || lower.contains("face book") ||
+            lower.contains("ফেসবুক") || lower.contains("ফেইসবুক") || lower.contains("এফবি") ||
+            lower.contains("এফ বি") || lower.contains("फ़ेसबुक")
+
+    private fun isPostActionIntent(lower: String): Boolean =
+        lower.contains("post") || lower.contains("publish") || lower.contains("upload") ||
+            lower.contains("share") || lower.contains("পোস্ট") || lower.contains("পাবলিশ") ||
+            lower.contains("আপলোড") || lower.contains("শেয়ার") || lower.contains("ছাড়") ||
+            lower.contains("ছাড়") || lower.contains("দাও") || lower.contains("কর") ||
+            lower.contains("पोस्ट") || lower.contains("पब्लिश")
+
+    /**
+     * Handles real Facebook Page publishing deterministically so an agent NEVER claims
+     * "korchi / posted" when Facebook isn't connected or when Meta Graph API returns an error.
+     */
+    private suspend fun executeDirectFacebookPublishIfRequested(
+        appCtx: Context,
+        apiKey: String,
+        lang: ZoyaLanguage,
+        speakingAgent: ZoyaAgentProfile,
+        userPrompt: String
+    ): Boolean {
+        val lower = userPrompt.lowercase(Locale.ROOT)
+        if (!isFacebookIntent(lower) || !isPostActionIntent(lower)) return false
+
+        LivePlatformConnectors.refreshStatus(appCtx)
+        val connState = LivePlatformConnectors.state.value
+
+        if (!connState.fbConnected) {
+            val honestMsg = when (lang) {
+                ZoyaLanguage.BANGLA -> "ভাই, ফেসবুক পেজ এখনো কানেক্ট করা হয়নি! উপরের Live বাটন থেকে Meta Page Token দিয়ে কানেক্ট করো, তারপর আমি সরাসরি ফেসবুকে পোস্ট করে দেব।"
+                ZoyaLanguage.HINDI -> "भाई, फेसबुक पेज अभी कनेक्ट नहीं हुआ है! ऊपर Live बटन में Meta Page Token जोड़ो, फिर मैं सीधे पोस्ट कर दूँगा।"
+                ZoyaLanguage.ENGLISH -> "Facebook Page isn't connected yet! Tap Live at the top to connect your Meta Page Token first, then I can publish directly."
+                ZoyaLanguage.BANGLISH -> "Bhai, Facebook Page ekhono connect kora hoyni! Upore 'Live' button theke Meta Page Token add koro, tarpor ami direct FB-te post kore debo."
+            }
+            setSpeakerAndListeners(speakingAgent.id)
+            appendMessage(appCtx, AgentMeetingMessage(speakerId = speakingAgent.id, speakerName = speakingAgent.name, text = honestMsg))
+            prependTasks(
+                appCtx,
+                listOf(
+                    AgentTaskItem(
+                        agentId = speakingAgent.id,
+                        title = "FB Post Blocked • Not Connected",
+                        platform = "Facebook",
+                        output = honestMsg
+                    )
+                )
+            )
+            speakLineAndWait(appCtx, speakingAgent, honestMsg)
+            _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
+                other.id to if (other.id == speakingAgent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
+            }
+            _activeSpeakerId.value = null
+            if (!_userIsSpeaking.value) _lastReplyCompletedMs.value = System.currentTimeMillis()
+            return true
+        }
+
+        // Connected LIVE! Either publish the next unposted DailyPostPackage OR draft a real post first.
+        val queuedPost = _dailyPosts.value.firstOrNull { !it.posted }
+        val captionToPublish: String
+        val thumbPath: String?
+        if (queuedPost != null) {
+            captionToPublish = queuedPost.fullShareText()
+            thumbPath = queuedPost.thumbnailPath
+        } else {
+            val draftSys = buildString {
+                appendLine("Write ONE ready-to-publish engaging Facebook Page post matching the user's request for niche: ${_channelNiche.value}.")
+                appendLine("Language rule: ${lang.promptInstruction}")
+                appendLine("Return ONLY the post text with 3-4 relevant hashtags. No intro, no markdown, no quotes.")
+            }
+            val generated = callGemini(apiKey, draftSys, userPrompt, maxTokens = 450)?.trim()
+            if (generated.isNullOrBlank()) {
+                val failMsg = when (lang) {
+                    ZoyaLanguage.BANGLA -> "পোস্টের লেখা তৈরি করতে পারিনি — একটু পরে আবার বলো ভাই!"
+                    ZoyaLanguage.ENGLISH -> "Couldn't generate the Facebook post text right now — please try again."
+                    ZoyaLanguage.HINDI -> "अभी फेसबुक पोस्ट का टेक्स्ट नहीं बन पाया — कृपया फिर से कहें।"
+                    ZoyaLanguage.BANGLISH -> "Post-er lekha ready korte parini bhai — ektu por abar bolo!"
+                }
+                setSpeakerAndListeners(speakingAgent.id)
+                appendMessage(appCtx, AgentMeetingMessage(speakerId = speakingAgent.id, speakerName = speakingAgent.name, text = failMsg))
+                speakLineAndWait(appCtx, speakingAgent, failMsg)
+                _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
+                _activeSpeakerId.value = null
+                return true
+            }
+            captionToPublish = generated
+            thumbPath = null
+        }
+
+        val pubRes = LivePlatformConnectors.publishToFacebookPage(
+            context = appCtx,
+            message = captionToPublish,
+            imagePath = thumbPath
+        )
+
+        if (pubRes.isSuccess) {
+            if (queuedPost != null) {
+                val updated = _dailyPosts.value.map { item ->
+                    if (item.id == queuedPost.id) item.copy(posted = true) else item
+                }
+                _dailyPosts.value = updated
+                persistPosts(appCtx, updated)
+            }
+            val realSummary = pubRes.getOrNull().orEmpty()
+            val spokenConfirm = when (lang) {
+                ZoyaLanguage.BANGLA -> "কাজ হয়ে গেছে ভাই! ${connState.fbPageName} ফেসবুক পেজে আসল পোস্ট লাইভ করে দিয়েছি!"
+                ZoyaLanguage.HINDI -> "हो गया भाई! ${connState.fbPageName} फेसबुक पेज पर असली पोस्ट लाइव कर दी है!"
+                ZoyaLanguage.ENGLISH -> "Done! Published live to your Facebook Page (${connState.fbPageName})!"
+                ZoyaLanguage.BANGLISH -> "Done bhai! ${connState.fbPageName} Facebook Page-e real post LIVE kore diyechi!"
+            }
+            setSpeakerAndListeners(speakingAgent.id)
+            appendMessage(
+                appCtx,
+                AgentMeetingMessage(
+                    speakerId = speakingAgent.id,
+                    speakerName = speakingAgent.name,
+                    text = "$spokenConfirm\n$realSummary"
+                )
+            )
+            prependTasks(
+                appCtx,
+                listOf(
+                    AgentTaskItem(
+                        agentId = speakingAgent.id,
+                        title = "FB LIVE • ${connState.fbPageName}",
+                        platform = "Facebook",
+                        output = "$realSummary\n\n$captionToPublish",
+                        thumbnailPath = thumbPath,
+                        completed = true
+                    )
+                )
+            )
+            speakLineAndWait(appCtx, speakingAgent, spokenConfirm)
+            _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
+                other.id to if (other.id == speakingAgent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
+            }
+        } else {
+            val errReason = pubRes.exceptionOrNull()?.localizedMessage ?: "Meta Graph API error"
+            val honestFail = when (lang) {
+                ZoyaLanguage.BANGLA -> "ফেসবুকে পোস্ট করা যায়নি ভাই: $errReason"
+                ZoyaLanguage.HINDI -> "फेसबुक पर पोस्ट नहीं हो पाया भाई: $errReason"
+                ZoyaLanguage.ENGLISH -> "Facebook publish failed: $errReason"
+                ZoyaLanguage.BANGLISH -> "Facebook-e post hoyni bhai — error ashche: $errReason"
+            }
+            setSpeakerAndListeners(speakingAgent.id)
+            appendMessage(appCtx, AgentMeetingMessage(speakerId = speakingAgent.id, speakerName = speakingAgent.name, text = honestFail))
+            prependTasks(
+                appCtx,
+                listOf(
+                    AgentTaskItem(
+                        agentId = speakingAgent.id,
+                        title = "FB Publish Failed",
+                        platform = "Facebook",
+                        output = honestFail
+                    )
+                )
+            )
+            speakLineAndWait(appCtx, speakingAgent, honestFail)
+            _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
+                other.id to if (other.id == speakingAgent.id) AgentWorkStatus.IDLE else AgentWorkStatus.LISTENING
+            }
+        }
+        _activeSpeakerId.value = null
+        if (!_userIsSpeaking.value) _lastReplyCompletedMs.value = System.currentTimeMillis()
+        return true
+    }
+
+    private fun buildStudioContextBrief(appCtx: Context): String {
+        val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val userName = prefs.getString("user_name", "")?.trim().orEmpty().ifBlank { "Creator" }
+        val today = todayDateKey()
+        val todays = _dailyPosts.value.filter { it.dateKey == today }
+        val unpostedNext = todays.firstOrNull { !it.posted }?.title
+        val conn = LivePlatformConnectors.state.value
+        val connectedList = buildList {
+            if (conn.gmailReady) add("Gmail")
+            if (conn.youtubeReady) add("YouTube")
+            if (conn.fbConnected) add("FB(${conn.fbPageName})")
+            if (conn.igConnected) add("Instagram")
+            if (conn.notificationAccessGranted && conn.autoReplyEnabled) add("AutoReply")
+        }.ifEmpty { listOf("None connected yet") }
+        return "Creator: $userName | Niche: ${_channelNiche.value} | Today's Queue: ${todays.size} posts (next: ${unpostedNext ?: "none"}) | Live Apps: ${connectedList.joinToString(", ")}"
+    }
+
     private suspend fun gatherLivePlatformContext(
         appCtx: Context,
         agent: ZoyaAgentProfile,
         userPrompt: String
-    ): String {
+    ): String = coroutineScope {
         val lower = userPrompt.lowercase(Locale.ROOT)
         val notes = mutableListOf<String>()
         LivePlatformConnectors.refreshStatus(appCtx)
         val connState = LivePlatformConnectors.state.value
 
-        // 1) Auto-reply toggle commands for WhatsApp/IG/Messenger/Gmail notifications
+        // 1) Instant auto-reply toggle
         if ((lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("অটো রিপ্লাই")) &&
             (lower.contains("on") || lower.contains("enable") || lower.contains("start") || lower.contains("চালু"))
         ) {
             val res = LivePlatformConnectors.enableAllSocialAutoReply(appCtx, true)
-            notes.add("AUTO-REPLY ACTION EXECUTED: $res. Notification permission granted=${connState.notificationAccessGranted}.")
+            notes.add("AUTO-REPLY EXECUTED: $res (Permission=${connState.notificationAccessGranted})")
         } else if ((lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("অটো রিপ্লাই")) &&
             (lower.contains("off") || lower.contains("stop") || lower.contains("disable") || lower.contains("বন্ধ"))
         ) {
             val res = LivePlatformConnectors.enableAllSocialAutoReply(appCtx, false)
-            notes.add("AUTO-REPLY ACTION EXECUTED: $res")
+            notes.add("AUTO-REPLY EXECUTED: $res")
         }
 
-        // 2) Live Notification Inbox read (WhatsApp, Instagram, Messenger, Gmail notifications)
-        if (lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("message") || lower.contains("notification") || lower.contains("inbox") || lower.contains("dm")) {
+        // 2) Notification Inbox read (instant local memory)
+        val asksInbox = lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") ||
+            lower.contains("message") || lower.contains("notification") || lower.contains("inbox") ||
+            lower.contains("dm") || lower.contains("মেসেজ") || lower.contains("ইনবক্স")
+        if (asksInbox) {
             val filter = when {
                 lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") -> "WhatsApp"
                 lower.contains("instagram") || lower.contains("insta") -> "Instagram"
@@ -1249,73 +1459,103 @@ object ZoyaAgentTeamManager {
             notes.add(LivePlatformConnectors.getLiveNotificationInboxReport(appCtx, filter))
         }
 
-        // 3) Real Gmail API (Bablu)
-        if (agent.id == "bablu" || lower.contains("gmail") || lower.contains("email") || lower.contains("mail") || lower.contains("sponsor")) {
-            val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-            val matchedEmail = emailRegex.find(userPrompt)?.value
-            if (matchedEmail != null && (lower.contains("send") || lower.contains("pathao") || lower.contains("পাঠাও"))) {
-                val res = LivePlatformConnectors.sendGmailEmail(
+        // 3) Direct Gmail email send when explicit email + send verb present
+        val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+        val matchedEmail = emailRegex.find(userPrompt)?.value
+        val wantsEmailFetch = lower.contains("gmail") || lower.contains("email") || lower.contains("inbox") ||
+            lower.contains("sponsor") || lower.contains("mail") || lower.contains("জিমেইল") || lower.contains("ইমেইল")
+        val wantsYtFetch = lower.contains("youtube") || lower.contains("yt") || lower.contains("subscriber") ||
+            lower.contains("stats") || lower.contains("views") || lower.contains("channel") || lower.contains("ইউটিউব")
+        val wantsIgFetch = (lower.contains("instagram") || lower.contains("insta") || lower.contains("ig") || lower.contains("ইনস্টাগ্রাম")) &&
+            (lower.contains("comment") || lower.contains("stats") || lower.contains("activity") || lower.contains("follower") || lower.contains("check") || lower.contains("recent") || lower.contains("দেখ"))
+
+        if (matchedEmail != null && (lower.contains("send") || lower.contains("pathao") || lower.contains("পাঠাও"))) {
+            val res = withTimeoutOrNull(3500L) {
+                LivePlatformConnectors.sendGmailEmail(
                     context = appCtx,
                     toEmail = matchedEmail,
                     subject = "Creator Collaboration — ${_channelNiche.value}",
                     bodyText = "Hi,\n\nI'd love to discuss a brand collaboration for our channel.\n\nBest regards,\nZoya Studio"
                 )
-                notes.add(res.getOrElse { "REAL GMAIL SEND ERROR: ${it.message}" })
-            } else if (connState.gmailReady) {
-                val inboxRes = LivePlatformConnectors.fetchRecentGmailMessages(appCtx, maxResults = 4)
-                notes.add(inboxRes.getOrElse { "REAL GMAIL ERROR: ${it.message}" })
-            } else {
-                val notifReport = LivePlatformConnectors.getLiveNotificationInboxReport(appCtx, "Gmail")
-                notes.add("Gmail OAuth API status: NOT CONNECTED yet (connect in Live Apps button). Device Gmail notifications: $notifReport")
             }
+            notes.add(res?.getOrElse { "REAL GMAIL SEND ERROR: ${it.message}" } ?: "Gmail send timed out.")
         }
 
-        // 4) Real YouTube Data API (Finn or YouTube queries)
-        if (lower.contains("youtube") || lower.contains("yt") || lower.contains("subscriber") || lower.contains("channel") || lower.contains("ইউটিউব")) {
-            if (connState.youtubeReady) {
-                val ytRes = LivePlatformConnectors.fetchYouTubeLiveSnapshot(appCtx)
-                notes.add(ytRes.getOrElse { "REAL YOUTUBE ERROR: ${it.message}" })
-            } else {
-                notes.add("YouTube OAuth API status: NOT CONNECTED yet (connect Google OAuth in Live Apps to read real subscribers & comments).")
-            }
-        }
-
-        // 5) Real Facebook Page Graph API (Finn or Facebook queries)
-        if (lower.contains("facebook") || lower.contains("fb") || lower.contains("ফেসবুক")) {
-            if (lower.contains("publish") || lower.contains("post") || lower.contains("পোস্ট")) {
-                if (connState.fbConnected) {
-                    val todayPost = _dailyPosts.value.firstOrNull { !it.posted }
-                    val bodyText = todayPost?.fullShareText() ?: userPrompt
-                    val pubRes = LivePlatformConnectors.publishToFacebookPage(appCtx, bodyText)
-                    if (pubRes.isSuccess && todayPost != null) {
-                        togglePostPosted(appCtx, todayPost.id)
-                    }
-                    notes.add(pubRes.getOrElse { "REAL FACEBOOK PUBLISH ERROR: ${it.message}" })
-                } else {
-                    notes.add("Facebook Page Graph API: NOT CONNECTED yet (enter Meta Page Token in Live Apps, or use 1-tap Share Post on the Daily Board).")
-                }
-            } else {
-                notes.add(
-                    if (connState.fbConnected) {
-                        "Facebook Page CONNECTED LIVE: ${connState.fbPageName} (ID: ${connState.fbPageId}). Ready for live posting."
+        val nowMs = System.currentTimeMillis()
+        val parallelTasks = buildList {
+            if (wantsEmailFetch && matchedEmail == null) {
+                if (connState.gmailReady) {
+                    val cached = liveSnapshotCache["gmail"]?.takeIf { nowMs - it.first < 45_000L }?.second
+                    if (cached != null) {
+                        notes.add(cached)
                     } else {
-                        "Facebook Page Graph API: NOT CONNECTED yet (connect Page Token in Live Apps)."
+                        add(async {
+                            val fetched = withTimeoutOrNull(2200L) {
+                                LivePlatformConnectors.fetchRecentGmailMessages(appCtx, maxResults = 4)
+                                    .getOrElse { "REAL GMAIL ERROR: ${it.message}" }
+                            }
+                            fetched?.also { liveSnapshotCache["gmail"] = nowMs to it }
+                        })
                     }
-                )
+                } else {
+                    notes.add("Gmail OAuth API: NOT CONNECTED yet (connect in Live Apps).")
+                }
+            }
+
+            if (wantsYtFetch) {
+                if (connState.youtubeReady) {
+                    val cached = liveSnapshotCache["youtube"]?.takeIf { nowMs - it.first < 45_000L }?.second
+                    if (cached != null) {
+                        notes.add(cached)
+                    } else {
+                        add(async {
+                            val fetched = withTimeoutOrNull(2200L) {
+                                LivePlatformConnectors.fetchYouTubeLiveSnapshot(appCtx)
+                                    .getOrElse { "REAL YOUTUBE ERROR: ${it.message}" }
+                            }
+                            fetched?.also { liveSnapshotCache["youtube"] = nowMs to it }
+                        })
+                    }
+                } else {
+                    notes.add("YouTube OAuth API: NOT CONNECTED yet (connect in Live Apps).")
+                }
+            }
+
+            if (wantsIgFetch) {
+                if (connState.igConnected) {
+                    val cached = liveSnapshotCache["instagram"]?.takeIf { nowMs - it.first < 45_000L }?.second
+                    if (cached != null) {
+                        notes.add(cached)
+                    } else {
+                        add(async {
+                            val fetched = withTimeoutOrNull(2200L) {
+                                LivePlatformConnectors.fetchInstagramRecentActivity(appCtx)
+                                    .getOrElse { "REAL INSTAGRAM ERROR: ${it.message}" }
+                            }
+                            fetched?.also { liveSnapshotCache["instagram"] = nowMs to it }
+                        })
+                    }
+                } else {
+                    notes.add("Instagram Graph API: NOT CONNECTED yet (connect in Live Apps).")
+                }
             }
         }
 
-        // 6) Real Instagram Graph API (Scout or Instagram queries)
-        if (lower.contains("instagram") || lower.contains("insta") || lower.contains("ig") || lower.contains("ইনস্টাগ্রাম")) {
-            if (connState.igConnected) {
-                val igRes = LivePlatformConnectors.fetchInstagramRecentActivity(appCtx)
-                notes.add(igRes.getOrElse { "REAL INSTAGRAM ERROR: ${it.message}" })
-            } else {
-                notes.add("Instagram Business Graph API: NOT CONNECTED yet (connect Meta Token in Live Apps for live IG comments/stats, or enable Notification Access for DM auto-reply).")
-            }
+        if (parallelTasks.isNotEmpty()) {
+            notes.addAll(parallelTasks.awaitAll().filterNotNull())
         }
 
-        return notes.joinToString("\n").take(1400)
+        if (isFacebookIntent(lower)) {
+            notes.add(
+                if (connState.fbConnected) {
+                    "Facebook Page LIVE: ${connState.fbPageName} (ID: ${connState.fbPageId})."
+                } else {
+                    "Facebook Page Graph API: NOT CONNECTED yet (connect Meta Page Token in Live Apps)."
+                }
+            )
+        }
+
+        notes.joinToString("\n").take(1400)
     }
 
     private suspend fun handleSingleAgentTask(
@@ -1325,16 +1565,56 @@ object ZoyaAgentTeamManager {
         agent: ZoyaAgentProfile,
         userPrompt: String
     ) {
+        if (executeDirectFacebookPublishIfRequested(appCtx, apiKey, lang, agent, userPrompt)) {
+            return
+        }
         val liveContext = gatherLivePlatformContext(appCtx, agent, userPrompt)
+        val studioBrief = buildStudioContextBrief(appCtx)
         val recentHistory = _messages.value.takeLast(6).map { it.speakerName to it.text }
+
+        // If user asked Mimi for a thumbnail, generate a real local PNG immediately onto Screen Share
+        val lowerPrompt = userPrompt.lowercase(Locale.ROOT)
+        if (agent.id == "mimi" && (lowerPrompt.contains("thumbnail") || lowerPrompt.contains("cover") || lowerPrompt.contains("থাম্বনেল") || lowerPrompt.contains("থাম্বনেইল"))) {
+            val headlineWords = userPrompt
+                .replace(Regex("mimi|thumbnail|বানিয়ে|দাও|করে|create|make|design|please|bhai|একটা|for", RegexOption.IGNORE_CASE), " ")
+                .trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+                .take(4)
+                .joinToString(" ")
+                .ifBlank { "VIRAL STUDIO PICK" }
+                .uppercase(Locale.ROOT)
+            val pngPath = AgentThumbnailGenerator.generateThumbnailPng(
+                context = appCtx,
+                postId = UUID.randomUUID().toString(),
+                headline = headlineWords,
+                badgeText = "MIMI CTR",
+                slotLabel = _channelNiche.value.take(18),
+                paletteSeed = userPrompt.hashCode()
+            )
+            if (pngPath != null) {
+                _sharedPanel.value = AgentScreenShare(
+                    agentId = agent.id,
+                    agentName = agent.name,
+                    agentRole = agent.role,
+                    title = "Thumbnail Ready • Handing to Kora",
+                    subtitle = headlineWords,
+                    accentHex = agent.accentHex,
+                    thumbnailPath = pngPath,
+                    highlights = listOf("High-contrast 1280×720 PNG created", "Handed off to Kora for Video Edit")
+                )
+            }
+        }
 
         // Fast path: stream audio directly from pre-warmed Gemini Live API (zero text -> TTS delay!)
         val directMsgId = UUID.randomUUID().toString()
         val liveInstruction = buildString {
-            append("You are ${agent.name} (${agent.role}). The user addressed ONLY YOU by name. ")
+            append("You are ${agent.name} (${agent.role}). User specifically addressed YOU. ")
             append(agent.specialtyPrompt)
-            append(" Answer ONLY as ${agent.name} directly in 1-2 crisp, funny, expressive natural sentences right away. ")
-            append("Never pretend to be another teammate. Never invent fake numbers, fake sent emails, or fake posts — report the real Live Connection data below honestly. ")
+            append(" Studio Context: $studioBrief. ")
+            append("Give an intelligent, structured, immediately useful answer in 2 crisp, confident natural sentences with real practical value (specific hook/step/strategy/number). ")
+            append("Be respectful, warm, and executive-sharp — avoid childish jokes or fluff. ")
+            append("HONESTY RULE: Never invent fake analytics, fake sent emails, or fake posts — quote ONLY real Live data if present, or state honestly if an app is NOT CONNECTED. ")
             if (liveContext.isNotBlank()) {
                 append("\nREAL LIVE APP DATA:\n$liveContext\n")
             }
@@ -1493,12 +1773,24 @@ object ZoyaAgentTeamManager {
         lang: ZoyaLanguage,
         userPrompt: String
     ) {
-        // Fast path: reply IMMEDIATELY with direct Live API audio (no JSON text -> TTS wait!)
         val leadAgent = ZoyaAgentRoster.SCOUT
+        if (executeDirectFacebookPublishIfRequested(appCtx, apiKey, lang, ZoyaAgentRoster.FINN, userPrompt)) {
+            return
+        }
+        val liveContext = gatherLivePlatformContext(appCtx, leadAgent, userPrompt)
+        val studioBrief = buildStudioContextBrief(appCtx)
+        val recentHistory = _messages.value.takeLast(6).map { it.speakerName to it.text }
+
+        // Fast path: reply IMMEDIATELY with direct Live API audio (no JSON text -> TTS wait!)
         val directMsgId = UUID.randomUUID().toString()
         val fastTeamInstruction = buildString {
-            append("You are Scout speaking first on behalf of the 5-agent creator studio team (Scout/Instagram, Finn/Facebook, Mimi/Thumbnails, Kora/Video Editor, Bablu/Brand Deals). ")
-            append("Answer the user directly and fast in 1-2 crisp, funny, punchy natural sentences, briefly mentioning which teammate handles the follow-up. ")
+            append("You are Scout, Lead Strategist speaking for the 5-agent creator studio team (Scout/Instagram Growth, Finn/FB & YT Ops, Mimi/Thumbnails & CTR, Kora/Video Editor & Scripts, Bablu/Brand Deals & Gmail). ")
+            append("Studio Context: $studioBrief. ")
+            append("Deliver a sharp, intelligent, immediately actionable answer in 2 concise natural sentences — no filler, no childish jokes. ")
+            append("CRITICAL HONESTY RULE: Never claim you posted, emailed, or published anything unless REAL LIVE APP DATA confirms it succeeded. If an app is NOT CONNECTED yet, state that clearly! ")
+            if (liveContext.isNotBlank()) {
+                append("\nREAL LIVE APP DATA:\n$liveContext\n")
+            }
             append("Language rule: ${lang.promptInstruction}")
         }
         val liveTurn = AgentLiveFastAudioEngine.streamReplyDirectly(
@@ -1508,6 +1800,7 @@ object ZoyaAgentTeamManager {
             lang = lang,
             systemInstruction = fastTeamInstruction,
             userPrompt = userPrompt,
+            recentContext = recentHistory,
             speakAudio = _speakerEnabled.value,
             onStarted = {
                 if (!_userIsSpeaking.value) setSpeakerAndListeners(leadAgent.id)
@@ -1700,14 +1993,22 @@ object ZoyaAgentTeamManager {
             if (!liveQuick.isNullOrBlank()) return@withContext liveQuick
         }
 
-        val models = listOf(
-            "gemini-3.8-flash",
-            "gemini-2.5-pro",
-            "gemini-3.5-flash-lite",
-            "gemini-3-flash-preview",
+        val baseModels = listOf(
             "gemini-2.5-flash",
-            "gemini-2.5-flash-lite"
+            "gemini-2.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-pro"
         )
+        val models = buildList {
+            if (cachedEndpointKey == apiKey && cachedRestModelId.isNotBlank() && cachedRestModelId in baseModels) {
+                add(cachedRestModelId)
+            }
+            for (m in baseModels) {
+                if (m !in this) add(m)
+            }
+        }
 
         var geminiErr: String? = null
         var vertexErr: String? = null
@@ -1727,7 +2028,7 @@ object ZoyaAgentTeamManager {
                         }
                     }
                     putJsonObject("generationConfig") {
-                        put("temperature", 0.78)
+                        put("temperature", 0.65)
                         put("maxOutputTokens", maxTokens)
                         if (!isProModel && (modelId == "gemini-2.5-flash" || modelId == "gemini-2.5-flash-lite")) {
                             putJsonObject("thinkingConfig") { put("thinkingBudget", 0) }
@@ -1766,6 +2067,7 @@ object ZoyaAgentTeamManager {
 
                         cachedEndpointKey = apiKey
                         cachedEndpointMode = endpoint
+                        cachedRestModelId = modelId
 
                         val root = json.parseToJsonElement(body).jsonObject
                         val parts = root["candidates"]
@@ -1917,11 +2219,31 @@ object ZoyaAgentTeamManager {
     private suspend fun speakLineAndWait(appCtx: Context, agent: ZoyaAgentProfile, text: String) {
         if (_userIsSpeaking.value) return
         if (!_speakerEnabled.value) {
-            delay(500L)
+            delay(450L)
             return
         }
-        val clean = text.trim().take(220)
+        val clean = text.trim().take(240)
         if (clean.isEmpty()) return
+
+        // Prefer the already pre-warmed Gemini Live neural voice pool for instant human-sounding speech
+        val apiKey = VoicePreviewPlayer.resolveApiKey(appCtx)
+        if (apiKey.isNotEmpty()) {
+            val lang = ZoyaLanguage.fromKey(
+                appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+                    .getString("preferred_language", null)
+            )
+            val playedFast = AgentLiveFastAudioEngine.speakExactLineFast(
+                context = appCtx,
+                apiKey = apiKey,
+                agent = agent,
+                lang = lang,
+                exactText = clean,
+                onStarted = {
+                    if (!_userIsSpeaking.value) _activeSpeakerId.value = agent.id
+                }
+            )
+            if (playedFast || _userIsSpeaking.value) return
+        }
 
         withTimeoutOrNull(34_000L) {
             suspendCancellableCoroutine<Unit> { cont ->
