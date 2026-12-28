@@ -29,6 +29,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -42,6 +46,7 @@ data class LiveConnectionsState(
     val autoReplyEnabled: Boolean = false,
     val autoReplyApps: Set<String> = setOf("WhatsApp"),
     val googleClientId: String = "",
+    val googleClientSecret: String = "",
     val googleConnected: Boolean = false,
     val googleAccountEmail: String = "",
     val gmailReady: Boolean = false,
@@ -75,6 +80,7 @@ object LivePlatformConnectors {
     private const val PREFS_NAME = "ZoyaLiveConnectorsPrefs"
 
     private const val KEY_GOOGLE_CLIENT_ID = "google_client_id"
+    private const val KEY_GOOGLE_CLIENT_SECRET = "google_client_secret"
     private const val KEY_GOOGLE_ACCESS_TOKEN = "google_access_token"
     private const val KEY_GOOGLE_REFRESH_TOKEN = "google_refresh_token"
     private const val KEY_GOOGLE_EMAIL = "google_email"
@@ -83,6 +89,9 @@ object LivePlatformConnectors {
     private const val KEY_YT_CHANNEL_NAME = "yt_channel_name"
     private const val KEY_YT_SUBS = "yt_subs"
     private const val KEY_PKCE_VERIFIER = "google_pkce_verifier"
+
+    @Volatile
+    private var activeLoopbackSocket: ServerSocket? = null
 
     private const val KEY_META_TOKEN = "meta_access_token"
     private const val KEY_FB_PAGE_ID = "fb_page_id"
@@ -123,6 +132,7 @@ object LivePlatformConnectors {
             autoReplyEnabled = ZoyaAutoReplyManager.isEnabledFlow.value,
             autoReplyApps = ZoyaAutoReplyManager.allowedAppsFlow.value,
             googleClientId = prefs.getString(KEY_GOOGLE_CLIENT_ID, "").orEmpty(),
+            googleClientSecret = prefs.getString(KEY_GOOGLE_CLIENT_SECRET, "").orEmpty(),
             googleConnected = accessToken.isNotEmpty() && (prefs.getBoolean(KEY_GMAIL_READY, false) || prefs.getBoolean(KEY_YT_READY, false)),
             googleAccountEmail = prefs.getString(KEY_GOOGLE_EMAIL, "").orEmpty(),
             gmailReady = accessToken.isNotEmpty() && prefs.getBoolean(KEY_GMAIL_READY, false),
@@ -183,8 +193,13 @@ object LivePlatformConnectors {
         refreshStatus(context)
     }
 
-    fun startGoogleOAuthBrowserFlow(context: Context, clientIdInput: String): Result<String> {
+    fun startGoogleOAuthBrowserFlow(
+        context: Context,
+        clientIdInput: String,
+        clientSecretInput: String = ""
+    ): Result<String> {
         val cleanedClientId = clientIdInput.trim()
+        val cleanedSecret = clientSecretInput.trim()
         if (cleanedClientId.isEmpty() || !cleanedClientId.contains(".apps.googleusercontent.com")) {
             return Result.failure(
                 IllegalArgumentException("Enter a valid Google OAuth Client ID (...apps.googleusercontent.com) or paste a live OAuth Access Token below.")
@@ -200,10 +215,10 @@ object LivePlatformConnectors {
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_GOOGLE_CLIENT_ID, cleanedClientId)
+            .putString(KEY_GOOGLE_CLIENT_SECRET, cleanedSecret)
             .putString(KEY_PKCE_VERIFIER, codeVerifier)
             .apply()
 
-        val redirectUri = "${appCtx.packageName}:/oauth2redirect"
         val scopes = listOf(
             "openid",
             "email",
@@ -212,6 +227,35 @@ object LivePlatformConnectors {
             "https://www.googleapis.com/auth/youtube.readonly",
             "https://www.googleapis.com/auth/youtube.force-ssl"
         ).joinToString(" ")
+
+        // If Client Secret is provided (Desktop App OAuth Client — zero SHA-1/package conflict!),
+        // spin up a local 127.0.0.1 loopback HTTP listener. Otherwise use Android custom scheme.
+        runCatching { activeLoopbackSocket?.close() }
+        activeLoopbackSocket = null
+
+        val redirectUri = if (cleanedSecret.isNotEmpty()) {
+            val server = runCatching {
+                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply {
+                    soTimeout = 180_000
+                }
+            }.getOrElse { ex ->
+                return Result.failure(IllegalStateException("Could not open local sign-in listener: ${ex.localizedMessage}"))
+            }
+            activeLoopbackSocket = server
+            val port = server.localPort
+            val loopbackRedirect = "http://127.0.0.1:$port/oauth2redirect"
+            startLoopbackWaiter(
+                appCtx = appCtx,
+                server = server,
+                clientId = cleanedClientId,
+                clientSecret = cleanedSecret,
+                codeVerifier = codeVerifier,
+                redirectUri = loopbackRedirect
+            )
+            loopbackRedirect
+        } else {
+            "${appCtx.packageName}:/oauth2redirect"
+        }
 
         val authUri = Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon()
             .appendQueryParameter("client_id", cleanedClientId)
@@ -229,7 +273,68 @@ object LivePlatformConnectors {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(browserIntent)
-            "Google sign-in opened in browser. Complete consent to return to Zoya Agents."
+            "Google sign-in opened in browser. Allow access to return automatically."
+        }
+    }
+
+    private fun startLoopbackWaiter(
+        appCtx: Context,
+        server: ServerSocket,
+        clientId: String,
+        clientSecret: String,
+        codeVerifier: String,
+        redirectUri: String
+    ) {
+        scope.launch {
+            try {
+                server.use { srv ->
+                    val client = srv.accept()
+                    client.soTimeout = 10_000
+                    val reader = BufferedReader(InputStreamReader(client.getInputStream()))
+                    val requestLine = reader.readLine().orEmpty() // e.g. GET /oauth2redirect?code=xxx HTTP/1.1
+                    val pathPart = requestLine.split(" ").getOrNull(1).orEmpty()
+                    val parsed = Uri.parse("http://127.0.0.1$pathPart")
+                    val code = parsed.getQueryParameter("code")
+                    val err = parsed.getQueryParameter("error")
+
+                    val statusHtml = if (!code.isNullOrBlank()) {
+                        "<html><body style='background:#0B0E18;color:#ECFDF5;font-family:sans-serif;text-align:center;padding:48px;'>" +
+                            "<h2>Zoya Agents Connected!</h2><p>Returning to app...</p>" +
+                            "<script>setTimeout(function(){window.location='${appCtx.packageName}:/oauth2redirect?done=1';},150);</script>" +
+                            "</body></html>"
+                    } else {
+                        "<html><body style='background:#0B0E18;color:#FECACA;font-family:sans-serif;text-align:center;padding:48px;'>" +
+                            "<h2>Google Sign-In Cancelled</h2><p>${err ?: "No code returned"}</p>" +
+                            "<script>setTimeout(function(){window.location='${appCtx.packageName}:/oauth2redirect?done=1';},400);</script>" +
+                            "</body></html>"
+                    }
+                    val httpResp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: ${statusHtml.toByteArray().size}\r\n\r\n$statusHtml"
+                    runCatching {
+                        client.getOutputStream().write(httpResp.toByteArray(Charsets.UTF_8))
+                        client.getOutputStream().flush()
+                        client.close()
+                    }
+
+                    if (!err.isNullOrBlank()) {
+                        _state.value = _state.value.copy(isVerifying = false, lastStatusNote = "Google OAuth cancelled: $err")
+                        return@launch
+                    }
+                    if (!code.isNullOrBlank()) {
+                        exchangeGoogleCodeForTokens(
+                            appCtx = appCtx,
+                            clientId = clientId,
+                            clientSecret = clientSecret,
+                            code = code,
+                            verifier = codeVerifier,
+                            redirectUri = redirectUri
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Loopback listener ended: ${e.message}")
+            } finally {
+                if (activeLoopbackSocket === server) activeLoopbackSocket = null
+            }
         }
     }
 
@@ -237,6 +342,7 @@ object LivePlatformConnectors {
         if (uri == null) return
         val appCtx = context.applicationContext
         if (!uri.scheme.equals(appCtx.packageName, ignoreCase = true) || uri.path != "/oauth2redirect") return
+        if (uri.getQueryParameter("done") == "1") return
 
         val err = uri.getQueryParameter("error")
         if (!err.isNullOrBlank()) {
@@ -249,53 +355,75 @@ object LivePlatformConnectors {
         val code = uri.getQueryParameter("code") ?: return
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val clientId = prefs.getString(KEY_GOOGLE_CLIENT_ID, "").orEmpty().trim()
+        val clientSecret = prefs.getString(KEY_GOOGLE_CLIENT_SECRET, "").orEmpty().trim()
         val verifier = prefs.getString(KEY_PKCE_VERIFIER, "").orEmpty().trim()
         if (clientId.isEmpty() || verifier.isEmpty()) return
 
-        _state.value = _state.value.copy(isVerifying = true, lastStatusNote = "Exchanging Google OAuth code...")
         scope.launch {
-            val form = FormBody.Builder()
-                .add("client_id", clientId)
-                .add("code", code)
-                .add("code_verifier", verifier)
-                .add("grant_type", "authorization_code")
-                .add("redirect_uri", "${appCtx.packageName}:/oauth2redirect")
-                .build()
-            val req = Request.Builder()
-                .url("https://oauth2.googleapis.com/token")
-                .post(form)
-                .build()
-            val result = runCatching {
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val msg = runCatching {
-                            json.parseToJsonElement(body).jsonObject["error_description"]?.jsonPrimitive?.contentOrNull
-                                ?: json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull
-                        }.getOrNull() ?: "HTTP ${resp.code}"
-                        return@use Result.failure<String>(IllegalStateException("Token exchange failed: $msg"))
-                    }
-                    val obj = json.parseToJsonElement(body).jsonObject
-                    val access = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    if (access.isEmpty()) {
-                        return@use Result.failure<String>(IllegalStateException("No access_token returned"))
-                    }
-                    if (refresh.isNotEmpty()) {
-                        prefs.edit().putString(KEY_GOOGLE_REFRESH_TOKEN, refresh).apply()
-                    }
-                    Result.success(access)
-                }
-            }.getOrElse { Result.failure(it) }
+            exchangeGoogleCodeForTokens(
+                appCtx = appCtx,
+                clientId = clientId,
+                clientSecret = clientSecret,
+                code = code,
+                verifier = verifier,
+                redirectUri = "${appCtx.packageName}:/oauth2redirect"
+            )
+        }
+    }
 
-            result.onSuccess { access ->
-                verifyAndConnectGoogleAccessToken(appCtx, access)
-            }.onFailure { ex ->
-                _state.value = _state.value.copy(
-                    isVerifying = false,
-                    lastStatusNote = ex.localizedMessage ?: "Google OAuth failed"
-                )
+    private suspend fun exchangeGoogleCodeForTokens(
+        appCtx: Context,
+        clientId: String,
+        clientSecret: String,
+        code: String,
+        verifier: String,
+        redirectUri: String
+    ) {
+        _state.value = _state.value.copy(isVerifying = true, lastStatusNote = "Exchanging Google OAuth code...")
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val formBuilder = FormBody.Builder()
+            .add("client_id", clientId)
+            .add("code", code)
+            .add("code_verifier", verifier)
+            .add("grant_type", "authorization_code")
+            .add("redirect_uri", redirectUri)
+        if (clientSecret.isNotEmpty()) {
+            formBuilder.add("client_secret", clientSecret)
+        }
+        val req = Request.Builder()
+            .url("https://oauth2.googleapis.com/token")
+            .post(formBuilder.build())
+            .build()
+        val result = runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching {
+                        json.parseToJsonElement(body).jsonObject["error_description"]?.jsonPrimitive?.contentOrNull
+                            ?: json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+                    }.getOrNull() ?: "HTTP ${resp.code}"
+                    return@use Result.failure<String>(IllegalStateException("Token exchange failed: $msg"))
+                }
+                val obj = json.parseToJsonElement(body).jsonObject
+                val access = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (access.isEmpty()) {
+                    return@use Result.failure<String>(IllegalStateException("No access_token returned"))
+                }
+                if (refresh.isNotEmpty()) {
+                    prefs.edit().putString(KEY_GOOGLE_REFRESH_TOKEN, refresh).apply()
+                }
+                Result.success(access)
             }
+        }.getOrElse { Result.failure(it) }
+
+        result.onSuccess { access ->
+            verifyAndConnectGoogleAccessToken(appCtx, access)
+        }.onFailure { ex ->
+            _state.value = _state.value.copy(
+                isVerifying = false,
+                lastStatusNote = ex.localizedMessage ?: "Google OAuth failed"
+            )
         }
     }
 
@@ -424,16 +552,19 @@ object LivePlatformConnectors {
     private fun refreshGoogleTokenIfPossible(appCtx: Context): String? {
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val clientId = prefs.getString(KEY_GOOGLE_CLIENT_ID, "").orEmpty().trim()
+        val clientSecret = prefs.getString(KEY_GOOGLE_CLIENT_SECRET, "").orEmpty().trim()
         val refresh = prefs.getString(KEY_GOOGLE_REFRESH_TOKEN, "").orEmpty().trim()
         if (clientId.isEmpty() || refresh.isEmpty()) return null
-        val form = FormBody.Builder()
+        val formBuilder = FormBody.Builder()
             .add("client_id", clientId)
             .add("refresh_token", refresh)
             .add("grant_type", "refresh_token")
-            .build()
+        if (clientSecret.isNotEmpty()) {
+            formBuilder.add("client_secret", clientSecret)
+        }
         val req = Request.Builder()
             .url("https://oauth2.googleapis.com/token")
-            .post(form)
+            .post(formBuilder.build())
             .build()
         return runCatching {
             httpClient.newCall(req).execute().use { resp ->
@@ -651,53 +782,116 @@ object LivePlatformConnectors {
         }
         _state.value = _state.value.copy(isVerifying = true, lastStatusNote = "Verifying Facebook & Instagram via Meta Graph API...")
 
+        val encToken = Uri.encode(token)
         var resolvedPageId = pageIdInput.trim()
         var resolvedPageName = ""
         var resolvedPageToken = token
         var resolvedIgId = igUserIdInput.trim()
         var resolvedIgUser = ""
+        var fbOk = false
+        var igOk = false
         val errs = mutableListOf<String>()
 
-        // If Page ID is blank, try auto-detecting managed pages via /me/accounts (or /me for Page tokens)
-        if (resolvedPageId.isEmpty()) {
+        // 0) Handle Instagram Login User Token (IGAA... / graph.instagram.com) if applicable
+        if (resolvedPageId.isEmpty() && token.startsWith("IG", ignoreCase = true)) {
+            runCatching {
+                val igMeReq = Request.Builder()
+                    .url("https://graph.instagram.com/v21.0/me?fields=id,username&access_token=$encToken")
+                    .get()
+                    .build()
+                httpClient.newCall(igMeReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        val obj = json.parseToJsonElement(body).jsonObject
+                        resolvedIgId = obj["id"]?.jsonPrimitive?.contentOrNull ?: resolvedIgId
+                        resolvedIgUser = obj["username"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (resolvedIgId.isNotEmpty()) igOk = true
+                    } else {
+                        errs.add("IG Token: ${extractMetaError(body) ?: "HTTP ${resp.code}"}")
+                    }
+                }
+            }.onFailure { errs.add("IG: ${it.message}") }
+        }
+
+        // 1) If Page ID is blank and not already an IG-only token, auto-detect managed Facebook Pages
+        if (resolvedPageId.isEmpty() && !igOk) {
             runCatching {
                 val acctReq = Request.Builder()
-                    .url("https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&access_token=$token")
+                    .url("https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&access_token=$encToken")
                     .get()
                     .build()
                 httpClient.newCall(acctReq).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (resp.isSuccessful) {
-                        val firstPage = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray?.firstOrNull()?.jsonObject
+                        val pagesArr = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
+                        val firstPage = pagesArr.firstOrNull()?.jsonObject
                         if (firstPage != null) {
                             resolvedPageId = firstPage["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
                             resolvedPageName = firstPage["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                             resolvedPageToken = firstPage["access_token"]?.jsonPrimitive?.contentOrNull ?: token
-                            val igObj = firstPage["instagram_business_account"]?.jsonObject
-                            if (resolvedIgId.isEmpty()) {
-                                resolvedIgId = igObj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        } else {
+                            // User Token is valid, but /me/accounts returned empty [] -> inspect /me & /me/permissions for exact cause!
+                            var userName = ""
+                            runCatching {
+                                val meReq = Request.Builder()
+                                    .url("https://graph.facebook.com/v21.0/me?fields=id,name&access_token=$encToken")
+                                    .get()
+                                    .build()
+                                httpClient.newCall(meReq).execute().use { meResp ->
+                                    if (meResp.isSuccessful) {
+                                        userName = json.parseToJsonElement(meResp.body?.string().orEmpty())
+                                            .jsonObject["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    }
+                                }
                             }
-                            resolvedIgUser = igObj?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val grantedPerms = mutableSetOf<String>()
+                            runCatching {
+                                val permReq = Request.Builder()
+                                    .url("https://graph.facebook.com/v21.0/me/permissions?access_token=$encToken")
+                                    .get()
+                                    .build()
+                                httpClient.newCall(permReq).execute().use { permResp ->
+                                    if (permResp.isSuccessful) {
+                                        val arr = json.parseToJsonElement(permResp.body?.string().orEmpty())
+                                            .jsonObject["data"]?.jsonArray.orEmpty()
+                                        arr.forEach { el ->
+                                            val o = el.jsonObject
+                                            if (o["status"]?.jsonPrimitive?.contentOrNull == "granted") {
+                                                o["permission"]?.jsonPrimitive?.contentOrNull?.let { grantedPerms.add(it) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            val who = if (userName.isNotEmpty()) " ($userName)" else ""
+                            if ("pages_show_list" !in grantedPerms) {
+                                errs.add("Token valid$who, kintu 'pages_show_list' permission add kora hoyni! Graph API Explorer-e 'pages_show_list' + 'pages_manage_posts' add kore abar Generate Access Token chapo (ba 'User or Page' theke direct Page select koro).")
+                            } else {
+                                errs.add("Token valid$who, kintu kono Facebook Page select/paowa jayni! Generate Access Token-er somoy Page-ta tick kore allow koro othoba niche FB Page ID daw.")
+                            }
                         }
                     } else {
-                        // Maybe user pasted a Page Access Token directly — query /me
+                        // Failed /me/accounts (expected if user pasted a Page Access Token directly!) -> check /me?fields=id,name,category
                         val meReq = Request.Builder()
-                            .url("https://graph.facebook.com/v21.0/me?fields=id,name,instagram_business_account{id,username}&access_token=$token")
+                            .url("https://graph.facebook.com/v21.0/me?fields=id,name,category&access_token=$encToken")
                             .get()
                             .build()
                         httpClient.newCall(meReq).execute().use { meResp ->
                             val meBody = meResp.body?.string().orEmpty()
                             if (meResp.isSuccessful) {
                                 val meObj = json.parseToJsonElement(meBody).jsonObject
-                                resolvedPageId = meObj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                resolvedPageName = meObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                val igObj = meObj["instagram_business_account"]?.jsonObject
-                                if (resolvedIgId.isEmpty()) {
-                                    resolvedIgId = igObj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val category = meObj["category"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                if (category.isNotEmpty()) {
+                                    // Confirmed Page Access Token!
+                                    resolvedPageId = meObj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    resolvedPageName = meObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                } else {
+                                    val userName = meObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    val acctErr = extractMetaError(body) ?: "Missing Page permissions"
+                                    errs.add("Token valid (${userName.ifBlank { "User" }}), kintu Page detect hoyni ($acctErr). 'pages_show_list' o 'pages_manage_posts' add kore abar token naw.")
                                 }
-                                resolvedIgUser = igObj?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty()
                             } else {
-                                errs.add(extractMetaError(meBody) ?: "HTTP ${meResp.code}")
+                                errs.add(extractMetaError(meBody) ?: extractMetaError(body) ?: "HTTP ${meResp.code}")
                             }
                         }
                     }
@@ -705,12 +899,12 @@ object LivePlatformConnectors {
             }.onFailure { errs.add(it.message ?: "Network error") }
         }
 
-        // Verify Facebook Page explicitly if we have an ID
-        var fbOk = false
+        // 2) Verify Facebook Page cleanly WITHOUT coupling Instagram fields
+        val encPageToken = Uri.encode(resolvedPageToken)
         if (resolvedPageId.isNotEmpty()) {
             runCatching {
                 val pReq = Request.Builder()
-                    .url("https://graph.facebook.com/v21.0/$resolvedPageId?fields=id,name,instagram_business_account{id,username}&access_token=$resolvedPageToken")
+                    .url("https://graph.facebook.com/v21.0/$resolvedPageId?fields=id,name&access_token=$encPageToken")
                     .get()
                     .build()
                 httpClient.newCall(pReq).execute().use { resp ->
@@ -718,27 +912,37 @@ object LivePlatformConnectors {
                     if (resp.isSuccessful) {
                         val obj = json.parseToJsonElement(body).jsonObject
                         resolvedPageName = obj["name"]?.jsonPrimitive?.contentOrNull ?: resolvedPageName
-                        val igObj = obj["instagram_business_account"]?.jsonObject
-                        if (resolvedIgId.isEmpty()) {
-                            resolvedIgId = igObj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
-                        }
-                        if (resolvedIgUser.isEmpty()) {
-                            resolvedIgUser = igObj?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty()
-                        }
                         fbOk = true
                     } else {
                         errs.add("FB Page: ${extractMetaError(body) ?: "HTTP ${resp.code}"}")
                     }
                 }
             }.onFailure { errs.add("FB: ${it.message}") }
+
+            // Separately try auto-discovering linked Instagram Business account (non-fatal if IG is unlinked)
+            if (fbOk && resolvedIgId.isEmpty()) {
+                runCatching {
+                    val igLinkReq = Request.Builder()
+                        .url("https://graph.facebook.com/v21.0/$resolvedPageId?fields=instagram_business_account{id,username}&access_token=$encPageToken")
+                        .get()
+                        .build()
+                    httpClient.newCall(igLinkReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val igObj = json.parseToJsonElement(resp.body?.string().orEmpty())
+                                .jsonObject["instagram_business_account"]?.jsonObject
+                            resolvedIgId = igObj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+                            resolvedIgUser = igObj?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        }
+                    }
+                }
+            }
         }
 
-        // Verify IG Business Account explicitly if ID present
-        var igOk = false
-        if (resolvedIgId.isNotEmpty()) {
+        // 3) Verify IG Business Account explicitly if ID present and not already verified via IG token
+        if (resolvedIgId.isNotEmpty() && !igOk) {
             runCatching {
                 val igReq = Request.Builder()
-                    .url("https://graph.facebook.com/v21.0/$resolvedIgId?fields=id,username,followers_count&access_token=$resolvedPageToken")
+                    .url("https://graph.facebook.com/v21.0/$resolvedIgId?fields=id,username,followers_count&access_token=$encPageToken")
                     .get()
                     .build()
                 httpClient.newCall(igReq).execute().use { resp ->
@@ -747,15 +951,17 @@ object LivePlatformConnectors {
                         val obj = json.parseToJsonElement(body).jsonObject
                         resolvedIgUser = obj["username"]?.jsonPrimitive?.contentOrNull ?: resolvedIgUser
                         igOk = true
-                    } else {
+                    } else if (!fbOk) {
                         errs.add("IG: ${extractMetaError(body) ?: "HTTP ${resp.code}"}")
                     }
                 }
-            }.onFailure { errs.add("IG: ${it.message}") }
+            }.onFailure { if (!fbOk) errs.add("IG: ${it.message}") }
         }
 
         if (!fbOk && !igOk) {
-            val errMsg = errs.joinToString(" | ").ifBlank { "Could not verify Meta Page ID or IG Business ID with this token." }
+            val errMsg = errs.joinToString(" | ").ifBlank {
+                "Could not verify Meta Page ID or IG Business ID with this token."
+            }
             _state.value = _state.value.copy(isVerifying = false, lastStatusNote = errMsg)
             return@withContext Result.failure(IllegalStateException(errMsg))
         }
@@ -831,8 +1037,14 @@ object LivePlatformConnectors {
         if (token.isEmpty() || igId.isEmpty() || !prefs.getBoolean(KEY_IG_CONNECTED, false)) {
             return@withContext Result.failure(IllegalStateException("Instagram Business Graph API not connected yet."))
         }
+        val encToken = Uri.encode(token)
+        val endpointUrl = if (token.startsWith("IG", ignoreCase = true)) {
+            "https://graph.instagram.com/v21.0/me/media?fields=id,caption,like_count,comments_count&limit=4&access_token=$encToken"
+        } else {
+            "https://graph.facebook.com/v21.0/$igId/media?fields=id,caption,like_count,comments_count,comments.limit(3){id,username,text}&limit=4&access_token=$encToken"
+        }
         val req = Request.Builder()
-            .url("https://graph.facebook.com/v21.0/$igId/media?fields=id,caption,like_count,comments_count,comments.limit(3){id,username,text}&limit=4&access_token=$token")
+            .url(endpointUrl)
             .get()
             .build()
         runCatching {

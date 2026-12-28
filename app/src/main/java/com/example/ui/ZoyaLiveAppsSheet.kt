@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,8 +86,10 @@ internal fun ZoyaLiveAppsSheet(
     val recentNotifications by ZoyaSmartFeaturesManager.recentNotificationsFlow.collectAsStateWithLifecycle()
 
     var googleClientId by remember(connState.googleClientId) { mutableStateOf(connState.googleClientId) }
+    var googleClientSecret by remember(connState.googleClientSecret) { mutableStateOf(connState.googleClientSecret) }
     var googleAccessToken by remember { mutableStateOf("") }
     var metaToken by remember(connState.metaAccessToken) { mutableStateOf(connState.metaAccessToken) }
+    var showMetaToken by remember { mutableStateOf(false) }
     var fbPageId by remember(connState.fbPageId) { mutableStateOf(connState.fbPageId) }
     var igUserId by remember(connState.igUserId) { mutableStateOf(connState.igUserId) }
 
@@ -386,10 +391,16 @@ internal fun ZoyaLiveAppsSheet(
                         }
                     }
 
+                    Text(
+                        text = "Tip: Pick 'Desktop app' in Google Cloud (avoids SHA-1/package conflict!) and paste Client ID + Client Secret below.",
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
+                        color = Color(0xFFC4B5FD)
+                    )
+
                     OutlinedTextField(
                         value = googleClientId,
                         onValueChange = { googleClientId = it },
-                        label = { Text("Google Android/Web OAuth Client ID", color = SilverMuted) },
+                        label = { Text("Google OAuth Client ID (Desktop or Android)", color = SilverMuted) },
                         placeholder = { Text("xxxx.apps.googleusercontent.com", color = SilverMuted.copy(alpha = 0.55f)) },
                         singleLine = true,
                         colors = liveFieldColors(),
@@ -399,9 +410,27 @@ internal fun ZoyaLiveAppsSheet(
                             .testTag("live_apps_google_client_id")
                     )
 
+                    OutlinedTextField(
+                        value = googleClientSecret,
+                        onValueChange = { googleClientSecret = it },
+                        label = { Text("Client Secret (required for Desktop app)", color = SilverMuted) },
+                        placeholder = { Text("GOCSPX-... (leave blank if Android client)", color = SilverMuted.copy(alpha = 0.55f)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = liveFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("live_apps_google_client_secret")
+                    )
+
                     Button(
                         onClick = {
-                            val res = LivePlatformConnectors.startGoogleOAuthBrowserFlow(context, googleClientId)
+                            val res = LivePlatformConnectors.startGoogleOAuthBrowserFlow(
+                                context = context,
+                                clientIdInput = googleClientId,
+                                clientSecretInput = googleClientSecret
+                            )
                             res.onSuccess { msg ->
                                 actionFeedback = true to msg
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
@@ -527,13 +556,31 @@ internal fun ZoyaLiveAppsSheet(
                         }
                     }
 
+                    Text(
+                        text = "Graph API Explorer tip: Add 'pages_show_list' + 'pages_manage_posts' (add 'instagram_basic' for IG) before clicking Generate Access Token, or choose your Page under 'User or Page'.",
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
+                        color = Color(0xFF93C5FD)
+                    )
+
                     OutlinedTextField(
                         value = metaToken,
                         onValueChange = { metaToken = it },
                         label = { Text("Meta Graph Access Token", color = SilverMuted) },
                         placeholder = { Text("EAAG... / EAA...", color = SilverMuted.copy(alpha = 0.55f)) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showMetaToken = !showMetaToken },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = if (showMetaToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showMetaToken) "Hide token" else "Show token",
+                                    tint = SilverMuted
+                                )
+                            }
+                        },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showMetaToken) VisualTransformation.None else PasswordVisualTransformation(),
                         colors = liveFieldColors(),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
