@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -213,18 +214,20 @@ internal fun AgentTaskBoardView(
         } else {
             val filtered = if (filterAgentId == null) tasks else tasks.filter { it.agentId == filterAgentId }
 
-            Row(
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BoardFilterChip(
-                    label = "All",
-                    selected = filterAgentId == null,
-                    accent = Color(0xFFA78BFA),
-                    onClick = { onSelectFilter(null) }
-                )
-                ZoyaAgentRoster.all.forEach { agent ->
+                item {
+                    BoardFilterChip(
+                        label = "All",
+                        selected = filterAgentId == null,
+                        accent = Color(0xFFA78BFA),
+                        onClick = { onSelectFilter(null) }
+                    )
+                }
+                items(ZoyaAgentRoster.all, key = { it.id }) { agent ->
                     BoardFilterChip(
                         label = agent.name,
                         selected = filterAgentId == agent.id,

@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Base64
+import android.util.Log
 import com.example.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -153,8 +154,10 @@ object VoicePreviewPlayer {
     private const val PREVIEW_SAMPLE_RATE = 24000
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -163,8 +166,11 @@ object VoicePreviewPlayer {
     private val PREVIEW_CANDIDATES: List<LiveEndpointCandidate> = listOf(
         LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
         LiveEndpointCandidate("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = false),
-        LiveEndpointCandidate("v1beta", "models/gemini-2.0-flash-live-001", compatMode = false),
-        LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = true)
+        LiveEndpointCandidate("v1beta", "models/gemini-3.8-live", compatMode = false),
+        LiveEndpointCandidate("v1alpha", "models/gemini-3.8-live", compatMode = false),
+        LiveEndpointCandidate("v1beta", "models/gemini-3.1-flash-live-preview", compatMode = false),
+        LiveEndpointCandidate("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", compatMode = true),
+        LiveEndpointCandidate("v1beta", "models/gemini-2.0-flash-live-001", compatMode = false)
     )
 
     private val pcmMemoryCache = ConcurrentHashMap<String, ByteArray>()
@@ -406,6 +412,7 @@ object VoicePreviewPlayer {
         englishText: String? = null,
         useWelcomeKey: Boolean = false,
         cuteWelcomeStyle: Boolean = false,
+        customStylePrompt: String? = null,
         onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit = {},
         onFinished: () -> Unit
@@ -515,6 +522,7 @@ object VoicePreviewPlayer {
                     textToSpeak = textToSpeak,
                     voiceOption = selectedOption,
                     cuteWelcomeStyle = cuteWelcomeStyle,
+                    customStylePrompt = customStylePrompt,
                     onStarted = { mainHandler.post { if (!isStale()) onStarted() } },
                     onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
                     isStale = ::isStale
@@ -551,7 +559,7 @@ object VoicePreviewPlayer {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufSize = if (minBuf > 0) maxOf(minBuf, 4800) else 4800
+        val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 9600) else 9600
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -568,9 +576,6 @@ object VoicePreviewPlayer {
             )
             .setBufferSizeInBytes(bufSize)
             .setTransferMode(AudioTrack.MODE_STREAM)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-        }
         val created = builder.build()
         return if (created.state == AudioTrack.STATE_INITIALIZED) {
             created.setVolume(1.0f)
@@ -627,20 +632,28 @@ object VoicePreviewPlayer {
     private fun buildPreviewSetupJson(
         candidate: LiveEndpointCandidate,
         voiceOption: ZoyaVoiceOption,
-        cuteWelcomeStyle: Boolean
+        cuteWelcomeStyle: Boolean,
+        customStylePrompt: String? = null
     ): String {
-        val promptText = if (cuteWelcomeStyle) {
-            "You are Zoya, a super sweet, cheerful, cute, warm human-sounding young female AI companion greeting your new friend. " +
-                "${voiceOption.vocalStylePrompt} Smile warmly in your voice with lively affectionate human intonation, " +
-                "natural Bengali/Banglish rhythm, and zero robotic tone. Speak ONLY the exact requested line immediately without adding extra words."
-        } else if (voiceOption.isMaleVoice || voiceOption.voiceName.equals("Fenrir", ignoreCase = true)) {
-            "You are Rocket, a bold, gritty, fast-talking MALE sci-fi tech-genius buddy speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
-                "Deliver the line in a confident masculine voice with punchy, humorous Bengali/Banglish street-buddy timing and zero robotic stiffness. " +
-                "Speak ONLY the exact line requested by the user immediately without adding extra words."
-        } else {
-            "You are Zoya speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
-                "Speak ONLY the exact line requested by the user naturally and expressively without adding extra words."
+        val promptText = when {
+            !customStylePrompt.isNullOrBlank() ->
+                "$customStylePrompt Speak ONLY the exact requested line immediately without adding extra words or waiting."
+            cuteWelcomeStyle -> {
+                "You are Zoya, a super sweet, cheerful, cute, warm human-sounding young female AI companion greeting your new friend. " +
+                    "${voiceOption.vocalStylePrompt} Smile warmly in your voice with lively affectionate human intonation, " +
+                    "natural Bengali/Banglish rhythm, and zero robotic tone. Speak ONLY the exact requested line immediately without adding extra words."
+            }
+            voiceOption.isMaleVoice || voiceOption.voiceName.equals("Fenrir", ignoreCase = true) -> {
+                "You are Rocket, a bold, gritty, fast-talking MALE sci-fi tech-genius buddy speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
+                    "Deliver the line in a confident masculine voice with punchy, humorous Bengali/Banglish street-buddy timing and zero robotic stiffness. " +
+                    "Speak ONLY the exact line requested by the user immediately without adding extra words."
+            }
+            else -> {
+                "You are Zoya speaking a voice preview. ${voiceOption.vocalStylePrompt} " +
+                    "Speak ONLY the exact line requested by the user naturally and expressively without adding extra words."
+            }
         }
+        val skipThinkingConfig = candidate.compatMode || candidate.modelName.contains("3.8-live")
         return buildJsonObject {
             putJsonObject("setup") {
                 put("model", candidate.modelName)
@@ -654,7 +667,7 @@ object VoicePreviewPlayer {
                             }
                         }
                     }
-                    if (!candidate.compatMode) {
+                    if (!skipThinkingConfig) {
                         putJsonObject("thinkingConfig") {
                             put("thinkingBudget", 0)
                         }
@@ -673,14 +686,15 @@ object VoicePreviewPlayer {
         apiKey: String,
         textToSpeak: String,
         voiceOption: ZoyaVoiceOption,
-        cuteWelcomeStyle: Boolean
+        cuteWelcomeStyle: Boolean,
+        customStylePrompt: String? = null
     ): ByteArray? {
         for (idx in orderedPreviewCandidateIndices(apiKey)) {
             val candidate = PREVIEW_CANDIDATES[idx]
             val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
             val socketDone = CompletableDeferred<Boolean>()
             val startedAudio = AtomicBoolean(false)
-            val setupJson = buildPreviewSetupJson(candidate, voiceOption, cuteWelcomeStyle)
+            val setupJson = buildPreviewSetupJson(candidate, voiceOption, cuteWelcomeStyle, customStylePrompt)
             val turnJson = buildJsonObject {
                 putJsonObject("clientContent") {
                     putJsonArray("turns") {
@@ -748,12 +762,18 @@ object VoicePreviewPlayer {
         textToSpeak: String,
         voiceOption: ZoyaVoiceOption,
         cuteWelcomeStyle: Boolean,
+        customStylePrompt: String? = null,
         onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit,
         isStale: () -> Boolean
     ): Boolean {
+        val startedAt = System.currentTimeMillis()
         for (idx in orderedPreviewCandidateIndices(apiKey)) {
             if (isStale()) return false
+            if (System.currentTimeMillis() - startedAt >= 9_000L) {
+                Log.w("VoicePreviewPlayer", "Live audio deadline reached; falling back to device TTS")
+                return false
+            }
             val candidate = PREVIEW_CANDIDATES[idx]
             val played = tryStreamSingleLivePreview(
                 appCtx = appCtx,
@@ -763,6 +783,7 @@ object VoicePreviewPlayer {
                 textToSpeak = textToSpeak,
                 voiceOption = voiceOption,
                 cuteWelcomeStyle = cuteWelcomeStyle,
+                customStylePrompt = customStylePrompt,
                 onStarted = onStarted,
                 onAudioLevel = onAudioLevel,
                 isStale = isStale
@@ -773,6 +794,7 @@ object VoicePreviewPlayer {
                 return true
             }
         }
+        Log.w("VoicePreviewPlayer", "All Gemini Live voice candidates failed; falling back to device TTS")
         return false
     }
 
@@ -784,6 +806,7 @@ object VoicePreviewPlayer {
         textToSpeak: String,
         voiceOption: ZoyaVoiceOption,
         cuteWelcomeStyle: Boolean,
+        customStylePrompt: String? = null,
         onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit,
         isStale: () -> Boolean
@@ -792,7 +815,7 @@ object VoicePreviewPlayer {
         val socketDone = CompletableDeferred<Boolean>()
         val startedAudio = AtomicBoolean(false)
 
-        val setupJson = buildPreviewSetupJson(candidate, voiceOption, cuteWelcomeStyle)
+        val setupJson = buildPreviewSetupJson(candidate, voiceOption, cuteWelcomeStyle, customStylePrompt)
         val turnJson = buildJsonObject {
             putJsonObject("clientContent") {
                 putJsonArray("turns") {
@@ -832,6 +855,7 @@ object VoicePreviewPlayer {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Log.w("VoicePreviewPlayer", "WS failure (${candidate.versionPath}/${candidate.modelName}): code=${response?.code} ${t.message}")
                 audioChannel.close()
                 if (!socketDone.isCompleted) socketDone.complete(false)
             }
@@ -844,34 +868,39 @@ object VoicePreviewPlayer {
         var anyPlayed = false
         val recordedForCache = if (cacheKey.isNotBlank()) ByteArrayOutputStream() else null
         try {
-            val playedAudio = withTimeoutOrNull(14_000L) {
+            // Fast first-chunk deadline so dead/slow candidates fail over immediately to next model or device TTS
+            val firstChunk = withTimeoutOrNull(4_500L) {
+                audioChannel.receiveCatching().getOrNull()
+            } ?: run {
+                Log.w("VoicePreviewPlayer", "First audio chunk timeout (${candidate.versionPath}/${candidate.modelName})")
+                return false
+            }
+
+            val created = buildLowLatencyPreviewTrack() ?: return false
+            track = created
+            activeTrack = created
+            created.play()
+            recordedForCache?.write(firstChunk)
+            val firstPlayChunk = firstChunk.copyOf()
+            AudioPcmUtils.applyTurnStartSoftFadeIn(firstPlayChunk, PREVIEW_SAMPLE_RATE)
+            AudioPcmUtils.applySoftSpeakerBoost(firstPlayChunk, gain = 1.15f)
+            val firstLevel = AudioPcmUtils.computePcm16BytesLevel(firstPlayChunk)
+            _previewAudioLevelFlow.value = firstLevel
+            onStarted()
+            onAudioLevel(firstLevel)
+            created.write(firstPlayChunk, 0, firstPlayChunk.size, AudioTrack.WRITE_BLOCKING)
+            anyPlayed = true
+
+            val playedAudio = withTimeoutOrNull(18_000L) {
                 for (chunk in audioChannel) {
                     if (isStale()) break
                     recordedForCache?.write(chunk)
-                    if (track == null) {
-                        val created = buildLowLatencyPreviewTrack() ?: return@withTimeoutOrNull false
-                        track = created
-                        activeTrack = created
-                        created.play()
-                        val playChunk = chunk.copyOf()
-                        AudioPcmUtils.applyTurnStartSoftFadeIn(playChunk, PREVIEW_SAMPLE_RATE)
-                        AudioPcmUtils.applySoftSpeakerBoost(playChunk, gain = 1.12f)
-                        val firstLevel = AudioPcmUtils.computePcm16BytesLevel(playChunk)
-                        _previewAudioLevelFlow.value = firstLevel
-                        onStarted()
-                        onAudioLevel(firstLevel)
-                        created.write(playChunk, 0, playChunk.size, AudioTrack.WRITE_BLOCKING)
-                        anyPlayed = true
-                        continue
-                    }
-                    val active = track ?: break
                     val playChunk = chunk.copyOf()
-                    AudioPcmUtils.applySoftSpeakerBoost(playChunk, gain = 1.12f)
+                    AudioPcmUtils.applySoftSpeakerBoost(playChunk, gain = 1.15f)
                     val level = AudioPcmUtils.computePcm16BytesLevel(playChunk)
                     _previewAudioLevelFlow.value = level
                     onAudioLevel(level)
-                    active.write(playChunk, 0, playChunk.size, AudioTrack.WRITE_BLOCKING)
-                    anyPlayed = true
+                    created.write(playChunk, 0, playChunk.size, AudioTrack.WRITE_BLOCKING)
                 }
                 if (anyPlayed && !isStale()) {
                     recordedForCache?.toByteArray()?.let { pcm ->
@@ -880,7 +909,7 @@ object VoicePreviewPlayer {
                     delay(120L)
                 }
                 anyPlayed
-            } ?: false
+            } ?: anyPlayed
             return playedAudio
         } finally {
             runCatching { ws.close(1000, "Preview complete") }
@@ -911,6 +940,13 @@ object VoicePreviewPlayer {
             return
         }
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        if (root.containsKey("error")) {
+            val errMsg = root["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+            Log.w("VoicePreviewPlayer", "Live WS error frame: $errMsg")
+            audioChannel.close()
+            if (!socketDone.isCompleted) socketDone.complete(false)
+            return
+        }
         if (root.containsKey("setupComplete")) {
             runCatching { ws.send(turnJson) }
             return

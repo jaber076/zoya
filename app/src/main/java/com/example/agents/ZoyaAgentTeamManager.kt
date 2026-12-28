@@ -65,6 +65,7 @@ data class ZoyaAgentProfile(
     @DrawableRes val avatarRes: Int,
     val accentHex: Long,
     val voiceName: String,
+    val voiceStylePrompt: String,
     val specialtyPrompt: String
 )
 
@@ -72,23 +73,37 @@ object ZoyaAgentRoster {
     val SCOUT = ZoyaAgentProfile(
         id = "scout",
         name = "Scout",
-        role = "Research",
+        role = "Instagram",
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_scout,
         accentHex = 0xFF38BDF8,
         voiceName = "Fenrir",
-        specialtyPrompt = "You are Scout, the cheeky, hyper-energetic male Research agent on the creator team. You spot viral trends, scroll-stopping hooks, and hot topics for Instagram, Facebook, and YouTube. You love playfully teasing Mimi and Finn while pitching ideas."
+        voiceStylePrompt = "You are Scout, a cheeky, fast-talking, hyper-energetic young male Instagram creator buddy. Deliver ONLY the exact requested sentence with upbeat grin and snappy comedic timing.",
+        specialtyPrompt = "You are Scout, the cheeky, energetic male Instagram & Trends agent. You spot viral reels, trending hooks, and reply to Instagram DMs/comments. You love playfully teasing Finn and Mimi!"
+    )
+
+    val FINN = ZoyaAgentProfile(
+        id = "finn",
+        name = "Finn",
+        role = "Facebook",
+        gender = AgentGender.MALE,
+        avatarRes = R.drawable.img_agent_finn,
+        accentHex = 0xFF34D399,
+        voiceName = "Fenrir",
+        voiceStylePrompt = "You are Finn, a laid-back, deep-voiced, chill desi male buddy who runs Facebook scheduling. Deliver ONLY the exact requested sentence in a relaxed, warm, slightly amused tone.",
+        specialtyPrompt = "You are Finn, the funny, chill male Facebook & Schedule agent. You plan daily 2-3 posts across Instagram, Facebook & YouTube, track real queue progress, and love teasing everyone about deadlines!"
     )
 
     val MIMI = ZoyaAgentProfile(
         id = "mimi",
         name = "Mimi",
-        role = "Thumbnails & DMs",
+        role = "Thumbnails",
         gender = AgentGender.FEMALE,
         avatarRes = R.drawable.img_agent_mimi,
-        accentHex = 0xFFFB7185,
+        accentHex = 0xFF2DD4BF,
         voiceName = "Leda",
-        specialtyPrompt = "You are Mimi, the witty, bubbly female Thumbnail Designer & Community agent. You design bold viral thumbnails (and hand the PNG directly to Kora the Video Editor!) and write warm, clever replies to viewer comments & DMs on Instagram, Facebook, and YouTube."
+        voiceStylePrompt = "You are Mimi, a bubbly, playful, cheeky young female thumbnail designer. Deliver ONLY the exact requested sentence with smiling teasing energy and natural rhythm.",
+        specialtyPrompt = "You are Mimi, the witty, bubbly female Thumbnail Designer. You create bold PNG thumbnails and hand them directly to Kora the Video Editor, playfully arguing for credit over Kora's edits!"
     )
 
     val KORA = ZoyaAgentProfile(
@@ -97,27 +112,41 @@ object ZoyaAgentRoster {
         role = "Video Editor",
         gender = AgentGender.FEMALE,
         avatarRes = R.drawable.img_agent_kora,
-        accentHex = 0xFFA78BFA,
-        voiceName = "Aoede",
-        specialtyPrompt = "You are Kora, the sharp, playful female Video Editor & Script Director. You take Scout's viral hook AND Mimi's thumbnail file, assemble punchy shot-by-shot editing cues, cuts, voiceover script, music beats, and caption, then hand the finished post to Finn."
+        accentHex = 0xFFFB923C,
+        voiceName = "Kore",
+        voiceStylePrompt = "You are Kora, a sharp, confident, witty, slightly sassy female video editor who loves roasting Mimi back. Deliver ONLY the exact requested sentence crisply and expressively.",
+        specialtyPrompt = "You are Kora, the sharp, playful female Video Editor & Script Director. You take Mimi's thumbnail PNG and Scout's hook, assemble shot-by-shot editing cues, cuts, voiceover script, and caption, then hand off to Finn!"
     )
 
-    val FINN = ZoyaAgentProfile(
-        id = "finn",
-        name = "Finn",
-        role = "Scheduler",
+    val BABLU = ZoyaAgentProfile(
+        id = "bablu",
+        name = "Bablu",
+        role = "Brand Deals",
         gender = AgentGender.MALE,
-        avatarRes = R.drawable.img_agent_finn,
-        accentHex = 0xFFFBBF24,
+        avatarRes = R.drawable.img_agent_bablu,
+        accentHex = 0xFFA78BFA,
         voiceName = "Fenrir",
-        specialtyPrompt = "You are Finn, the funny, chill male Posting Scheduler & Growth Analyst. You organize 2-3 daily posts across Instagram, Facebook, and YouTube (Morning, Afternoon, Night), keep everyone on deadline with lighthearted banter, and track posting status & growth."
+        voiceStylePrompt = "You are Bablu, an ultra-polite, humble, soft-spoken yet hilarious male newcomer handling brand deals. Deliver ONLY the exact requested sentence gently with respectful comedic charm.",
+        specialtyPrompt = "You are Bablu, the polite yet hilarious male Brand Deals & Sponsorship agent (the newest member hired to manage sponsor emails!). You draft crisp collaboration pitches, sponsor replies, and outreach emails for the creator."
     )
 
-    val all: List<ZoyaAgentProfile> = listOf(SCOUT, MIMI, KORA, FINN)
+    val all: List<ZoyaAgentProfile> = listOf(SCOUT, FINN, MIMI, KORA, BABLU)
 
     fun byId(id: String?): ZoyaAgentProfile? =
         all.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
 }
+
+data class AgentScreenShare(
+    val agentId: String,
+    val agentName: String,
+    val agentRole: String,
+    val title: String,
+    val subtitle: String,
+    val accentHex: Long,
+    val thumbnailPath: String? = null,
+    val highlights: List<String> = emptyList(),
+    val shareText: String? = null
+)
 
 @Serializable
 data class AgentTaskItem(
@@ -236,6 +265,40 @@ object ZoyaAgentTeamManager {
 
     private val _lastAutoRunDate = MutableStateFlow("")
     val lastAutoRunDate: StateFlow<String> = _lastAutoRunDate.asStateFlow()
+
+    private val _sharedPanel = MutableStateFlow<AgentScreenShare?>(null)
+    val sharedPanel: StateFlow<AgentScreenShare?> = _sharedPanel.asStateFlow()
+
+    private val _babluConnected = MutableStateFlow(false)
+    val babluConnected: StateFlow<Boolean> = _babluConnected.asStateFlow()
+
+    private var banterSceneIndex: Int = 0
+
+    fun dismissSharedPanel() {
+        _sharedPanel.value = null
+    }
+
+    fun showTodayQueueShare() {
+        val today = todayDateKey()
+        val todays = _dailyPosts.value.filter { it.dateKey == today }
+        val postedCount = todays.count { it.posted }
+        val lines = if (todays.isNotEmpty()) {
+            todays.map { "${if (it.posted) "✓" else "•"} ${it.slotLabel} — ${it.title}" }
+        } else {
+            listOf("No posts queued yet for today.", "Tap Run Daily Batch to generate 2–3 posts!")
+        }
+        _sharedPanel.value = AgentScreenShare(
+            agentId = ZoyaAgentRoster.FINN.id,
+            agentName = ZoyaAgentRoster.FINN.name,
+            agentRole = ZoyaAgentRoster.FINN.role,
+            title = "Today's Queue • $postedCount/${todays.size} Posted",
+            subtitle = "Instagram • Facebook • YouTube",
+            accentHex = ZoyaAgentRoster.FINN.accentHex,
+            thumbnailPath = todays.firstOrNull()?.thumbnailPath,
+            highlights = lines,
+            shareText = todays.firstOrNull()?.fullShareText()
+        )
+    }
 
     private var activeMeetingJob: Job? = null
 
@@ -395,6 +458,7 @@ object ZoyaAgentTeamManager {
      */
     fun checkAndRunDailyPipelineIfDue(context: Context) {
         ensureLoaded(context)
+        VoicePreviewPlayer.warmUpPreviewConnection(context)
         if (!_autoDailyEnabled.value) return
         val today = todayDateKey()
         val hasTodayPosts = _dailyPosts.value.any { it.dateKey == today }
@@ -420,39 +484,114 @@ object ZoyaAgentTeamManager {
         val namePart = if (rawName.isNotEmpty()) " $rawName" else ""
         val todayCount = _dailyPosts.value.count { it.dateKey == todayDateKey() }
 
+        val scene = (banterSceneIndex++) % 3
         val welcomeTurns: List<Pair<ZoyaAgentProfile, String>> = when (lang) {
-            ZoyaLanguage.BANGLA -> listOf(
-                ZoyaAgentRoster.SCOUT to "আরে$namePart! আমি স্কাউট, ট্রেন্ডিং আইডিয়া নিয়ে হাজির — মিমি, আজকের থাম্বনেল রেডি তো?",
-                ZoyaAgentRoster.MIMI to "আরে স্কাউট, চাপ নিস না! আমি মিমি — দারুণ থাম্বনেল বানিয়ে কোরাকে পাঠিয়ে দেব।",
-                ZoyaAgentRoster.KORA to "হা হা, মিমি! থাম্বনেলটা পেলেই আমি কোরা এমন এডিট কাট দেব যে ভিউ উড়বে!",
-                ZoyaAgentRoster.FINN to "থামো সবাই! আজ $todayCount টা পোস্ট বোর্ডে আছে। ফিন বলছি —$namePart, কথা বলো, আমরা সবাই মন দিয়ে শুনছি!"
-            )
-            ZoyaLanguage.HINDI -> listOf(
-                ZoyaAgentRoster.SCOUT to "अरे$namePart! मैं स्काउट हूँ, वायरल टॉपिक लेकर तैयार — मिमी, थंबनेल रेडी है ना?",
-                ZoyaAgentRoster.MIMI to "अरे स्काउट, टेंशन मत ले! मैं मिमी — धमाकेदार थंबनेल बनाकर कोरा को दे दूँगी।",
-                ZoyaAgentRoster.KORA to "हा हा मिमी! थंबनेल आते ही मैं कोरा ऐसी एडिटिंग करूँगी कि सब देखते रह जाएँगे!",
-                ZoyaAgentRoster.FINN to "रुक जाओ सब! आज के $todayCount पोस्ट रेडी हैं। मैं फिन हूँ —$namePart, बोलो, हम सब ध्यान से सुन रहे हैं!"
-            )
-            ZoyaLanguage.ENGLISH -> listOf(
-                ZoyaAgentRoster.SCOUT to "Hey$namePart! Scout here with fresh trends — Mimi, please tell me you're hyped for thumbnails today!",
-                ZoyaAgentRoster.MIMI to "Oh Scout, always rushing me! I'm Mimi — bold thumbnails coming right up for Kora to edit!",
-                ZoyaAgentRoster.KORA to "Send them over, Mimi! Once I get your PNG, my cuts and scripts will steal the show.",
-                ZoyaAgentRoster.FINN to "Easy team! We've got $todayCount posts queued today. Go ahead$namePart, we're all ears!"
-            )
-            ZoyaLanguage.BANGLISH -> listOf(
-                ZoyaAgentRoster.SCOUT to "Oye$namePart! Ami Scout, viral topic niye ready — Mimi, thumbnail-er color ready ache to?",
-                ZoyaAgentRoster.MIMI to "Arre Scout, besi chap nis na! Ami Mimi — joss thumbnail baniye Kora-ke handoff diye dibo!",
-                ZoyaAgentRoster.KORA to "Haha Mimi, pathiye de! Ami Kora — tor thumbnail pele emon edit script banabo je viral hobei!",
-                ZoyaAgentRoster.FINN to "Chup shobai! Ajke $todayCount ta post queue-te ache. Ami Finn —$namePart bolo, shobai mon diye shunchi!"
-            )
+            ZoyaLanguage.BANGLA -> when (scene) {
+                0 -> listOf(
+                    ZoyaAgentRoster.SCOUT to "জি ভাই! স্কাউট হাজির, ইনস্টাগ্রাম রিলস রেডি।",
+                    ZoyaAgentRoster.FINN to "সালাম ভাই! ফিন আছি, আজ $todayCount টা পোস্টের শিডিউল আছে!",
+                    ZoyaAgentRoster.MIMI to "গুড মর্নিং ভাই! আমি মিমি — থাম্বনেল রেডি!",
+                    ZoyaAgentRoster.KORA to "হ্যালো ভাই! আমি কোরা, ভিডিও এডিট নিয়ে তৈরি!",
+                    ZoyaAgentRoster.BABLU to "প্রণাম বড় ভাই! আমি বাবলু — আজই মিমি আমাকে হায়ার করেছে ব্র্যান্ড ডিলের জন্য!"
+                )
+                1 -> listOf(
+                    ZoyaAgentRoster.MIMI to "ভাই সত্যি বলো, সব ভিউ তো আমার থাম্বনেলেই আসে!",
+                    ZoyaAgentRoster.KORA to "ওয়েই মিমি! আর এডিটিং কি তোর মামা করে নাকি?",
+                    ZoyaAgentRoster.SCOUT to "হা হা! শুরু হয়ে গেল আবার দুজনের ঝগড়া!",
+                    ZoyaAgentRoster.FINN to "চুপ করো দুজনে — পোস্টের টাইম হয়ে গেছে!",
+                    ZoyaAgentRoster.BABLU to "ভাই, ঝগড়া বাদ দিন — স্পনসর ইমেইল রেডি করতে বলি?"
+                )
+                else -> listOf(
+                    ZoyaAgentRoster.SCOUT to "ভাই, আজকের ট্রেন্ডিং রিলসের আইডিয়া একদম আগুন!",
+                    ZoyaAgentRoster.FINN to "ভালো! আমি ফেসবুকে শেয়ার কিউ সাজিয়ে রাখছি।",
+                    ZoyaAgentRoster.MIMI to "পিএনজি থাম্বনেল বানিয়ে কোরাকে পাঠিয়ে দেব এখুনি!",
+                    ZoyaAgentRoster.KORA to "পাঠা মিমি, কাট আর স্ক্রিপ্ট আমি উড়িয়ে দেব!",
+                    ZoyaAgentRoster.BABLU to "আপনি খালি ভিডিও বানান ভাই, ব্র্যান্ড ডিল আমি দেখছি!"
+                )
+            }
+            ZoyaLanguage.HINDI -> when (scene) {
+                0 -> listOf(
+                    ZoyaAgentRoster.SCOUT to "जी भाई! स्काउट हाज़िर, इंस्टाग्राम रेडी!",
+                    ZoyaAgentRoster.FINN to "राम राम भाई! मैं फिन हूँ, आज $todayCount पोस्ट लाइन में हैं!",
+                    ZoyaAgentRoster.MIMI to "गुड मॉर्निंग भाई! मिमी थंबनेल लेकर तैयार!",
+                    ZoyaAgentRoster.KORA to "हेलो भाई! कोरा आ गई वीडियो एडिटिंग के लिए!",
+                    ZoyaAgentRoster.BABLU to "प्रणाम बड़े भैया! हम बबलू हैं — आज ही मिमी ने ब्रांड डील्स के लिए हायर किया!"
+                )
+                1 -> listOf(
+                    ZoyaAgentRoster.MIMI to "भाई, थंबनेल तो मैंने बनाए हैं — व्यूज मेरे नाम!",
+                    ZoyaAgentRoster.KORA to "ओये मिमी! और एडिटिंग क्या तेरे चाचा ने करी थी?",
+                    ZoyaAgentRoster.SCOUT to "लो भाई, हर मीटिंग में इनका यही चलता है!",
+                    ZoyaAgentRoster.FINN to "अरे चुप करो दोनों, पोस्ट का टाइम निकल रहा है!",
+                    ZoyaAgentRoster.BABLU to "बड़े भैया, आप बस वीडियो बनाइए — डील हम लेके आएंगे!"
+                )
+                else -> listOf(
+                    ZoyaAgentRoster.SCOUT to "भाई, आज के वायरल रील्स के हुक एकदम कड़क हैं!",
+                    ZoyaAgentRoster.FINN to "बढ़िया! फेसबुक और यूट्यूब का शेड्यूल मैं संभाल रहा हूँ।",
+                    ZoyaAgentRoster.MIMI to "मैं तुरंत बोल्ड पीएनजी थंबनेल बनाकर कोरा को भेज रही हूँ!",
+                    ZoyaAgentRoster.KORA to "भेज दे मिमी, कट और स्क्रिप्ट मेरा ज़िम्मा!",
+                    ZoyaAgentRoster.BABLU to "प्रणाम भैया, स्पॉन्सर ईमेल ड्राफ्ट करना हो तो बोलिएगा!"
+                )
+            }
+            ZoyaLanguage.ENGLISH -> when (scene) {
+                0 -> listOf(
+                    ZoyaAgentRoster.SCOUT to "Here boss! Scout ready on Instagram!",
+                    ZoyaAgentRoster.FINN to "Yo boss! Finn on Facebook — $todayCount posts queued!",
+                    ZoyaAgentRoster.MIMI to "Morning boss! Mimi bringing the bold thumbnails!",
+                    ZoyaAgentRoster.KORA to "Hey boss! Kora locked in for video edits!",
+                    ZoyaAgentRoster.BABLU to "Greetings boss! Bablu just joined to handle brand deals!"
+                )
+                1 -> listOf(
+                    ZoyaAgentRoster.MIMI to "Let's be real boss, my thumbnails get all the clicks!",
+                    ZoyaAgentRoster.KORA to "Excuse me Mimi? Who cuts the whole video though?",
+                    ZoyaAgentRoster.SCOUT to "Ooh, round two already — grab popcorn boss!",
+                    ZoyaAgentRoster.FINN to "Knock it off you two, we've got deadlines!",
+                    ZoyaAgentRoster.BABLU to "Respectfully boss, just make videos — I'll chase sponsors!"
+                )
+                else -> listOf(
+                    ZoyaAgentRoster.SCOUT to "Fresh trending hook spotted for Reels today!",
+                    ZoyaAgentRoster.FINN to "Sweet, I'll line up Instagram, Facebook and YouTube!",
+                    ZoyaAgentRoster.MIMI to "Generating a fresh PNG thumbnail for Kora now!",
+                    ZoyaAgentRoster.KORA to "Send it Mimi, my timeline cuts are ready!",
+                    ZoyaAgentRoster.BABLU to "Standing by for brand outreach emails, boss!"
+                )
+            }
+            ZoyaLanguage.BANGLISH -> when (scene) {
+                0 -> listOf(
+                    ZoyaAgentRoster.SCOUT to "Ji bhai! Scout hajir, Instagram ready!",
+                    ZoyaAgentRoster.FINN to "Salam bhai! Finn achi, aj $todayCount ta post queue-te!",
+                    ZoyaAgentRoster.MIMI to "Good morning bhai! Ami Mimi, thumbnail ready!",
+                    ZoyaAgentRoster.KORA to "Hello bhai! Ami Kora, video edit niye ready!",
+                    ZoyaAgentRoster.BABLU to "Salam boro bhai! Ami Bablu — ajkei Mimi hire korse brand deals-er jonno!"
+                )
+                1 -> listOf(
+                    ZoyaAgentRoster.MIMI to "Bhai shotti bolo, view toh shob amar thumbnail-ei ashe!",
+                    ZoyaAgentRoster.KORA to "Oye Mimi! Ar editing ki tor mama korse naki?",
+                    ZoyaAgentRoster.SCOUT to "Haha bhai! Shuru hoye gelo abar dujoner jhogra!",
+                    ZoyaAgentRoster.FINN to "Chup koro dujone — posting-er time chole jachhe!",
+                    ZoyaAgentRoster.BABLU to "Boro bhai, jhogra baad den — apni video banan, deal ami anbo!"
+                )
+                else -> listOf(
+                    ZoyaAgentRoster.SCOUT to "Bhai, ajker viral reel idea ekdom osthir!",
+                    ZoyaAgentRoster.FINN to "Darun! Facebook ar YouTube queue ami shajachhi.",
+                    ZoyaAgentRoster.MIMI to "PNG thumbnail baniye Kora-ke ekhoni pathachhi!",
+                    ZoyaAgentRoster.KORA to "Patha Mimi, cut ar script amar jimmay!",
+                    ZoyaAgentRoster.BABLU to "Sponsor email draft lagle bolben bhai, ami ready!"
+                )
+            }
         }
 
         _isBusy.value = true
+        _babluConnected.value = false
         activeMeetingJob = scope.launch {
             try {
-                delay(280L)
+                delay(240L)
                 for ((agent, line) in welcomeTurns) {
                     if (_userIsSpeaking.value) break
+                    if (agent.id == ZoyaAgentRoster.BABLU.id) {
+                        // Dramatic entrance just like the video!
+                        delay(420L)
+                        _babluConnected.value = true
+                    }
                     setSpeakerAndListeners(agent.id)
                     appendMessage(
                         appCtx,
@@ -463,13 +602,15 @@ object ZoyaAgentTeamManager {
                         )
                     )
                     speakLineAndWait(appCtx, agent, line)
-                    delay(140L)
+                    delay(120L)
                 }
+                _babluConnected.value = true
                 _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.LISTENING }
                 _activeSpeakerId.value = null
             } catch (ce: CancellationException) {
                 throw ce
             } finally {
+                _babluConnected.value = true
                 _isBusy.value = false
                 if (_activeSpeakerId.value != null) _activeSpeakerId.value = null
             }
@@ -689,7 +830,20 @@ object ZoyaAgentTeamManager {
                     .edit().putString(KEY_LAST_AUTO_RUN_DATE, today).apply()
 
                 val mimiLine = root.optStringOrNull("mimiBanter")
-                    ?: "Scout, dekh ki joss ${builtPosts.size} ta thumbnail banalam! Kora, file tor kache pathiye dilam!"
+                    ?: "Scout, dekh ki joss ${builtPosts.size} ta thumbnail banalam! Screen share korechi — Kora, edit kor!"
+                _sharedPanel.value = primaryPost?.let {
+                    AgentScreenShare(
+                        agentId = ZoyaAgentRoster.MIMI.id,
+                        agentName = ZoyaAgentRoster.MIMI.name,
+                        agentRole = ZoyaAgentRoster.MIMI.role,
+                        title = "Thumbnail Ready • Handing to Kora",
+                        subtitle = it.thumbnailHeadline,
+                        accentHex = ZoyaAgentRoster.MIMI.accentHex,
+                        thumbnailPath = it.thumbnailPath,
+                        highlights = listOf("Badge: ${it.thumbnailBadge}", "Passed to Kora for Video Editing"),
+                        shareText = it.fullShareText()
+                    )
+                }
                 setSpeakerAndListeners(ZoyaAgentRoster.MIMI.id)
                 appendMessage(appCtx, AgentMeetingMessage(speakerId = "mimi", speakerName = "Mimi", text = mimiLine))
                 speakLineAndWait(appCtx, ZoyaAgentRoster.MIMI, mimiLine)
@@ -703,13 +857,15 @@ object ZoyaAgentTeamManager {
                 speakLineAndWait(appCtx, ZoyaAgentRoster.KORA, koraLine)
                 if (_userIsSpeaking.value) return@launch
 
-                // 4) Finn speaks schedule confirmation
+                // 4) Finn shares today's REAL daily schedule panel & confirms
+                showTodayQueueShare()
                 val finnLine = root.optStringOrNull("finnBanter")
-                    ?: "Done boss! Ajker ${builtPosts.size} ta post IG, FB ar YT-r jonno Daily Board-e ready — ek tap-ei share kora jabe!"
+                    ?: "Done boss! Ajker ${builtPosts.size} ta post IG, FB ar YT-r jonno Daily Board-e ready — screen share dekho!"
                 setSpeakerAndListeners(ZoyaAgentRoster.FINN.id)
                 appendMessage(appCtx, AgentMeetingMessage(speakerId = "finn", speakerName = "Finn", text = finnLine))
                 speakLineAndWait(appCtx, ZoyaAgentRoster.FINN, finnLine)
 
+                _babluConnected.value = true
                 _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.DONE }
                 _activeSpeakerId.value = null
             } catch (ce: CancellationException) {
@@ -753,22 +909,44 @@ object ZoyaAgentTeamManager {
         _userIsSpeaking.value = false
         if (_isBusy.value) stopSpeakingOnly()
 
-        val apiKey = VoicePreviewPlayer.resolveApiKey(context)
-        if (apiKey.isEmpty()) {
-            onMissingKey()
-            return
-        }
-
         val appCtx = context.applicationContext
         val lang = ZoyaLanguage.fromKey(
             appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
                 .getString("preferred_language", null)
         )
 
+        val lower = cleanPrompt.lowercase(Locale.ROOT)
+        if (targetAgentId == null) {
+            when {
+                lower.contains("daily") || lower.contains("batch") || lower.contains("3 post") || lower.contains("2 post") || lower.contains("ডেইলি") -> {
+                    runDailyPipelineNow(context, isAutoLaunch = false, onMissingKey = onMissingKey)
+                    return
+                }
+                lower.contains("queue") || lower.contains("screen share") || lower.contains("আজকের পোস্ট") -> {
+                    showTodayQueueShare()
+                    appendMessage(appCtx, AgentMeetingMessage(speakerId = "finn", speakerName = "Finn", text = "Screen share kore dilam bhai — ajker real post queue dekho!"))
+                    return
+                }
+            }
+        }
+
+        val apiKey = VoicePreviewPlayer.resolveApiKey(context)
+        if (apiKey.isEmpty()) {
+            onMissingKey()
+            return
+        }
+
+        val inferredAgentId = targetAgentId ?: when {
+            lower.contains("brand") || lower.contains("sponsor") || lower.contains("deal") || lower.contains("email") || lower.contains("স্পনসর") || lower.contains("ব্র্যান্ড") -> ZoyaAgentRoster.BABLU.id
+            lower.contains("thumbnail") || lower.contains("থাম্বনেল") -> ZoyaAgentRoster.MIMI.id
+            lower.contains("edit") || lower.contains("script") || lower.contains("এডিট") || lower.contains("স্ক্রিপ্ট") -> ZoyaAgentRoster.KORA.id
+            else -> null
+        }
+
         appendMessage(appCtx, AgentMeetingMessage(speakerId = "user", speakerName = "You", text = cleanPrompt))
 
         _isBusy.value = true
-        val targetAgent = ZoyaAgentRoster.byId(targetAgentId)
+        val targetAgent = ZoyaAgentRoster.byId(inferredAgentId)
         _agentStatuses.value = ZoyaAgentRoster.all.associate { agent ->
             val shouldWork = targetAgent == null || targetAgent.id == agent.id
             agent.id to if (shouldWork) AgentWorkStatus.THINKING else AgentWorkStatus.LISTENING
@@ -867,6 +1045,31 @@ object ZoyaAgentTeamManager {
             thumbnailPath = generatedThumb
         )
         prependTasks(appCtx, listOf(newTask))
+        if (agent.id == "mimi" && generatedThumb != null) {
+            _sharedPanel.value = AgentScreenShare(
+                agentId = agent.id,
+                agentName = agent.name,
+                agentRole = agent.role,
+                title = "Thumbnail Shared with Kora",
+                subtitle = thumbHeadline ?: title,
+                accentHex = agent.accentHex,
+                thumbnailPath = generatedThumb,
+                highlights = listOf("1280×720 PNG created locally", "Ready for Kora Video Edit"),
+                shareText = "$title\n\n$output"
+            )
+        } else if (agent.id == "bablu") {
+            _babluConnected.value = true
+            _sharedPanel.value = AgentScreenShare(
+                agentId = agent.id,
+                agentName = agent.name,
+                agentRole = agent.role,
+                title = title,
+                subtitle = "Brand Deal / Sponsor Pitch",
+                accentHex = agent.accentHex,
+                highlights = output.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(4),
+                shareText = output
+            )
+        }
         setSpeakerAndListeners(agent.id)
         appendMessage(appCtx, AgentMeetingMessage(speakerId = agent.id, speakerName = agent.name, text = summary))
         speakLineAndWait(appCtx, agent, summary)
@@ -883,20 +1086,22 @@ object ZoyaAgentTeamManager {
         userPrompt: String
     ) {
         val sysPrompt = buildString {
-            appendLine("You run a FUNNY, LIVELY 4-agent creator studio voice call where everyone listened quietly while the user spoke, and NOW they take turns playfully replying to the user AND joking with each other by name:")
-            appendLine("- scout (Male, Research): speaks FIRST, answers the user with energy, pitches viral angle, tosses it to Mimi.")
-            appendLine("- mimi (Female, Thumbnails & DMs): playfully teases Scout by name, designs a thumbnail headline (real PNG generated on-device!) and hands it straight to Kora.")
-            appendLine("- kora (Female, Video Editor): reacts humorously to Mimi's thumbnail by name, plans the video edit & script, hands it off to Finn.")
-            appendLine("- finn (Male, Scheduler): cracks a lighthearted joke about keeping the team on schedule for Instagram, Facebook & YouTube, wraps up warmly for the user.")
-            appendLine("Keep each 'summary' 1-2 short natural spoken sentences filled with fun teammate chemistry! Be honest that Instagram/Facebook/YouTube final posting uses one-tap Share Sheet with the generated thumbnail + caption.")
+            appendLine("You run a HILARIOUS, LIVELY 5-agent creator studio voice call where everyone stayed completely silent while the user spoke, and NOW they take turns answering the user AND playfully teasing/roasting each other by name (just like a fun friend group on a call!):")
+            appendLine("- scout (Male, Instagram): cheeky viral reels & hooks guy, tosses banter to Finn/Mimi.")
+            appendLine("- finn (Male, Facebook): chill schedule & FB guy, jokes about keeping everyone on time.")
+            appendLine("- mimi (Female, Thumbnails): claims thumbnails get all the clicks, teases Kora & hands PNG to Kora.")
+            appendLine("- kora (Female, Video Editor): claps back playfully at Mimi, plans editing cuts & script.")
+            appendLine("- bablu (Male, Brand Deals): polite funny newcomer handling sponsor emails & brand deals, calls user 'boss/bhai'.")
+            appendLine("Keep EVERY 'summary' ULTRA SHORT (max 12-15 spoken words, crisp 1-liner like a real group call!). Be honest that Instagram/Facebook/YouTube posting uses 1-tap Share Sheet with the generated PNG thumbnail + caption (never invent fake money numbers).")
             appendLine("Language rule: ${lang.promptInstruction}")
             appendLine("Return ONLY valid raw JSON (no markdown fences):")
             appendLine(
-                """{"managerSummary":"1 short lively line starting the replies","thumbnailHeadline":"optional 3-5 bold words","agents":[""" +
-                    """{"id":"scout","title":"...","platform":"IG • FB • YT","summary":"1-2 playful spoken sentences answering user & teasing Mimi","output":"detailed research deliverable"},""" +
-                    """{"id":"mimi","title":"...","platform":"IG • FB • YT","summary":"1-2 playful sentences reacting to Scout & passing thumbnail to Kora","output":"thumbnail concept & DM/comment replies"},""" +
-                    """{"id":"kora","title":"...","platform":"YouTube • Reels","summary":"1-2 playful sentences reacting to Mimi's thumbnail & giving edit plan","output":"script & shot-by-shot edit notes"},""" +
-                    """{"id":"finn","title":"...","platform":"IG • FB • YT","summary":"1-2 playful sentences joking & confirming schedule","output":"posting plan & KPIs"}]}"""
+                """{"managerSummary":"1 short punchy kickoff line","thumbnailHeadline":"optional 3-5 bold words","agents":[""" +
+                    """{"id":"scout","title":"...","platform":"Instagram","summary":"max 14-word funny line answering user","output":"Instagram hook/research"},""" +
+                    """{"id":"finn","title":"...","platform":"Facebook","summary":"max 14-word chill teasing line","output":"Facebook/schedule plan"},""" +
+                    """{"id":"mimi","title":"...","platform":"Thumbnails","summary":"max 14-word cheeky line handing PNG to Kora","output":"thumbnail concept"},""" +
+                    """{"id":"kora","title":"...","platform":"Video Editor","summary":"max 14-word sassy clapback to Mimi + edit cue","output":"script & edit notes"},""" +
+                    """{"id":"bablu","title":"...","platform":"Brand Deals","summary":"max 14-word polite funny brand deal line","output":"sponsor pitch email draft"}]}"""
             )
         }
 
@@ -954,7 +1159,8 @@ object ZoyaAgentTeamManager {
                     "scout" -> null to "Mimi"
                     "mimi" -> "Scout" to "Kora"
                     "kora" -> "Mimi" to "Finn"
-                    "finn" -> "Kora" to null
+                    "finn" -> "Kora" to "Bablu"
+                    "bablu" -> "Finn" to null
                     else -> null to null
                 }
 
@@ -968,6 +1174,21 @@ object ZoyaAgentTeamManager {
                     thumbnailPath = if (profile.id == "mimi" || profile.id == "kora") sharedThumbPath else null
                 )
                 prependTasks(appCtx, listOf(task))
+
+                if (profile.id == "mimi" && sharedThumbPath != null) {
+                    _sharedPanel.value = AgentScreenShare(
+                        agentId = profile.id,
+                        agentName = profile.name,
+                        agentRole = profile.role,
+                        title = "Thumbnail Shared with Kora",
+                        subtitle = sharedThumbHeadline ?: title,
+                        accentHex = profile.accentHex,
+                        thumbnailPath = sharedThumbPath,
+                        highlights = listOf("1280×720 PNG saved locally", "Passed to Kora for Video Editing")
+                    )
+                } else if (profile.id == "bablu") {
+                    _babluConnected.value = true
+                }
 
                 setSpeakerAndListeners(profile.id)
                 appendMessage(appCtx, AgentMeetingMessage(speakerId = profile.id, speakerName = profile.name, text = summary))
@@ -1246,7 +1467,7 @@ object ZoyaAgentTeamManager {
         val clean = text.trim().take(220)
         if (clean.isEmpty()) return
 
-        withTimeoutOrNull(18_000L) {
+        withTimeoutOrNull(26_000L) {
             suspendCancellableCoroutine<Unit> { cont ->
                 cont.invokeOnCancellation { VoicePreviewPlayer.stopPreview() }
                 VoicePreviewPlayer.speakGuideText(
@@ -1256,6 +1477,7 @@ object ZoyaAgentTeamManager {
                     voiceName = agent.voiceName,
                     bengaliText = clean,
                     englishText = clean,
+                    customStylePrompt = agent.voiceStylePrompt,
                     onStarted = {
                         if (!_userIsSpeaking.value) _activeSpeakerId.value = agent.id
                     },

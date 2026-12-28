@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.agents.ZoyaAgentTeamManager
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
@@ -85,7 +87,12 @@ internal fun ZoyaAgentSettingsSheet(
     var selectedLang by remember {
         mutableStateOf(ZoyaLanguage.fromKey(prefs.getString("preferred_language", null)))
     }
-    val hasActiveKey = remember(apiKeyInput) { VoicePreviewPlayer.resolveApiKey(context).isNotEmpty() || apiKeyInput.trim().length > 10 }
+    val hasBundledKey = remember {
+        VoicePreviewPlayer.isValidGeminiKey(BuildConfig.GEMINI_API_KEY)
+    }
+    val hasActiveKey = remember(apiKeyInput, hasBundledKey) {
+        VoicePreviewPlayer.isValidGeminiKey(apiKeyInput) || hasBundledKey
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -290,42 +297,85 @@ internal fun ZoyaAgentSettingsSheet(
                     .testTag("agent_settings_name_input")
             )
 
-            OutlinedTextField(
-                value = apiKeyInput,
-                onValueChange = { apiKeyInput = it },
-                label = {
-                    Text(
-                        if (hasActiveKey && apiKeyInput.isBlank()) "Gemini API Key (bundled active)" else "Gemini API Key",
-                        color = if (hasActiveKey) EmeraldGlow else SilverMuted
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Key,
-                        contentDescription = null,
-                        tint = if (hasActiveKey) EmeraldGlow else Color(0xFFFBBF24)
-                    )
-                },
-                trailingIcon = {
-                    IconButton(
-                        onClick = { showApiKey = !showApiKey },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (hasBundledKey && apiKeyInput.isBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = EmeraldGlow.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.38f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("agent_settings_bundled_key_status")
                     ) {
-                        Icon(
-                            imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (showApiKey) "Hide API key" else "Show API key",
-                            tint = SilverMuted
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = EmeraldGlow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Preview Gemini API key is already active! Leave blank to test now, or enter your own key below to override.",
+                                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                                color = EmeraldGlow
+                            )
+                        }
                     }
-                },
-                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                singleLine = true,
-                colors = agentFieldColors(),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("agent_settings_api_key_input")
-            )
+                }
+
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = {
+                        Text(
+                            if (hasBundledKey && apiKeyInput.isBlank()) {
+                                "Custom Gemini API Key (optional)"
+                            } else {
+                                "Gemini API Key"
+                            },
+                            color = if (hasActiveKey) EmeraldGlow else SilverMuted
+                        )
+                    },
+                    placeholder = {
+                        if (hasBundledKey && apiKeyInput.isBlank()) {
+                            Text(
+                                "Built-in key active — no need to type",
+                                color = SilverMuted.copy(alpha = 0.65f)
+                            )
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            tint = if (hasActiveKey) EmeraldGlow else Color(0xFFFBBF24)
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showApiKey = !showApiKey },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showApiKey) "Hide API key" else "Show API key",
+                                tint = SilverMuted
+                            )
+                        }
+                    },
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    colors = agentFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("agent_settings_api_key_input")
+                )
+            }
 
             // Action Buttons
             Row(
