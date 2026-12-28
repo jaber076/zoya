@@ -247,7 +247,7 @@ internal fun HostMeetingCard(
                 ),
                 color = when {
                     isSpeaking -> Color(0xFF34D399)
-                    isBusy -> Color(0xFFC4B5FD)
+                    isBusy -> Color(0xFFFBBF24)
                     else -> SilverMuted
                 },
                 maxLines = 1,
@@ -267,6 +267,7 @@ internal fun MeetingAgentTile(
     isSelected: Boolean,
     isSpeaking: Boolean,
     isCompactRow: Boolean,
+    inMeeting: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -295,6 +296,7 @@ internal fun MeetingAgentTile(
             color = when {
                 active -> accent
                 isSelected -> accent.copy(alpha = 0.72f)
+                inMeeting -> Color(0xFF34D399).copy(alpha = 0.45f)
                 else -> Color.White.copy(alpha = 0.08f)
             }
         ),
@@ -308,7 +310,7 @@ internal fun MeetingAgentTile(
                 .fillMaxSize()
                 .padding(horizontal = 8.dp, vertical = 9.dp)
         ) {
-            // Top-left active equalizer or muted mic (exact match to video!)
+            // Top-left active equalizer or muted mic
             if (active) {
                 AnimatedSoundWaveBars(
                     color = accent,
@@ -329,6 +331,33 @@ internal fun MeetingAgentTile(
                 )
             }
 
+            // Top-right CEO badge for Aruhi or active Meeting Room dot
+            if (agent.id == "aruhi") {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = accent.copy(alpha = 0.22f),
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Text(
+                        text = "CEO",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            } else if (inMeeting) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF34D399))
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -340,7 +369,7 @@ internal fun MeetingAgentTile(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(if (isCompactRow) 56.dp else 62.dp)
+                        .size(if (isCompactRow) 52.dp else 56.dp)
                         .aspectRatio(1f)
                         .graphicsLayer {
                             scaleX = pulse
@@ -374,7 +403,7 @@ internal fun MeetingAgentTile(
                         text = agent.name,
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = if (isCompactRow) 13.sp else 15.sp
+                            fontSize = if (isCompactRow) 13.sp else 14.sp
                         ),
                         color = PearlWhite,
                         maxLines = 1

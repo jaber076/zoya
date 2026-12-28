@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -42,10 +43,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +78,7 @@ import com.example.agents.AgentTaskItem
 import com.example.agents.AgentThumbnailGenerator
 import com.example.agents.DailyPostPackage
 import com.example.agents.LivePlatformConnectors
+import com.example.agents.MeetingDecisionItem
 import com.example.agents.ZoyaAgentProfile
 import com.example.agents.ZoyaAgentRoster
 import com.example.agents.ZoyaAgentTeamManager
@@ -82,18 +87,26 @@ import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun AgentTaskBoardView(
     dailyPosts: List<DailyPostPackage>,
     tasks: List<AgentTaskItem>,
+    decisions: List<MeetingDecisionItem>,
+    messages: List<AgentMeetingMessage>,
     filterAgentId: String?,
+    initialTab: Int = 0,
     isRunningPipeline: Boolean,
     onSelectFilter: (String?) -> Unit,
     onTogglePostPosted: (String) -> Unit,
     onDeletePost: (String) -> Unit,
     onToggleComplete: (String) -> Unit,
     onDeleteTask: (String) -> Unit,
+    onPinDecision: (String, String) -> Unit,
+    onDeleteDecision: (String) -> Unit,
     onRunDailyPipeline: () -> Unit,
     onRunPreset: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -101,23 +114,27 @@ internal fun AgentTaskBoardView(
     val context = LocalContext.current
     val connState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
     var publishingPostId by remember { mutableStateOf<String?>(null) }
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Daily Posts, 1 = Agent Handoffs
+    var activeTab by remember { mutableIntStateOf(initialTab) } // 0 = Daily Posts, 1 = Handoffs, 2 = Decisions & Log
+
+    LaunchedEffect(initialTab) {
+        activeTab = initialTab
+    }
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Primary mode tabs: Daily Posts vs Handoffs
+        // Primary mode tabs: Daily Posts vs Handoffs vs Decisions & Log
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF141524))
                 .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             BoardMainTab(
-                label = "Daily Posts (${dailyPosts.size})",
+                label = "Posts (${dailyPosts.size})",
                 selected = activeTab == 0,
                 accent = Color(0xFF38BDF8),
                 onClick = { activeTab = 0 },
@@ -131,6 +148,14 @@ internal fun AgentTaskBoardView(
                 onClick = { activeTab = 1 },
                 modifier = Modifier.weight(1f),
                 testTag = "board_tab_handoffs"
+            )
+            BoardMainTab(
+                label = "Decisions (${decisions.size})",
+                selected = activeTab == 2,
+                accent = EmeraldGlow,
+                onClick = { activeTab = 2 },
+                modifier = Modifier.weight(1f),
+                testTag = "board_tab_decisions"
             )
         }
 
@@ -231,7 +256,7 @@ internal fun AgentTaskBoardView(
                     }
                 }
             }
-        } else {
+        } else if (activeTab == 1) {
             val filtered = if (filterAgentId == null) tasks else tasks.filter { it.agentId == filterAgentId }
 
             LazyRow(
@@ -286,6 +311,23 @@ internal fun AgentTaskBoardView(
                     }
                 }
             }
+        } else {
+            DecisionsAndTranscriptTab(
+                decisions = decisions,
+                messages = messages,
+                onPinDecision = onPinDecision,
+                onDeleteDecision = onDeleteDecision,
+                onCopyMinutes = {
+                    copyAgentOutput(
+                        context = context,
+                        label = "Zoya Studio Meeting Minutes",
+                        text = ZoyaAgentTeamManager.buildExportMinutesText()
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
         }
     }
 }
@@ -935,49 +977,337 @@ private fun AgentTaskOutputCard(
 }
 
 @Composable
+private fun DecisionsAndTranscriptTab(
+    decisions: List<MeetingDecisionItem>,
+    messages: List<AgentMeetingMessage>,
+    onPinDecision: (String, String) -> Unit,
+    onDeleteDecision: (String) -> Unit,
+    onCopyMinutes: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var draftDecisionTitle by remember { mutableStateOf("") }
+    val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF141524),
+                border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.28f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Meeting Decisions (${decisions.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = PearlWhite
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = EmeraldGlow.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onCopyMinutes)
+                                .testTag("copy_meeting_minutes_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy meeting minutes",
+                                    tint = EmeraldGlow,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Copy Minutes",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = EmeraldGlow
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = draftDecisionTitle,
+                            onValueChange = { draftDecisionTitle = it },
+                            placeholder = {
+                                Text(
+                                    text = "Pin a new meeting decision...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SilverMuted
+                                )
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldGlow,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                focusedTextColor = PearlWhite,
+                                unfocusedTextColor = PearlWhite,
+                                focusedContainerColor = ObsidianDeep,
+                                unfocusedContainerColor = ObsidianDeep
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pin_decision_input")
+                        )
+                        Button(
+                            onClick = {
+                                val text = draftDecisionTitle.trim()
+                                if (text.isNotEmpty()) {
+                                    onPinDecision(text.take(65), text)
+                                    draftDecisionTitle = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldGlow),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pin_decision_submit")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BookmarkAdd,
+                                contentDescription = "Save decision",
+                                tint = Color(0xFF0A0E12),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (decisions.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF141524),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "No decisions pinned yet. Say \"Decision: ...\" in the meeting or add one above.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SilverMuted,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            items(decisions, key = { it.id }) { decision ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF141625),
+                    border = BorderStroke(1.dp, Color(0xFFC084FC).copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("decision_card_${decision.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = decision.title,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                            Text(
+                                text = decision.details,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                                color = SilverMuted
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${decision.decidedBy} • ${dateFmt.format(Date(decision.timestampMs))}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = Color(0xFFC084FC)
+                                )
+                                if (!decision.assignedTo.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = EmeraldGlow.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "→ ${decision.assignedTo}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = EmeraldGlow,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = { onDeleteDecision(decision.id) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete decision",
+                                tint = SilverMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Saved Meeting Transcript (${messages.size})",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = PearlWhite,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+
+        if (messages.isEmpty()) {
+            item {
+                Text(
+                    text = "No conversation recorded yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SilverMuted,
+                    modifier = Modifier.padding(8.dp)
+                )
+            }
+        } else {
+            items(messages.asReversed().take(120), key = { it.id }) { msg ->
+                TranscriptMessageRow(msg = msg, timeLabel = dateFmt.format(Date(msg.timestampMs)))
+            }
+        }
+    }
+}
+
+@Composable
 internal fun MeetingHistoryList(
     messages: List<AgentMeetingMessage>,
     modifier: Modifier = Modifier
 ) {
+    val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(vertical = 6.dp)
     ) {
-        items(messages.takeLast(14), key = { it.id }) { msg ->
-            val agent = ZoyaAgentRoster.byId(msg.speakerId)
-            val tint = when {
-                msg.speakerId == "user" -> Color(0xFF818CF8)
-                msg.speakerId == "manager" -> Color(0xFFC084FC)
-                agent != null -> Color(agent.accentHex)
-                else -> SilverMuted
-            }
+        items(messages.takeLast(24).asReversed(), key = { it.id }) { msg ->
+            TranscriptMessageRow(msg = msg, timeLabel = timeFmt.format(Date(msg.timestampMs)))
+        }
+    }
+}
+
+@Composable
+private fun TranscriptMessageRow(
+    msg: AgentMeetingMessage,
+    timeLabel: String
+) {
+    val agent = ZoyaAgentRoster.byId(msg.speakerId)
+    val tint = when {
+        msg.speakerId == "user" -> Color(0xFF818CF8)
+        msg.speakerId == "manager" || msg.speakerId == "aruhi" -> Color(0xFFC084FC)
+        agent != null -> Color(agent.accentHex)
+        else -> SilverMuted
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(tint.copy(alpha = 0.14f), Color(0xFF141522))
+                )
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(tint.copy(alpha = 0.14f), Color(0xFF141522))
-                        )
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = msg.speakerName,
+                    text = if (msg.targetAgentName != null) "${msg.speakerName} → ${msg.targetAgentName}" else msg.speakerName,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = tint
+                    color = tint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = msg.text,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PearlWhite.copy(alpha = 0.90f),
-                    modifier = Modifier.weight(1f)
-                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (msg.channel == "TEXT") Color(0xFF38BDF8).copy(alpha = 0.15f) else Color(0xFF34D399).copy(alpha = 0.15f)
+                ) {
+                    Text(
+                        text = msg.channel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        color = if (msg.channel == "TEXT") Color(0xFF38BDF8) else Color(0xFF34D399),
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+                if (msg.isDecision) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFFFBBF24).copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = "DECISION",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                            color = Color(0xFFFBBF24),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
+            Text(
+                text = timeLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                color = SilverMuted
+            )
         }
+        Text(
+            text = msg.text,
+            style = MaterialTheme.typography.bodySmall,
+            color = PearlWhite.copy(alpha = 0.92f)
+        )
     }
 }
 
