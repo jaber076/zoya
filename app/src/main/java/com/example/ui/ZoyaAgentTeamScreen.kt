@@ -1,10 +1,17 @@
 package com.example.ui
 
-import android.app.Activity
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +58,7 @@ import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -74,6 +82,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +111,7 @@ import com.example.agents.ZoyaAgentProfile
 import com.example.agents.ZoyaAgentRoster
 import com.example.agents.ZoyaAgentTeamManager
 import com.example.live.VoicePreviewPlayer
+import com.example.live.ZoyaLanguage
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
 
@@ -131,14 +141,41 @@ fun ZoyaAgentTeamScreen(
     var showComposer by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
     var isMicActive by remember { mutableStateOf(false) }
+    var partialTranscript by remember { mutableStateOf("") }
     var composerText by remember { mutableStateOf("") }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    val currentSelectedAgentId by rememberUpdatedState(selectedAgentId)
+    val speechLangTag = remember {
+        when (ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))) {
+            ZoyaLanguage.BANGLA -> "bn-BD"
+            ZoyaLanguage.HINDI -> "hi-IN"
+            ZoyaLanguage.BANGLISH -> "en-IN"
+            ZoyaLanguage.ENGLISH -> "en-US"
+        }
+    }
 
     LaunchedEffect(Unit) {
         ZoyaAgentTeamManager.ensureLoaded(context)
+        ZoyaAgentTeamManager.playTeamWelcomeRollCall(context)
+    }
+
+    fun stopInAppListening() {
+        mainHandler.post {
+            runCatching { speechRecognizer?.stopListening() }
+            runCatching { speechRecognizer?.cancel() }
+            isMicActive = false
+            partialTranscript = ""
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            mainHandler.post {
+                runCatching { speechRecognizer?.cancel() }
+                runCatching { speechRecognizer?.destroy() }
+                speechRecognizer = null
+            }
             ZoyaAgentTeamManager.stopSpeakingOnly()
         }
     }
@@ -169,34 +206,127 @@ fun ZoyaAgentTeamScreen(
         showComposer = false
     }
 
-    val speechLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        isMicActive = false
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-                .orEmpty()
-            if (spoken.isNotEmpty()) {
-                dispatchCommand(spoken, selectedAgentId)
+    fun launchInAppSpeech() {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            showComposer = true
+            Toast.makeText(context, "Voice input unavailable — type your command below.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // Stop any ongoing agent voice so TTS does not bleed into the microphone
+        ZoyaAgentTeamManager.stopSpeakingOnly()
+
+        mainHandler.post {
+            runCatching {
+                val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(context.applicationContext).also { created ->
+                    created.setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            isMicActive = true
+                            partialTranscript = ""
+                        }
+
+                        override fun onBeginningOfSpeech() {
+                            isMicActive = true
+                        }
+
+                        override fun onRmsChanged(rmsdB: Float) = Unit
+                        override fun onBufferReceived(buffer: ByteArray?) = Unit
+                        override fun onEndOfSpeech() = Unit
+                        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            val partial = partialResults
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                .orEmpty()
+                            if (partial.isNotEmpty()) {
+                                partialTranscript = partial
+                            }
+                        }
+
+                        override fun onResults(results: Bundle?) {
+                            val spoken = results
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                .orEmpty()
+                            isMicActive = false
+                            partialTranscript = ""
+                            if (spoken.isNotEmpty()) {
+                                dispatchCommand(spoken, currentSelectedAgentId)
+                            }
+                        }
+
+                        override fun onError(error: Int) {
+                            isMicActive = false
+                            partialTranscript = ""
+                            when (error) {
+                                SpeechRecognizer.ERROR_NO_MATCH,
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                                    Toast.makeText(context, "Kichu shona jayni — abar mic tap kore bolo.", Toast.LENGTH_SHORT).show()
+                                }
+                                SpeechRecognizer.ERROR_CLIENT -> Unit
+                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                    showComposer = true
+                                    Toast.makeText(context, "Microphone permission allow koro.", Toast.LENGTH_SHORT).show()
+                                }
+                                else -> {
+                                    showComposer = true
+                                    Toast.makeText(context, "Voice listener problem — niche type kore bolo.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    })
+                    speechRecognizer = created
+                }
+
+                val listenIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLangTag)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLangTag)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                }
+
+                isMicActive = true
+                partialTranscript = ""
+                recognizer.startListening(listenIntent)
+            }.onFailure {
+                isMicActive = false
+                partialTranscript = ""
+                showComposer = true
+                Toast.makeText(context, "Voice input unavailable — type your command below.", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    fun startVoicePrompt() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Zoya Team...")
-        }
-        runCatching {
-            isMicActive = true
-            speechLauncher.launch(intent)
-        }.onFailure {
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchInAppSpeech()
+        } else {
             isMicActive = false
             showComposer = true
-            Toast.makeText(context, "Voice input unavailable — type your command below.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Microphone permission lagbe voice meeting-er jonno.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun startVoicePrompt() {
+        if (isMicActive) {
+            stopInAppListening()
+            return
+        }
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMicPermission) {
+            launchInAppSpeech()
+        } else {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -270,9 +400,9 @@ fun ZoyaAgentTeamScreen(
                         ) {
                             AgentPortraitTile(
                                 agent = ZoyaAgentRoster.SCOUT,
-                                status = statuses[ZoyaAgentRoster.SCOUT.id] ?: AgentWorkStatus.IDLE,
+                                status = if (isMicActive) AgentWorkStatus.LISTENING else (statuses[ZoyaAgentRoster.SCOUT.id] ?: AgentWorkStatus.IDLE),
                                 isSelected = selectedAgentId == ZoyaAgentRoster.SCOUT.id,
-                                isSpeaking = activeSpeakerId == ZoyaAgentRoster.SCOUT.id,
+                                isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.SCOUT.id,
                                 onClick = {
                                     selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.SCOUT.id) {
                                         null
@@ -286,9 +416,9 @@ fun ZoyaAgentTeamScreen(
                             )
                             AgentPortraitTile(
                                 agent = ZoyaAgentRoster.MIMI,
-                                status = statuses[ZoyaAgentRoster.MIMI.id] ?: AgentWorkStatus.IDLE,
+                                status = if (isMicActive) AgentWorkStatus.LISTENING else (statuses[ZoyaAgentRoster.MIMI.id] ?: AgentWorkStatus.IDLE),
                                 isSelected = selectedAgentId == ZoyaAgentRoster.MIMI.id,
-                                isSpeaking = activeSpeakerId == ZoyaAgentRoster.MIMI.id,
+                                isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.MIMI.id,
                                 onClick = {
                                     selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.MIMI.id) {
                                         null
@@ -310,9 +440,9 @@ fun ZoyaAgentTeamScreen(
                         ) {
                             AgentPortraitTile(
                                 agent = ZoyaAgentRoster.KORA,
-                                status = statuses[ZoyaAgentRoster.KORA.id] ?: AgentWorkStatus.IDLE,
+                                status = if (isMicActive) AgentWorkStatus.LISTENING else (statuses[ZoyaAgentRoster.KORA.id] ?: AgentWorkStatus.IDLE),
                                 isSelected = selectedAgentId == ZoyaAgentRoster.KORA.id,
-                                isSpeaking = activeSpeakerId == ZoyaAgentRoster.KORA.id,
+                                isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.KORA.id,
                                 onClick = {
                                     selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.KORA.id) {
                                         null
@@ -326,9 +456,9 @@ fun ZoyaAgentTeamScreen(
                             )
                             AgentPortraitTile(
                                 agent = ZoyaAgentRoster.FINN,
-                                status = statuses[ZoyaAgentRoster.FINN.id] ?: AgentWorkStatus.IDLE,
+                                status = if (isMicActive) AgentWorkStatus.LISTENING else (statuses[ZoyaAgentRoster.FINN.id] ?: AgentWorkStatus.IDLE),
                                 isSelected = selectedAgentId == ZoyaAgentRoster.FINN.id,
-                                isSpeaking = activeSpeakerId == ZoyaAgentRoster.FINN.id,
+                                isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.FINN.id,
                                 onClick = {
                                     selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.FINN.id) {
                                         null
@@ -348,17 +478,20 @@ fun ZoyaAgentTeamScreen(
             // Live transcript / comment bar
             LiveMeetingCaptionCard(
                 headerTitle = when {
+                    isMicActive -> "Listening ($speechLangTag)"
                     showBoardView -> "Zoya Team / Task Board (${tasks.size})"
                     focusedAgent != null -> "${focusedAgent.name} / ${focusedAgent.role}"
                     else -> "Zoya Team / Voice Room"
                 },
                 captionText = when {
+                    isMicActive && partialTranscript.isNotBlank() -> "\"$partialTranscript\""
+                    isMicActive -> "Speak now — Scout, Mimi, Kora & Finn are listening..."
                     isBusy && activeSpeakerId == "manager" -> "Manager is splitting your goal across Scout, Kora, Mimi & Finn..."
                     isBusy && focusedAgent != null -> "${focusedAgent.name} is preparing your output..."
                     latestMessage != null -> "${latestMessage.speakerName}: ${latestMessage.text}"
                     else -> "Tap the mic or write a task for Scout, Mimi, Kora & Finn."
                 },
-                isAnimating = isBusy || activeSpeakerId != null,
+                isAnimating = isBusy || activeSpeakerId != null || isMicActive,
                 onClick = { showComposer = !showComposer }
             )
 
@@ -678,11 +811,12 @@ private fun AgentPortraitTile(
         null
     }
     val active = isSpeaking || status == AgentWorkStatus.THINKING || status == AgentWorkStatus.SPEAKING
+    val isListening = !active && status == AgentWorkStatus.LISTENING
 
     val pulseTransition = rememberInfiniteTransition(label = "agent_pulse_${agent.id}")
     val pulse by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = if (active) 1.07f else 1f,
+        targetValue = if (active) 1.07f else if (isListening) 1.02f else 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(750, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -695,7 +829,11 @@ private fun AgentPortraitTile(
         color = Color(0xFF131420),
         border = BorderStroke(
             width = if (isSelected || active) 1.5.dp else 1.dp,
-            color = if (isSelected || active) accent.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.10f)
+            color = when {
+                isSelected || active -> accent.copy(alpha = 0.78f)
+                isListening -> Color(0xFF94A3B8).copy(alpha = 0.35f)
+                else -> Color.White.copy(alpha = 0.10f)
+            }
         ),
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
@@ -708,9 +846,17 @@ private fun AgentPortraitTile(
                 .padding(12.dp)
         ) {
             Icon(
-                imageVector = if (active) Icons.Rounded.Mic else Icons.Rounded.MicOff,
-                contentDescription = "${agent.name} mic status",
-                tint = if (active) accent else SilverMuted.copy(alpha = 0.65f),
+                imageVector = when {
+                    active -> Icons.Rounded.Mic
+                    isListening -> Icons.Rounded.Hearing
+                    else -> Icons.Rounded.MicOff
+                },
+                contentDescription = "${agent.name} status",
+                tint = when {
+                    active -> accent
+                    isListening -> accent.copy(alpha = 0.72f)
+                    else -> SilverMuted.copy(alpha = 0.65f)
+                },
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .size(18.dp)
@@ -781,6 +927,7 @@ private fun AgentPortraitTile(
                         text = when {
                             isSpeaking -> "Speaking..."
                             status == AgentWorkStatus.THINKING -> "Thinking..."
+                            status == AgentWorkStatus.LISTENING -> "Listening..."
                             status == AgentWorkStatus.DONE -> "${agent.role} • Done"
                             else -> agent.role
                         },
@@ -788,7 +935,11 @@ private fun AgentPortraitTile(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp
                         ),
-                        color = if (active) accent else SilverMuted,
+                        color = when {
+                            active -> accent
+                            isListening -> accent.copy(alpha = 0.80f)
+                            else -> SilverMuted
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center

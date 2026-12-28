@@ -23,6 +23,7 @@ import kotlin.coroutines.resume
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -32,6 +33,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +47,7 @@ enum class AgentGender(val symbol: String) {
 
 enum class AgentWorkStatus {
     IDLE,
+    LISTENING,
     THINKING,
     SPEAKING,
     DONE
@@ -173,6 +179,15 @@ object ZoyaAgentTeamManager {
     @Volatile
     private var loaded = false
 
+    @Volatile
+    private var cachedEndpointKey: String = ""
+
+    @Volatile
+    private var cachedEndpointMode: String = ""
+
+    @Volatile
+    private var lastGeminiError: String? = null
+
     fun ensureLoaded(context: Context) {
         if (loaded) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -236,6 +251,79 @@ object ZoyaAgentTeamManager {
         VoicePreviewPlayer.stopPreview()
         _isBusy.value = false
         _activeSpeakerId.value = null
+        _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
+    }
+
+    fun playTeamWelcomeRollCall(context: Context) {
+        ensureLoaded(context)
+        if (_isBusy.value || activeMeetingJob?.isActive == true) return
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val rawName = prefs.getString("user_name", "")?.trim().orEmpty()
+        val spokenUser = rawName.ifBlank { "" }
+        val lang = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+        val namePart = if (spokenUser.isNotEmpty()) " $spokenUser" else ""
+
+        val welcomeTurns: List<Pair<ZoyaAgentProfile, String>> = when (lang) {
+            ZoyaLanguage.BANGLA -> listOf(
+                ZoyaAgentRoster.SCOUT to "হাই$namePart! আমি স্কাউট, রিসার্চ নিয়ে রেডি আছি — মিমি, তুমিও চলে এসো!",
+                ZoyaAgentRoster.MIMI to "হ্যালো$namePart! শুনলাম স্কাউট — আমি মিমি, কমেন্ট আর ডিএম সামলাতে একদম তৈরি!",
+                ZoyaAgentRoster.KORA to "হেই$namePart, আমি কোরা! দারুণ স্ক্রিপ্ট আর থাম্বনেইল বানানোর জন্য আমরা সবাই রেডি।",
+                ZoyaAgentRoster.FINN to "ওয়েলকাম$namePart! আমি ফিন — কখন পোস্ট করলে বেশি রিচ আসবে, আমি সেটা দেখব। বলো কী দিয়ে শুরু করব?"
+            )
+            ZoyaLanguage.HINDI -> listOf(
+                ZoyaAgentRoster.SCOUT to "हे$namePart! मैं स्काउट हूँ, रिसर्च के लिए तैयार — मिमी, तुम भी बोलो!",
+                ZoyaAgentRoster.MIMI to "हाय$namePart! मैं मिमी हूँ, कमेंट्स और डीएम संभालने को एकदम रेडी!",
+                ZoyaAgentRoster.KORA to "हे$namePart, मैं कोरा! धमाकेदार स्क्रिप्ट और थंबनेल के लिए सब तैयार है।",
+                ZoyaAgentRoster.FINN to "वेलकम$namePart! मैं फिन हूँ — पोस्टिंग टाइम और डेटा मैं देखूँगा। बताओ किस काम से शुरू करें?"
+            )
+            ZoyaLanguage.ENGLISH -> listOf(
+                ZoyaAgentRoster.SCOUT to "Hey$namePart! I'm Scout, ready with viral research — Mimi, you're up!",
+                ZoyaAgentRoster.MIMI to "Hi$namePart! I'm Mimi, listening in and ready to handle all comments and DMs!",
+                ZoyaAgentRoster.KORA to "Hey$namePart, Kora here! Excited to craft punchy scripts and thumbnail ideas with the team.",
+                ZoyaAgentRoster.FINN to "Welcome$namePart! I'm Finn — I'll track the schedule and analytics. What are we working on today?"
+            )
+            ZoyaLanguage.BANGLISH -> listOf(
+                ZoyaAgentRoster.SCOUT to "Hey$namePart! Ami Scout, viral research niye ready — Mimi, tumio bolo!",
+                ZoyaAgentRoster.MIMI to "Hi$namePart! Ami Mimi, mon diye shunchi — comments ar DMs ami samlabo!",
+                ZoyaAgentRoster.KORA to "Hello$namePart, ami Kora! Viral script ar thumbnail idea niye ami ekdom ready.",
+                ZoyaAgentRoster.FINN to "Welcome$namePart! Ami Finn — posting schedule ar data ami dekhbo. Bolo ajke ki plan?"
+            )
+        }
+
+        _isBusy.value = true
+        activeMeetingJob = scope.launch {
+            try {
+                delay(350L)
+                for ((agent, line) in welcomeTurns) {
+                    setSpeakerAndListeners(agent.id)
+                    appendMessage(
+                        appCtx,
+                        AgentMeetingMessage(
+                            speakerId = agent.id,
+                            speakerName = agent.name,
+                            text = line
+                        )
+                    )
+                    speakLineAndWait(appCtx, agent, line)
+                    delay(180L)
+                }
+                _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.LISTENING }
+                _activeSpeakerId.value = null
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } finally {
+                _isBusy.value = false
+                if (_activeSpeakerId.value != null) _activeSpeakerId.value = null
+            }
+        }
+    }
+
+    private fun setSpeakerAndListeners(speakerId: String) {
+        _activeSpeakerId.value = speakerId
+        _agentStatuses.value = ZoyaAgentRoster.all.associate { agent ->
+            agent.id to if (agent.id == speakerId) AgentWorkStatus.SPEAKING else AgentWorkStatus.LISTENING
+        }
     }
 
     fun sendMeetingCommand(
@@ -246,7 +334,12 @@ object ZoyaAgentTeamManager {
     ) {
         ensureLoaded(context)
         val cleanPrompt = promptText.trim()
-        if (cleanPrompt.isEmpty() || _isBusy.value) return
+        if (cleanPrompt.isEmpty()) return
+
+        // Interrupt any ongoing welcome roll-call or previous speech immediately so the team listens right away
+        if (_isBusy.value) {
+            stopSpeakingOnly()
+        }
 
         val apiKey = VoicePreviewPlayer.resolveApiKey(context)
         if (apiKey.isEmpty()) {
@@ -273,7 +366,7 @@ object ZoyaAgentTeamManager {
         val targetAgent = ZoyaAgentRoster.byId(targetAgentId)
         _agentStatuses.value = ZoyaAgentRoster.all.associate { agent ->
             val shouldWork = targetAgent == null || targetAgent.id == agent.id
-            agent.id to if (shouldWork) AgentWorkStatus.THINKING else AgentWorkStatus.IDLE
+            agent.id to if (shouldWork) AgentWorkStatus.THINKING else AgentWorkStatus.LISTENING
         }
         _activeSpeakerId.value = targetAgent?.id ?: "manager"
 
@@ -323,12 +416,17 @@ object ZoyaAgentTeamManager {
         if (raw.isNullOrBlank()) {
             setAgentStatus(agent.id, AgentWorkStatus.IDLE)
             _activeSpeakerId.value = null
+            val detail = lastGeminiError?.take(110)
             appendMessage(
                 appCtx,
                 AgentMeetingMessage(
                     speakerId = agent.id,
                     speakerName = agent.name,
-                    text = "Sorry, connection issue hoyeche. Ektu por abar try koro!"
+                    text = if (!detail.isNullOrBlank()) {
+                        "Connection problem: $detail"
+                    } else {
+                        "Sorry, connection issue hoyeche. Ektu por abar try koro!"
+                    }
                 )
             )
             return
@@ -347,8 +445,7 @@ object ZoyaAgentTeamManager {
             output = output
         )
         prependTasks(appCtx, listOf(newTask))
-        setAgentStatus(agent.id, AgentWorkStatus.SPEAKING)
-        _activeSpeakerId.value = agent.id
+        setSpeakerAndListeners(agent.id)
         appendMessage(
             appCtx,
             AgentMeetingMessage(
@@ -359,6 +456,9 @@ object ZoyaAgentTeamManager {
         )
         speakLineAndWait(appCtx, agent, summary)
         setAgentStatus(agent.id, AgentWorkStatus.DONE)
+        _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
+            other.id to if (other.id == agent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
+        }
         _activeSpeakerId.value = null
     }
 
@@ -369,33 +469,39 @@ object ZoyaAgentTeamManager {
         userPrompt: String
     ) {
         val sysPrompt = buildString {
-            appendLine("You are Zoya Main Team Manager running a live creator team meeting with 4 specialized AI agents:")
-            appendLine("- scout (Male, Research): viral hooks, trending ideas, hashtags.")
-            appendLine("- kora (Female, Script Editor): scripts, video edit cues, captions, thumbnail text concepts.")
-            appendLine("- mimi (Female, DMs & Chat): comment & DM replies for Instagram/YouTube/TikTok/Facebook.")
-            appendLine("- finn (Male, Data Analyst): daily 2-3 post schedule, growth strategy, KPIs.")
-            appendLine("Delegate the user's goal across all 4 agents realistically. Be honest that actual auto-uploading/video rendering requires external APIs/media files.")
+            appendLine("You are Zoya Team Orchestrator running a LIVE INTERACTIVE ROUNDTABLE meeting with 4 distinct AI teammates who LISTEN carefully to each other and reply in sequence:")
+            appendLine("- scout (Male, Research): spots viral ideas, hooks & trends. He speaks FIRST and pitches his take to the team.")
+            appendLine("- kora (Female, Script Editor): listens closely to Scout's pitch, AGREES/REACTS to Scout by name, and adds the script/editing/thumbnail angle.")
+            appendLine("- mimi (Female, DMs & Chat): listens to Scout & Kora, REACTS to them by name, and adds her own comment/DM/audience engagement take.")
+            appendLine("- finn (Male, Data Analyst): listens to Scout, Kora & Mimi, REACTS to the team by name, and adds data, posting schedule & KPI strategy.")
+            appendLine("Make the 'summary' fields sound like REAL natural teammates talking back-and-forth with EACH OTHER and directly answering the user in their own personality (1-2 short spoken sentences each).")
+            appendLine("Be honest that real auto-uploading/video rendering needs external APIs & video files.")
             appendLine("Language rule: ${lang.promptInstruction}")
             appendLine("Return ONLY valid JSON with this exact schema (no markdown fences):")
             appendLine(
-                """{"managerSummary":"1 short line delegating the mission","agents":[""" +
-                    """{"id":"scout","title":"...","platform":"All","summary":"1 short meeting line","output":"detailed actionable deliverable"},""" +
-                    """{"id":"kora","title":"...","platform":"YouTube","summary":"1 short meeting line","output":"detailed actionable deliverable"},""" +
-                    """{"id":"mimi","title":"...","platform":"Instagram","summary":"1 short meeting line","output":"detailed actionable deliverable"},""" +
-                    """{"id":"finn","title":"...","platform":"All","summary":"1 short meeting line","output":"detailed actionable deliverable"}]}"""
+                """{"managerSummary":"1 short line kicking off the team discussion","agents":[""" +
+                    """{"id":"scout","title":"...","platform":"All","summary":"1-2 short natural spoken sentences pitching to user & team","output":"detailed actionable deliverable"},""" +
+                    """{"id":"kora","title":"...","platform":"YouTube","summary":"1-2 short natural sentences reacting to Scout by name & answering user","output":"detailed actionable deliverable"},""" +
+                    """{"id":"mimi","title":"...","platform":"Instagram","summary":"1-2 short natural sentences reacting to Kora/Scout by name & answering user","output":"detailed actionable deliverable"},""" +
+                    """{"id":"finn","title":"...","platform":"All","summary":"1-2 short natural sentences wrapping up after listening to the team","output":"detailed actionable deliverable"}]}"""
             )
         }
 
-        val raw = callGemini(apiKey, sysPrompt, userPrompt, maxTokens = 1600)
+        val raw = callGemini(apiKey, sysPrompt, userPrompt, maxTokens = 1700)
         if (raw.isNullOrBlank()) {
             _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
             _activeSpeakerId.value = null
+            val detail = lastGeminiError?.take(120)
             appendMessage(
                 appCtx,
                 AgentMeetingMessage(
                     speakerId = "manager",
                     speakerName = "Zoya Manager",
-                    text = "Gemini server response dicche na. API key ba internet check kore abar try koro!"
+                    text = if (!detail.isNullOrBlank()) {
+                        "Gemini connect korte parche na ($detail)."
+                    } else {
+                        "Gemini server response dicche na. API key ba internet check kore abar try koro!"
+                    }
                 )
             )
             return
@@ -403,7 +509,7 @@ object ZoyaAgentTeamManager {
 
         val root = extractJsonObject(raw)
         val managerSummary = root?.optStringOrNull("managerSummary")
-            ?: "Team-er sobaike kaj bhag kore diyechi!"
+            ?: "Shobai mon diye shono — ebar ekjon ekjon kore nijeder opinion dao!"
 
         appendMessage(
             appCtx,
@@ -436,8 +542,7 @@ object ZoyaAgentTeamManager {
                 createdTasks.add(task)
                 prependTasks(appCtx, listOf(task))
 
-                _activeSpeakerId.value = profile.id
-                setAgentStatus(profile.id, AgentWorkStatus.SPEAKING)
+                setSpeakerAndListeners(profile.id)
                 appendMessage(
                     appCtx,
                     AgentMeetingMessage(
@@ -448,16 +553,28 @@ object ZoyaAgentTeamManager {
                 )
                 speakLineAndWait(appCtx, profile, summary)
                 setAgentStatus(profile.id, AgentWorkStatus.DONE)
-                delay(180L)
+                delay(220L)
             }
+            _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.DONE }
         } else {
+            val cleanReply = raw.trim().take(280)
             val fallbackTask = AgentTaskItem(
-                agentId = "kora",
+                agentId = ZoyaAgentRoster.SCOUT.id,
                 title = "Team Plan",
                 platform = "All",
-                output = raw
+                output = raw.trim()
             )
             prependTasks(appCtx, listOf(fallbackTask))
+            setSpeakerAndListeners(ZoyaAgentRoster.SCOUT.id)
+            appendMessage(
+                appCtx,
+                AgentMeetingMessage(
+                    speakerId = ZoyaAgentRoster.SCOUT.id,
+                    speakerName = ZoyaAgentRoster.SCOUT.name,
+                    text = cleanReply
+                )
+            )
+            speakLineAndWait(appCtx, ZoyaAgentRoster.SCOUT, cleanReply)
             _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.DONE }
         }
 
@@ -470,32 +587,66 @@ object ZoyaAgentTeamManager {
         userPrompt: String,
         maxTokens: Int
     ): String? = withContext(Dispatchers.IO) {
+        lastGeminiError = null
         val isAq = VoicePreviewPlayer.isAqApiKey(apiKey)
-        val endpoints = if (isAq) listOf("gemini", "vertex") else listOf("gemini")
-        val models = listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite")
+        val endpoints = if (!isAq) {
+            listOf("gemini")
+        } else if (cachedEndpointKey == apiKey && cachedEndpointMode.isNotEmpty()) {
+            when (cachedEndpointMode) {
+                "live_ws" -> listOf("live_ws", "gemini", "vertex")
+                "vertex" -> listOf("vertex", "gemini")
+                else -> listOf("gemini", "vertex")
+            }
+        } else {
+            listOf("gemini", "vertex")
+        }
 
-        val payload = buildJsonObject {
-            putJsonObject("systemInstruction") {
-                putJsonArray("parts") {
-                    addJsonObject { put("text", systemPrompt) }
-                }
-            }
-            putJsonArray("contents") {
-                addJsonObject {
-                    put("role", "user")
-                    putJsonArray("parts") {
-                        addJsonObject { put("text", userPrompt) }
-                    }
-                }
-            }
-            putJsonObject("generationConfig") {
-                put("temperature", 0.72)
-                put("maxOutputTokens", maxTokens)
-            }
-        }.toString()
+        if (endpoints.firstOrNull() == "live_ws") {
+            val liveQuick = callGeminiLiveFallback(apiKey, systemPrompt, userPrompt)
+            if (!liveQuick.isNullOrBlank()) return@withContext liveQuick
+        }
 
-        for (endpoint in endpoints) {
+        val models = listOf(
+            "gemini-3.8-flash",
+            "gemini-2.5-pro",
+            "gemini-3.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite"
+        )
+
+        var geminiErr: String? = null
+        var vertexErr: String? = null
+
+        for (endpoint in endpoints.filter { it != "live_ws" }) {
+            var endpointAuthRejected = false
             for (modelId in models) {
+                val isProModel = modelId.contains("pro")
+                val payload = buildJsonObject {
+                    putJsonObject("systemInstruction") {
+                        putJsonArray("parts") {
+                            addJsonObject { put("text", systemPrompt) }
+                        }
+                    }
+                    putJsonArray("contents") {
+                        addJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                addJsonObject { put("text", userPrompt) }
+                            }
+                        }
+                    }
+                    putJsonObject("generationConfig") {
+                        put("temperature", 0.72)
+                        put("maxOutputTokens", maxTokens)
+                        if (!isProModel && modelId == "gemini-2.5-flash") {
+                            putJsonObject("thinkingConfig") {
+                                put("thinkingBudget", 0)
+                            }
+                        }
+                    }
+                }.toString()
+
                 val req = AudioPcmUtils.buildGeminiRestGenerateRequest(
                     endpointMode = endpoint,
                     modelId = modelId,
@@ -504,8 +655,32 @@ object ZoyaAgentTeamManager {
                 )
                 val answer = runCatching {
                     httpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use null
                         val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val apiErr = runCatching {
+                                json.parseToJsonElement(body).jsonObject["error"]
+                                    ?.jsonObject?.get("message")?.jsonPrimitive?.content
+                                    ?.takeIf { it.isNotBlank() }
+                            }.getOrNull()
+                            val formattedErr = when (resp.code) {
+                                400, 401, 403 -> apiErr ?: "Invalid API key (${resp.code})"
+                                429 -> "Rate limit reached (429)"
+                                else -> apiErr ?: "HTTP ${resp.code}"
+                            }
+                            if (endpoint == "gemini") {
+                                if (geminiErr == null) geminiErr = formattedErr
+                            } else {
+                                vertexErr = formattedErr
+                            }
+                            if (resp.code == 401 || resp.code == 403) {
+                                endpointAuthRejected = true
+                            }
+                            return@use null
+                        }
+
+                        cachedEndpointKey = apiKey
+                        cachedEndpointMode = endpoint
+
                         val root = json.parseToJsonElement(body).jsonObject
                         val parts = root["candidates"]
                             ?.jsonArray?.firstOrNull()
@@ -519,9 +694,154 @@ object ZoyaAgentTeamManager {
                     }
                 }.getOrNull()
                 if (!answer.isNullOrBlank()) return@withContext answer
+                if (endpointAuthRejected) break
             }
         }
+
+        // Fallback: Gemini Live WebSocket (BidiGenerateContent) for keys restricted to Live API
+        val liveFallback = callGeminiLiveFallback(apiKey, systemPrompt, userPrompt)
+        if (!liveFallback.isNullOrBlank()) {
+            cachedEndpointKey = apiKey
+            cachedEndpointMode = "live_ws"
+            return@withContext liveFallback
+        }
+
+        lastGeminiError = geminiErr
+            ?: vertexErr?.takeUnless { it.contains("aiplatform.googleapis.com", ignoreCase = true) }
         null
+    }
+
+    private suspend fun callGeminiLiveFallback(
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String
+    ): String? {
+        val candidates = listOf(
+            Triple("v1beta", "models/gemini-3.8-live", true),
+            Triple("v1alpha", "models/gemini-3.8-live", true),
+            Triple("v1beta", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
+            Triple("v1alpha", "models/gemini-2.5-flash-native-audio-preview-09-2025", true),
+            Triple("v1beta", "models/gemini-3.1-flash-live-preview", true),
+            Triple("v1beta", "models/gemini-2.0-flash-live-001", false)
+        )
+
+        val liveSystemPrompt = buildString {
+            appendLine(systemPrompt)
+            appendLine("Reply concisely and directly. Return ONLY the raw JSON object if JSON was requested, with no markdown fences.")
+        }
+
+        for ((versionPath, modelName, audioTranscriptionMode) in candidates) {
+            val reply = runCatching {
+                withTimeoutOrNull(18_000L) {
+                    suspendCancellableCoroutine<String?> { cont ->
+                        val textBuffer = StringBuilder()
+                        val transcriptBuffer = StringBuilder()
+                        val req = AudioPcmUtils.buildGeminiBidiWebSocketRequest(versionPath, apiKey)
+                        val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
+                            override fun onOpen(webSocket: WebSocket, response: Response) {
+                                val setupMsg = buildJsonObject {
+                                    putJsonObject("setup") {
+                                        put("model", modelName)
+                                        putJsonObject("generationConfig") {
+                                            putJsonArray("responseModalities") {
+                                                add(if (audioTranscriptionMode) "AUDIO" else "TEXT")
+                                            }
+                                            put("temperature", 0.72)
+                                            if (audioTranscriptionMode && !modelName.contains("3.8-live")) {
+                                                putJsonObject("thinkingConfig") {
+                                                    put("thinkingBudget", 0)
+                                                }
+                                            }
+                                        }
+                                        if (audioTranscriptionMode) {
+                                            putJsonObject("outputAudioTranscription") {}
+                                        }
+                                        putJsonObject("systemInstruction") {
+                                            putJsonArray("parts") {
+                                                addJsonObject { put("text", liveSystemPrompt) }
+                                            }
+                                        }
+                                    }
+                                }
+                                webSocket.send(setupMsg.toString())
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, text: String) {
+                                handlePayload(webSocket, text)
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                                handlePayload(webSocket, bytes.utf8())
+                            }
+
+                            private fun handlePayload(webSocket: WebSocket, raw: String) {
+                                runCatching {
+                                    val obj = json.parseToJsonElement(raw).jsonObject
+                                    if (obj.containsKey("setupComplete")) {
+                                        val turnsPayload = buildJsonObject {
+                                            putJsonObject("clientContent") {
+                                                putJsonArray("turns") {
+                                                    addJsonObject {
+                                                        put("role", "user")
+                                                        putJsonArray("parts") {
+                                                            addJsonObject { put("text", userPrompt) }
+                                                        }
+                                                    }
+                                                }
+                                                put("turnComplete", true)
+                                            }
+                                        }
+                                        webSocket.send(turnsPayload.toString())
+                                        return
+                                    }
+
+                                    val serverContent = obj["serverContent"]?.jsonObject
+                                    serverContent?.get("outputTranscription")?.jsonObject
+                                        ?.get("text")?.jsonPrimitive?.content
+                                        ?.let { transcriptBuffer.append(it) }
+
+                                    serverContent?.get("modelTurn")?.jsonObject
+                                        ?.get("parts")?.jsonArray
+                                        ?.forEach { partEl ->
+                                            val part = partEl.jsonObject
+                                            val isThought = part["thought"]?.jsonPrimitive?.content == "true"
+                                            if (!isThought) {
+                                                part["text"]?.jsonPrimitive?.content?.let { textBuffer.append(it) }
+                                            }
+                                        }
+
+                                    val turnDone = serverContent?.get("turnComplete")?.jsonPrimitive?.content == "true"
+                                    if (turnDone) {
+                                        val finalReply = textBuffer.toString().trim()
+                                            .ifEmpty { transcriptBuffer.toString().trim() }
+                                            .takeIf { it.isNotEmpty() }
+                                        runCatching { webSocket.close(1000, "Done") }
+                                        if (cont.isActive) cont.resume(finalReply)
+                                    }
+                                }
+                            }
+
+                            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                                if (cont.isActive) cont.resume(null)
+                            }
+
+                            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                val finalReply = textBuffer.toString().trim()
+                                    .ifEmpty { transcriptBuffer.toString().trim() }
+                                    .takeIf { it.isNotEmpty() }
+                                if (cont.isActive) cont.resume(finalReply)
+                            }
+                        })
+                        cont.invokeOnCancellation {
+                            runCatching { ws.cancel() }
+                        }
+                    }
+                }
+            }.getOrNull()
+
+            if (!reply.isNullOrBlank()) return reply
+        }
+        return null
     }
 
     private suspend fun speakLineAndWait(appCtx: Context, agent: ZoyaAgentProfile, text: String) {
