@@ -97,6 +97,7 @@ object LivePlatformConnectors {
     private var activeLoopbackSocket: ServerSocket? = null
 
     private const val KEY_META_TOKEN = "meta_access_token"
+    private const val KEY_FB_PAGE_TOKEN = "fb_page_token"
     private const val KEY_FB_PAGE_ID = "fb_page_id"
     private const val KEY_FB_PAGE_NAME = "fb_page_name"
     private const val KEY_FB_CONNECTED = "fb_connected"
@@ -772,6 +773,177 @@ object LivePlatformConnectors {
     // Meta Graph API v21.0 (Facebook Page & Instagram Business Live Connector)
     // -------------------------------------------------------------------------
 
+    private data class MetaMeInspection(
+        val id: String = "",
+        val name: String = "",
+        val category: String = "",
+        val isPageToken: Boolean = false,
+        val error: String? = null
+    )
+
+    private fun inspectMetaMeNode(token: String): MetaMeInspection {
+        val enc = Uri.encode(token)
+        // Checking fields=id,name,category distinguishes a Page Token (category present) from a User Token (User node rejects category)
+        runCatching {
+            val catReq = Request.Builder()
+                .url("https://graph.facebook.com/v21.0/me?fields=id,name,category&access_token=$enc")
+                .get()
+                .build()
+            httpClient.newCall(catReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    val id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val cat = obj["category"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    return MetaMeInspection(
+                        id = id,
+                        name = name,
+                        category = cat,
+                        isPageToken = cat.isNotEmpty()
+                    )
+                }
+            }
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://graph.facebook.com/v21.0/me?fields=id,name&access_token=$enc")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    MetaMeInspection(
+                        id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        category = "",
+                        isPageToken = false
+                    )
+                } else {
+                    MetaMeInspection(error = extractMetaError(body) ?: "HTTP ${resp.code}")
+                }
+            }
+        }.getOrElse { MetaMeInspection(error = it.message ?: "Network error") }
+    }
+
+    private fun fetchMetaGrantedPermissions(token: String): Pair<Boolean, Set<String>> {
+        val enc = Uri.encode(token)
+        return runCatching<Pair<Boolean, Set<String>>> {
+            val req = Request.Builder()
+                .url("https://graph.facebook.com/v21.0/me/permissions?access_token=$enc")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use (false to emptySet())
+                val arr = json.parseToJsonElement(resp.body?.string().orEmpty())
+                    .jsonObject["data"]?.jsonArray.orEmpty()
+                val granted = mutableSetOf<String>()
+                arr.forEach { el ->
+                    val o = el.jsonObject
+                    if (o["status"]?.jsonPrimitive?.contentOrNull == "granted") {
+                        o["permission"]?.jsonPrimitive?.contentOrNull?.let { granted.add(it) }
+                    }
+                }
+                true to granted.toSet()
+            }
+        }.getOrDefault(false to emptySet())
+    }
+
+    private data class ResolvedPageBundle(
+        val pageId: String = "",
+        val pageName: String = "",
+        val pageToken: String = "",
+        val isUserProfileId: Boolean = false,
+        val error: String? = null
+    )
+
+    private fun exchangeUserTokenForPage(
+        userToken: String,
+        preferredPageId: String
+    ): ResolvedPageBundle {
+        val enc = Uri.encode(userToken)
+        // 1) Try /me/accounts with access_token so we get the real Page Access Token
+        runCatching {
+            val acctReq = Request.Builder()
+                .url("https://graph.facebook.com/v21.0/me/accounts?fields=id,name,category,access_token&access_token=$enc")
+                .get()
+                .build()
+            httpClient.newCall(acctReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val pagesArr = json.parseToJsonElement(resp.body?.string().orEmpty())
+                        .jsonObject["data"]?.jsonArray.orEmpty()
+                    val matched = if (preferredPageId.isNotEmpty()) {
+                        pagesArr.firstOrNull {
+                            it.jsonObject["id"]?.jsonPrimitive?.contentOrNull == preferredPageId
+                        }?.jsonObject
+                    } else {
+                        pagesArr.firstOrNull()?.jsonObject
+                    }
+                    if (matched != null) {
+                        val pid = matched["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val pname = matched["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        var ptok = matched["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (ptok.isEmpty() && pid.isNotEmpty()) {
+                            ptok = fetchDirectPageAccessToken(pid, userToken)
+                        }
+                        if (pid.isNotEmpty() && ptok.isNotEmpty()) {
+                            return ResolvedPageBundle(pageId = pid, pageName = pname, pageToken = ptok)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2) If preferredPageId was supplied (e.g., New Pages Experience where /me/accounts is filtered), inspect that node directly
+        if (preferredPageId.isNotEmpty()) {
+            return runCatching {
+                val nodeReq = Request.Builder()
+                    .url("https://graph.facebook.com/v21.0/$preferredPageId?fields=id,name,category,access_token&access_token=$enc")
+                    .get()
+                    .build()
+                httpClient.newCall(nodeReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        val obj = json.parseToJsonElement(body).jsonObject
+                        val cat = obj["category"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val pid = obj["id"]?.jsonPrimitive?.contentOrNull ?: preferredPageId
+                        val pname = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        var ptok = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (cat.isEmpty()) {
+                            return@use ResolvedPageBundle(isUserProfileId = true, error = "ID '$preferredPageId' has no Page category (Personal Profile ID cannot receive API posts).")
+                        }
+                        if (ptok.isEmpty()) {
+                            ptok = fetchDirectPageAccessToken(pid, userToken)
+                        }
+                        ResolvedPageBundle(pageId = pid, pageName = pname, pageToken = ptok)
+                    } else {
+                        val err = extractMetaError(body) ?: "HTTP ${resp.code}"
+                        val isUser = err.contains("node type (User)", ignoreCase = true) ||
+                            err.contains("nonexisting field (category)", ignoreCase = true)
+                        ResolvedPageBundle(isUserProfileId = isUser, error = err)
+                    }
+                }
+            }.getOrElse { ResolvedPageBundle(error = it.message ?: "Network error") }
+        }
+        return ResolvedPageBundle()
+    }
+
+    private fun fetchDirectPageAccessToken(pageId: String, userToken: String): String {
+        val enc = Uri.encode(userToken)
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://graph.facebook.com/v21.0/$pageId?fields=access_token&access_token=$enc")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                json.parseToJsonElement(resp.body?.string().orEmpty())
+                    .jsonObject["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            }
+        }.getOrDefault("")
+    }
+
     suspend fun verifyAndConnectMeta(
         context: Context,
         accessTokenInput: String,
@@ -779,7 +951,7 @@ object LivePlatformConnectors {
         igUserIdInput: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        val token = accessTokenInput.trim()
+        val token = accessTokenInput.trim().removePrefix("Bearer ").trim()
         if (token.length < 20) {
             return@withContext Result.failure(IllegalArgumentException("Enter a valid Meta Page or Graph Access Token."))
         }
@@ -788,7 +960,7 @@ object LivePlatformConnectors {
         val encToken = Uri.encode(token)
         var resolvedPageId = pageIdInput.trim()
         var resolvedPageName = ""
-        var resolvedPageToken = token
+        var resolvedPageToken = ""
         var resolvedIgId = igUserIdInput.trim()
         var resolvedIgUser = ""
         var fbOk = false
@@ -816,106 +988,81 @@ object LivePlatformConnectors {
             }.onFailure { errs.add("IG: ${it.message}") }
         }
 
-        // 1) If Page ID is blank and not already an IG-only token, auto-detect managed Facebook Pages
-        if (resolvedPageId.isEmpty() && !igOk) {
-            runCatching {
-                val acctReq = Request.Builder()
-                    .url("https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&access_token=$encToken")
-                    .get()
-                    .build()
-                httpClient.newCall(acctReq).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (resp.isSuccessful) {
-                        val pagesArr = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
-                        val firstPage = pagesArr.firstOrNull()?.jsonObject
-                        if (firstPage != null) {
-                            resolvedPageId = firstPage["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            resolvedPageName = firstPage["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            resolvedPageToken = firstPage["access_token"]?.jsonPrimitive?.contentOrNull ?: token
-                        } else {
-                            // User Token is valid, but /me/accounts returned empty [] -> inspect /me & /me/permissions for exact cause!
-                            var userName = ""
-                            runCatching {
-                                val meReq = Request.Builder()
-                                    .url("https://graph.facebook.com/v21.0/me?fields=id,name&access_token=$encToken")
-                                    .get()
-                                    .build()
-                                httpClient.newCall(meReq).execute().use { meResp ->
-                                    if (meResp.isSuccessful) {
-                                        userName = json.parseToJsonElement(meResp.body?.string().orEmpty())
-                                            .jsonObject["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                    }
-                                }
-                            }
-                            val grantedPerms = mutableSetOf<String>()
-                            runCatching {
-                                val permReq = Request.Builder()
-                                    .url("https://graph.facebook.com/v21.0/me/permissions?access_token=$encToken")
-                                    .get()
-                                    .build()
-                                httpClient.newCall(permReq).execute().use { permResp ->
-                                    if (permResp.isSuccessful) {
-                                        val arr = json.parseToJsonElement(permResp.body?.string().orEmpty())
-                                            .jsonObject["data"]?.jsonArray.orEmpty()
-                                        arr.forEach { el ->
-                                            val o = el.jsonObject
-                                            if (o["status"]?.jsonPrimitive?.contentOrNull == "granted") {
-                                                o["permission"]?.jsonPrimitive?.contentOrNull?.let { grantedPerms.add(it) }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            val who = if (userName.isNotEmpty()) " ($userName)" else ""
-                            if ("pages_show_list" !in grantedPerms) {
-                                errs.add("Token valid$who, kintu 'pages_show_list' permission add kora hoyni! Graph API Explorer-e 'pages_show_list' + 'pages_manage_posts' add kore abar Generate Access Token chapo (ba 'User or Page' theke direct Page select koro).")
-                            } else {
-                                errs.add("Token valid$who, kintu kono Facebook Page select/paowa jayni! Generate Access Token-er somoy Page-ta tick kore allow koro othoba niche FB Page ID daw.")
-                            }
-                        }
+        // 1) Identify whether pasted token is a Page Token or User Token & ALWAYS resolve a true Page Access Token
+        if (!igOk) {
+            val meInfo = inspectMetaMeNode(token)
+            if (!meInfo.error.isNullOrBlank()) {
+                errs.add(meInfo.error)
+            } else if (meInfo.isPageToken) {
+                // Pasted token IS already a Page Access Token!
+                resolvedPageToken = token
+                if (resolvedPageId.isNotEmpty() && resolvedPageId != meInfo.id) {
+                    val targetCheck = exchangeUserTokenForPage(token, resolvedPageId)
+                    if (targetCheck.isUserProfileId) {
+                        errs.add("FB Page ID-তে আপনি Personal Profile ID ($resolvedPageId) দিয়েছেন, কিন্তু আপনার টোকেনটি '${meInfo.name}' পেজের। FB Page ID ঘরটি খালি রেখে Connect করুন।")
                     } else {
-                        // Failed /me/accounts (expected if user pasted a Page Access Token directly!) -> check /me?fields=id,name,category
-                        val meReq = Request.Builder()
-                            .url("https://graph.facebook.com/v21.0/me?fields=id,name,category&access_token=$encToken")
-                            .get()
-                            .build()
-                        httpClient.newCall(meReq).execute().use { meResp ->
-                            val meBody = meResp.body?.string().orEmpty()
-                            if (meResp.isSuccessful) {
-                                val meObj = json.parseToJsonElement(meBody).jsonObject
-                                val category = meObj["category"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                if (category.isNotEmpty()) {
-                                    // Confirmed Page Access Token!
-                                    resolvedPageId = meObj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                    resolvedPageName = meObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                } else {
-                                    val userName = meObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                    val acctErr = extractMetaError(body) ?: "Missing Page permissions"
-                                    errs.add("Token valid (${userName.ifBlank { "User" }}), kintu Page detect hoyni ($acctErr). 'pages_show_list' o 'pages_manage_posts' add kore abar token naw.")
-                                }
-                            } else {
-                                errs.add(extractMetaError(meBody) ?: extractMetaError(body) ?: "HTTP ${meResp.code}")
-                            }
+                        resolvedPageId = meInfo.id
+                        resolvedPageName = meInfo.name
+                    }
+                } else {
+                    resolvedPageId = meInfo.id
+                    resolvedPageName = meInfo.name
+                }
+            } else {
+                // Pasted token is a User Access Token (meInfo.id is Personal Profile ID!)
+                if (resolvedPageId.isNotEmpty() && resolvedPageId == meInfo.id) {
+                    errs.add("আপনি নিজের Personal Profile ID ($resolvedPageId) দিয়েছেন! Facebook Page ID দিন অথবা ঘরটি খালি রাখুন।")
+                    resolvedPageId = ""
+                } else {
+                    val bundle = exchangeUserTokenForPage(token, resolvedPageId)
+                    if (bundle.isUserProfileId) {
+                        errs.add("আপনি Personal Profile ID ($resolvedPageId) দিয়েছেন — Facebook Page ID দিন! (${bundle.error.orEmpty()})")
+                    } else if (bundle.pageId.isNotEmpty() && bundle.pageToken.isNotEmpty()) {
+                        resolvedPageId = bundle.pageId
+                        resolvedPageName = bundle.pageName
+                        resolvedPageToken = bundle.pageToken
+                    } else {
+                        val (permOk, grantedPerms) = fetchMetaGrantedPermissions(token)
+                        val missingPerms = listOf("pages_show_list", "pages_read_engagement", "pages_manage_posts")
+                            .filter { it !in grantedPerms }
+                        val who = if (meInfo.name.isNotEmpty()) " (${meInfo.name})" else ""
+                        if (bundle.pageId.isNotEmpty() && bundle.pageToken.isEmpty()) {
+                            errs.add("Token$who একটি User Token এবং '$resolvedPageId' Page-এর Page Access Token পাওয়া যায়নি। Graph API Explorer-এ 'User or Page' থেকে সরাসরি Page-টি সিলেক্ট করে Page Token জেনারেট করুন (Missing: ${missingPerms.joinToString(", ").ifBlank { "Page CREATE_CONTENT access" }})।")
+                        } else if (permOk && missingPerms.isNotEmpty()) {
+                            errs.add("User Token$who বৈধ, কিন্তু এই পারমিশনগুলো বাদ পড়েছে: ${missingPerms.joinToString(", ")}। Graph API Explorer-এ এগুলো add করে 'User or Page' থেকে Page সিলেক্ট করুন।")
+                        } else {
+                            errs.add("User Token$who বৈধ, কিন্তু কোনো Facebook Page Access Token পাওয়া যায়নি। Graph API Explorer-এ 'User or Page' ড্রপডাউনে গিয়ে আপনার Page নামটি সিলেক্ট করে টোকেন কপি করুন।")
                         }
                     }
                 }
-            }.onFailure { errs.add(it.message ?: "Network error") }
+            }
         }
 
-        // 2) Verify Facebook Page cleanly WITHOUT coupling Instagram fields
-        val encPageToken = Uri.encode(resolvedPageToken)
-        if (resolvedPageId.isNotEmpty()) {
+        // 2) Confirm resolvedPageToken really belongs to the Page & can read Page metadata
+        val effectivePageToken = resolvedPageToken.ifEmpty { token }
+        val encPageToken = Uri.encode(effectivePageToken)
+        if (resolvedPageId.isNotEmpty() && resolvedPageToken.isNotEmpty()) {
             runCatching {
                 val pReq = Request.Builder()
-                    .url("https://graph.facebook.com/v21.0/$resolvedPageId?fields=id,name&access_token=$encPageToken")
+                    .url("https://graph.facebook.com/v21.0/$resolvedPageId?fields=id,name,category&access_token=$encPageToken")
                     .get()
                     .build()
                 httpClient.newCall(pReq).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (resp.isSuccessful) {
                         val obj = json.parseToJsonElement(body).jsonObject
-                        resolvedPageName = obj["name"]?.jsonPrimitive?.contentOrNull ?: resolvedPageName
-                        fbOk = true
+                        val cat = obj["category"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (cat.isEmpty()) {
+                            errs.add("FB Page: '$resolvedPageId' কোনো Facebook Page নয় (Category নেই)।")
+                        } else {
+                            resolvedPageName = obj["name"]?.jsonPrimitive?.contentOrNull ?: resolvedPageName
+                            val (permOk, granted) = fetchMetaGrantedPermissions(effectivePageToken)
+                            if (permOk && granted.isNotEmpty() && "pages_manage_posts" !in granted) {
+                                errs.add("FB Page ($resolvedPageName) পাওয়া গেছে, কিন্তু টোকেনে 'pages_manage_posts' পারমিশন নেই! Graph API Explorer-এ 'pages_manage_posts' ও 'pages_read_engagement' যোগ করে আবার Generate Access Token দিন।")
+                            } else {
+                                fbOk = true
+                            }
+                        }
                     } else {
                         errs.add("FB Page: ${extractMetaError(body) ?: "HTTP ${resp.code}"}")
                     }
@@ -945,7 +1092,7 @@ object LivePlatformConnectors {
         if (resolvedIgId.isNotEmpty() && !igOk) {
             runCatching {
                 val igReq = Request.Builder()
-                    .url("https://graph.facebook.com/v21.0/$resolvedIgId?fields=id,username,followers_count&access_token=$encPageToken")
+                    .url("https://graph.facebook.com/v21.0/$resolvedIgId?fields=id,username,followers_count&access_token=$encToken")
                     .get()
                     .build()
                 httpClient.newCall(igReq).execute().use { resp ->
@@ -970,9 +1117,10 @@ object LivePlatformConnectors {
         }
 
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_META_TOKEN, resolvedPageToken)
-            .putString(KEY_FB_PAGE_ID, resolvedPageId)
-            .putString(KEY_FB_PAGE_NAME, resolvedPageName)
+            .putString(KEY_META_TOKEN, token)
+            .putString(KEY_FB_PAGE_TOKEN, if (fbOk) resolvedPageToken else "")
+            .putString(KEY_FB_PAGE_ID, if (fbOk) resolvedPageId else "")
+            .putString(KEY_FB_PAGE_NAME, if (fbOk) resolvedPageName else "")
             .putBoolean(KEY_FB_CONNECTED, fbOk)
             .putString(KEY_IG_USER_ID, resolvedIgId)
             .putString(KEY_IG_USERNAME, resolvedIgUser)
@@ -992,6 +1140,7 @@ object LivePlatformConnectors {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_META_TOKEN)
+            .remove(KEY_FB_PAGE_TOKEN)
             .remove(KEY_FB_PAGE_ID)
             .remove(KEY_FB_PAGE_NAME)
             .putBoolean(KEY_FB_CONNECTED, false)
@@ -1008,12 +1157,52 @@ object LivePlatformConnectors {
         message: String,
         imagePath: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val token = prefs.getString(KEY_META_TOKEN, "").orEmpty().trim()
-        val pageId = prefs.getString(KEY_FB_PAGE_ID, "").orEmpty().trim()
-        if (token.isEmpty() || pageId.isEmpty() || !prefs.getBoolean(KEY_FB_CONNECTED, false)) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawToken = prefs.getString(KEY_META_TOKEN, "").orEmpty().trim()
+        val savedPageToken = prefs.getString(KEY_FB_PAGE_TOKEN, "").orEmpty().trim()
+        var activeToken = savedPageToken.ifEmpty { rawToken }
+        var pageId = prefs.getString(KEY_FB_PAGE_ID, "").orEmpty().trim()
+        var pageName = prefs.getString(KEY_FB_PAGE_NAME, pageId).orEmpty().ifBlank { pageId }
+        if (activeToken.isEmpty() || pageId.isEmpty() || !prefs.getBoolean(KEY_FB_CONNECTED, false)) {
             return@withContext Result.failure(IllegalStateException("Facebook Page is not connected yet. Open Live Apps to connect."))
         }
+
+        // Auto-heal legacy saved connections where a User Token or Personal Profile ID might have been saved
+        if (savedPageToken.isEmpty()) {
+            val meInfo = inspectMetaMeNode(activeToken)
+            if (meInfo.isPageToken) {
+                if (meInfo.id.isNotEmpty()) {
+                    pageId = meInfo.id
+                    pageName = meInfo.name.ifBlank { pageName }
+                }
+                prefs.edit()
+                    .putString(KEY_FB_PAGE_TOKEN, activeToken)
+                    .putString(KEY_FB_PAGE_ID, pageId)
+                    .putString(KEY_FB_PAGE_NAME, pageName)
+                    .apply()
+            } else if (meInfo.error == null) {
+                val bundle = exchangeUserTokenForPage(activeToken, if (pageId == meInfo.id) "" else pageId)
+                if (bundle.pageId.isNotEmpty() && bundle.pageToken.isNotEmpty()) {
+                    pageId = bundle.pageId
+                    pageName = bundle.pageName.ifBlank { pageName }
+                    activeToken = bundle.pageToken
+                    prefs.edit()
+                        .putString(KEY_FB_PAGE_TOKEN, activeToken)
+                        .putString(KEY_FB_PAGE_ID, pageId)
+                        .putString(KEY_FB_PAGE_NAME, pageName)
+                        .apply()
+                    refreshStatus(appCtx)
+                } else if (bundle.isUserProfileId || pageId == meInfo.id) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "FB Publish failed: সেভ করা ID ($pageId) একটি Personal Profile ID, Facebook Page নয়! Meta Personal Profile-এ API পোস্ট বন্ধ করেছে — Live Apps-এ গিয়ে Disconnect করে Page সিলেক্ট করে Reconnect করুন।"
+                        )
+                    )
+                }
+            }
+        }
+
         val cleanMsg = message.trim()
         val imageFile = imagePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
 
@@ -1021,7 +1210,7 @@ object LivePlatformConnectors {
             val multipart = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("caption", cleanMsg)
-                .addFormDataPart("access_token", token)
+                .addFormDataPart("access_token", activeToken)
                 .addFormDataPart(
                     "source",
                     imageFile.name,
@@ -1035,7 +1224,7 @@ object LivePlatformConnectors {
         } else {
             val form = FormBody.Builder()
                 .add("message", cleanMsg)
-                .add("access_token", token)
+                .add("access_token", activeToken)
                 .build()
             Request.Builder()
                 .url("https://graph.facebook.com/v21.0/$pageId/feed")
@@ -1048,19 +1237,41 @@ object LivePlatformConnectors {
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val err = extractMetaError(body) ?: "HTTP ${resp.code}"
-                    val hint = if (err.contains("permission", true) || err.contains("#200") || err.contains("pages_manage_posts")) {
-                        " (Graph API Explorer-e 'pages_manage_posts' permission add kore Page Token reconnect koro)"
-                    } else ""
-                    Result.failure<String>(IllegalStateException("FB Publish failed: $err$hint"))
+                    val diagHint = buildMetaPublishDiagnosticHint(err, rawToken, activeToken, pageId)
+                    Result.failure<String>(IllegalStateException("FB Publish failed: $err$diagHint"))
                 } else {
                     val obj = json.parseToJsonElement(body).jsonObject
                     val postId = obj["post_id"]?.jsonPrimitive?.contentOrNull
                         ?: obj["id"]?.jsonPrimitive?.contentOrNull
                         ?: "ok"
-                    Result.success("Published LIVE to Facebook Page (${prefs.getString(KEY_FB_PAGE_NAME, pageId)})! Post ID: $postId")
+                    Result.success("Published LIVE to Facebook Page ($pageName)! Post ID: $postId")
                 }
             }
         }.getOrElse { Result.failure(it) }
+    }
+
+    private fun buildMetaPublishDiagnosticHint(
+        rawError: String,
+        rawToken: String,
+        activePostToken: String,
+        pageId: String
+    ): String {
+        if (!rawError.contains("permission", true) && !rawError.contains("#200") && !rawError.contains("publish_actions", true)) {
+            return ""
+        }
+        val postTokenInfo = inspectMetaMeNode(activePostToken)
+        if (!postTokenInfo.isPageToken && postTokenInfo.error == null) {
+            return " — [আসল কারণ: আপনার টোকেনটি 'User Token', Page Access Token নয়! Live Apps-এ Disconnect করে Graph API Explorer-এ 'User or Page' ড্রপডাউন থেকে আপনার Page সিলেক্ট করে Page Token দিন]"
+        }
+        if (postTokenInfo.isPageToken && postTokenInfo.id.isNotEmpty() && postTokenInfo.id != pageId) {
+            return " — [আসল কারণ: এই Page Token-টি '${postTokenInfo.name}' (${postTokenInfo.id}) পেজের, '$pageId' পেজের নয়! FB Page ID খালি রেখে Reconnect করুন]"
+        }
+        val (_, granted) = fetchMetaGrantedPermissions(rawToken.ifEmpty { activePostToken })
+        val missing = listOf("pages_manage_posts", "pages_read_engagement").filter { it !in granted }
+        if (granted.isNotEmpty() && missing.isNotEmpty()) {
+            return " — [আসল কারণ: টোকেনে ${missing.joinToString(" + ")} পারমিশন missing আছে!]"
+        }
+        return " — [আসল কারণ: Meta App-এ পেজটির Full Content/Admin রোল অথবা Graph API Explorer-এ 'User or Page' থেকে ওই পেজের জন্য নতুন Page Token + 'pages_manage_posts' + 'pages_read_engagement' দরকার]"
     }
 
     suspend fun fetchInstagramRecentActivity(context: Context): Result<String> = withContext(Dispatchers.IO) {

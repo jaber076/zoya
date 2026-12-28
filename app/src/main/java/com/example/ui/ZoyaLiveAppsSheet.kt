@@ -557,7 +557,7 @@ internal fun ZoyaLiveAppsSheet(
                     }
 
                     Text(
-                        text = "Graph API Explorer tip: Add 'pages_show_list' + 'pages_manage_posts' (add 'instagram_basic' for IG) before clicking Generate Access Token, or choose your Page under 'User or Page'.",
+                        text = "Graph API Explorer tip: Add 'pages_show_list' + 'pages_read_engagement' + 'pages_manage_posts', click Generate Access Token, then pick your Page under 'User or Page'. Leave FB Page ID blank for auto-detect (never paste your personal Profile ID).",
                         style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
                         color = Color(0xFF93C5FD)
                     )
