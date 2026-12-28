@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
@@ -151,6 +152,9 @@ fun ZoyaAgentTeamScreen() {
     val hasGeminiKey = remember(settingsRefreshTick) {
         VoicePreviewPlayer.resolveApiKey(context).isNotEmpty()
     }
+    val audioStatus by VoicePreviewPlayer.audioStatusFlow.collectAsStateWithLifecycle()
+    val previewAudioLevel by VoicePreviewPlayer.previewAudioLevelFlow.collectAsStateWithLifecycle()
+    var mediaVolumePercent by remember { mutableIntStateOf(VoicePreviewPlayer.getMediaVolumePercent(context)) }
 
     var showBoardView by remember { mutableStateOf(false) }
     var selectedAgentId by remember { mutableStateOf<String?>(null) }
@@ -166,11 +170,14 @@ fun ZoyaAgentTeamScreen() {
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     val currentSelectedAgentId by rememberUpdatedState(selectedAgentId)
 
-    // Live ticking meeting timer (00:00, 00:01...)
+    // Live ticking meeting timer (00:00, 00:01...) + periodic media volume check
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000L)
             elapsedSeconds++
+            if (elapsedSeconds % 2 == 0) {
+                mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
+            }
         }
     }
 
@@ -459,8 +466,8 @@ fun ZoyaAgentTeamScreen() {
                     }
 
                     AnimatedSoundWaveBars(
-                        color = Color(0xFF34D399),
-                        isAnimating = isBusy || isMicActive,
+                        color = if (mediaVolumePercent == 0 || audioStatus.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
+                        isAnimating = isMicActive || (audioStatus.isPlaying && previewAudioLevel > 0.03f),
                         barCount = 4,
                         maxHeightDp = 16,
                         barWidthDp = 3
@@ -482,7 +489,42 @@ fun ZoyaAgentTeamScreen() {
                 }
             }
 
-            if (!hasGeminiKey) {
+            if (mediaVolumePercent == 0) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFEF4444).copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
+                            VoicePreviewPlayer.playTestToneAndGreeting(context)
+                        }
+                        .testTag("media_volume_zero_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = null,
+                            tint = Color(0xFFF87171),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Media volume is 0% — Turn up phone/browser volume to hear agents",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFFFECACA),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else if (!hasGeminiKey) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFFFBBF24).copy(alpha = 0.14f),
@@ -679,31 +721,90 @@ fun ZoyaAgentTeamScreen() {
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        AnimatedSoundWaveBars(
-                            color = captionAccent,
-                            isAnimating = isBusy || isMicActive || activeSpeakerId != null,
-                            barCount = 4,
-                            maxHeightDp = 12,
-                            barWidthDp = 2
-                        )
-                        Text(
-                            text = when {
-                                isMicActive -> "$hostDisplayName / Host"
-                                activeSpeakerId != null -> {
-                                    val spk = ZoyaAgentRoster.byId(activeSpeakerId)
-                                    if (spk != null) "${spk.name} / ${spk.role}" else "Studio Manager"
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            AnimatedSoundWaveBars(
+                                color = captionAccent,
+                                isAnimating = isMicActive || (audioStatus.isPlaying && previewAudioLevel > 0.03f),
+                                barCount = 4,
+                                maxHeightDp = 12,
+                                barWidthDp = 2
+                            )
+                            Text(
+                                text = when {
+                                    isMicActive -> "$hostDisplayName / Host"
+                                    activeSpeakerId != null -> {
+                                        val spk = ZoyaAgentRoster.byId(activeSpeakerId)
+                                        if (spk != null) "${spk.name} / ${spk.role}" else "Studio Manager"
+                                    }
+                                    captionAgent != null -> "${captionAgent.name} / ${captionAgent.role}"
+                                    else -> "$hostDisplayName / AI Team"
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = captionAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // Real audio engine status + 1-tap chime & voice test pill
+                        val pillColor = when {
+                            audioStatus.isError -> Color(0xFFF87171)
+                            audioStatus.isPlaying && audioStatus.isLiveAi -> Color(0xFF34D399)
+                            audioStatus.isPlaying -> Color(0xFF38BDF8)
+                            else -> SilverMuted
+                        }
+                        val pillText = when {
+                            !speakerEnabled -> "Muted"
+                            audioStatus.label == "Ready" -> "Test Sound"
+                            else -> audioStatus.label
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = pillColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, pillColor.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    if (!speakerEnabled) {
+                                        ZoyaAgentTeamManager.toggleSpeaker(context)
+                                    }
+                                    mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
+                                    VoicePreviewPlayer.playTestToneAndGreeting(context)
                                 }
-                                captionAgent != null -> "${captionAgent.name} / ${captionAgent.role}"
-                                else -> "$hostDisplayName / AI Team"
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = captionAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                .testTag("agent_test_voice_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = "Test voice sound",
+                                    tint = pillColor,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = pillText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = pillColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                     Text(
                         text = when {

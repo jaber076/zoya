@@ -1467,12 +1467,12 @@ object ZoyaAgentTeamManager {
         val clean = text.trim().take(220)
         if (clean.isEmpty()) return
 
-        withTimeoutOrNull(26_000L) {
+        withTimeoutOrNull(34_000L) {
             suspendCancellableCoroutine<Unit> { cont ->
                 cont.invokeOnCancellation { VoicePreviewPlayer.stopPreview() }
                 VoicePreviewPlayer.speakGuideText(
                     context = appCtx,
-                    cacheKey = "agent_${agent.id}_${clean.hashCode()}",
+                    cacheKey = "agent_v2_${agent.id}_${clean.hashCode()}",
                     spokenText = clean,
                     voiceName = agent.voiceName,
                     bengaliText = clean,

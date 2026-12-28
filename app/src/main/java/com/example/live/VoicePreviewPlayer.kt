@@ -2,7 +2,9 @@ package com.example.live
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -160,6 +162,12 @@ object VoicePreviewPlayer {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
+    private val restClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .build()
+
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -192,6 +200,164 @@ object VoicePreviewPlayer {
 
     private val _previewAudioLevelFlow = MutableStateFlow(0f)
     val previewAudioLevelFlow: StateFlow<Float> = _previewAudioLevelFlow.asStateFlow()
+
+    data class AudioStatusSnapshot(
+        val label: String = "Ready",
+        val isPlaying: Boolean = false,
+        val isLiveAi: Boolean = false,
+        val isError: Boolean = false
+    )
+
+    private val _audioStatusFlow = MutableStateFlow(AudioStatusSnapshot())
+    val audioStatusFlow: StateFlow<AudioStatusSnapshot> = _audioStatusFlow.asStateFlow()
+
+    @Volatile
+    private var lastLiveError: String? = null
+
+    @Volatile
+    private var activeFocusRequest: AudioFocusRequest? = null
+
+    @Volatile
+    private var activeFocusContext: Context? = null
+
+    fun getMediaVolumePercent(context: Context): Int {
+        return runCatching {
+            val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return 100
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            ((cur * 100f) / max).toInt().coerceIn(0, 100)
+        }.getOrDefault(100)
+    }
+
+    fun isMediaVolumeZero(context: Context): Boolean = getMediaVolumePercent(context) == 0
+
+    private fun requestTransientAudioFocus(appCtx: Context) {
+        runCatching {
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            activeFocusContext = appCtx
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val existing = activeFocusRequest
+                if (existing != null) return
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                am.requestAudioFocus(req)
+                activeFocusRequest = req
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        }
+    }
+
+    private fun abandonTransientAudioFocus() {
+        runCatching {
+            val ctx = activeFocusContext ?: return
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                activeFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+            activeFocusContext = null
+        }
+    }
+
+    /**
+     * Plays a crisp local 440Hz -> 660Hz PCM chime straight via AudioTrack and then speaks
+     * a short greeting so users can immediately verify device/emulator audio vs browser mute.
+     */
+    fun playTestToneAndGreeting(
+        context: Context,
+        onFinished: () -> Unit = {}
+    ) {
+        val appCtx = context.applicationContext
+        val session = stopAndAdvanceSession()
+        if (isMediaVolumeZero(appCtx)) {
+            _audioStatusFlow.value = AudioStatusSnapshot(
+                label = "Volume 0% — Turn up media",
+                isError = true
+            )
+            onFinished()
+            return
+        }
+        requestTransientAudioFocus(appCtx)
+        _audioStatusFlow.value = AudioStatusSnapshot(
+            label = "Playing test chime...",
+            isPlaying = true
+        )
+        previewJob = playerScope.launch {
+            val toneOk = playSoftChimePcm24k { playbackSessionId.get() != session }
+            if (playbackSessionId.get() != session) return@launch
+            if (!toneOk) {
+                _audioStatusFlow.value = AudioStatusSnapshot(
+                    label = "AudioTrack init failed",
+                    isError = true
+                )
+                abandonTransientAudioFocus()
+                mainHandler.post(onFinished)
+                return@launch
+            }
+            mainHandler.post {
+                if (playbackSessionId.get() != session) return@post
+                speakGuideText(
+                    context = appCtx,
+                    cacheKey = "",
+                    spokenText = "Hello bhai! Ami Scout. Amar voice shunte paccho?",
+                    voiceName = "Fenrir",
+                    bengaliText = "Hello bhai! Ami Scout. Amar voice shunte paccho?",
+                    englishText = "Hello! I am Scout. Can you hear my voice clearly?",
+                    customStylePrompt = "Speak cheerfully and clearly in one quick friendly line.",
+                    onStarted = {},
+                    onFinished = onFinished
+                )
+            }
+        }
+    }
+
+    private suspend fun playSoftChimePcm24k(isStale: () -> Boolean): Boolean {
+        val sampleCount = (PREVIEW_SAMPLE_RATE * 0.34).toInt()
+        val pcm = ByteArray(sampleCount * 2)
+        for (i in 0 until sampleCount) {
+            val t = i.toDouble() / PREVIEW_SAMPLE_RATE
+            val freq = if (t < 0.16) 440.0 else 659.25
+            val localT = if (t < 0.16) t else (t - 0.16)
+            val env = (1.0 - (localT / 0.18).coerceIn(0.0, 1.0)) * 0.45
+            val sample = (sin(2.0 * Math.PI * freq * t) * env * 32767.0).toInt().coerceIn(-32768, 32767)
+            pcm[i * 2] = (sample and 0xFF).toByte()
+            pcm[i * 2 + 1] = ((sample shr 8) and 0xFF).toByte()
+        }
+        val track = buildLowLatencyPreviewTrack() ?: return false
+        activeTrack = track
+        return try {
+            track.play()
+            if (!isStale()) {
+                track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                track.stop()
+                delay(180L)
+            }
+            !isStale()
+        } catch (e: Exception) {
+            Log.w("VoicePreviewPlayer", "Test chime failed: ${e.message}")
+            false
+        } finally {
+            runCatching { track.release() }
+            if (activeTrack === track) activeTrack = null
+        }
+    }
 
     fun sanitizeApiKey(raw: String): String {
         return raw.trim()
@@ -296,22 +462,32 @@ object VoicePreviewPlayer {
         return File(dir, "$safeName.pcm")
     }
 
+    private fun isPcmAudible(pcm: ByteArray): Boolean {
+        if (pcm.size < 4800) return false
+        return AudioPcmUtils.computePcm16BytesLevel(pcm) >= 0.015f
+    }
+
     private fun readCachedPcm(appCtx: Context, cacheKey: String): ByteArray? {
         if (cacheKey.isBlank()) return null
-        pcmMemoryCache[cacheKey]?.let { if (it.size >= 4800) return it }
+        pcmMemoryCache[cacheKey]?.let { bytes ->
+            if (isPcmAudible(bytes)) return bytes
+            pcmMemoryCache.remove(cacheKey)
+        }
         val file = safeCacheFile(appCtx, cacheKey)
         if (file.exists() && file.length() >= 4800L) {
             val bytes = runCatching { file.readBytes() }.getOrNull()
-            if (bytes != null && bytes.size >= 4800) {
+            if (bytes != null && isPcmAudible(bytes)) {
                 pcmMemoryCache[cacheKey] = bytes
                 return bytes
+            } else {
+                runCatching { file.delete() }
             }
         }
         return null
     }
 
     private fun saveCachedPcm(appCtx: Context, cacheKey: String, pcmBytes: ByteArray) {
-        if (cacheKey.isBlank() || pcmBytes.size < 4800) return
+        if (cacheKey.isBlank() || !isPcmAudible(pcmBytes)) return
         pcmMemoryCache[cacheKey] = pcmBytes
         runCatching {
             safeCacheFile(appCtx, cacheKey).writeBytes(pcmBytes)
@@ -335,7 +511,9 @@ object VoicePreviewPlayer {
         runCatching { activeTts?.stop() }
         runCatching { activeTts?.shutdown() }
         activeTts = null
+        abandonTransientAudioFocus()
         _previewAudioLevelFlow.value = 0f
+        _audioStatusFlow.value = AudioStatusSnapshot()
         return newSession
     }
 
@@ -421,6 +599,9 @@ object VoicePreviewPlayer {
         val session = stopAndAdvanceSession()
         val finished = AtomicBoolean(false)
         val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
+        lastLiveError = null
+        val volumeZero = isMediaVolumeZero(appCtx)
+        requestTransientAudioFocus(appCtx)
 
         fun isStale(): Boolean = finished.get() || playbackSessionId.get() != session
 
@@ -437,7 +618,14 @@ object VoicePreviewPlayer {
                     activeTrack = null
                     activeTts = null
                 }
+                abandonTransientAudioFocus()
                 _previewAudioLevelFlow.value = 0f
+                if (!_audioStatusFlow.value.isError) {
+                    _audioStatusFlow.value = AudioStatusSnapshot(
+                        label = if (volumeZero) "Volume 0% — Turn up media" else "Ready",
+                        isError = volumeZero
+                    )
+                }
                 mainHandler.post {
                     onAudioLevel(0f)
                     onFinished()
@@ -447,6 +635,13 @@ object VoicePreviewPlayer {
 
         fun launchOfflineFallback() {
             if (isStale()) return
+            val ttsStarted = AtomicBoolean(false)
+            _audioStatusFlow.value = AudioStatusSnapshot(
+                label = if (volumeZero) "Volume 0% (TTS fallback)" else "Starting Device TTS...",
+                isPlaying = false,
+                isLiveAi = false,
+                isError = volumeZero
+            )
             AudioPcmUtils.speakOneShotTts(
                 context = appCtx,
                 text = spokenText,
@@ -463,6 +658,13 @@ object VoicePreviewPlayer {
                 },
                 onStarted = {
                     if (!isStale()) {
+                        ttsStarted.set(true)
+                        _audioStatusFlow.value = AudioStatusSnapshot(
+                            label = if (volumeZero) "Volume 0% — Turn up media" else "Device TTS • ${selectedOption.voiceName}",
+                            isPlaying = !volumeZero,
+                            isLiveAi = false,
+                            isError = volumeZero
+                        )
                         mainHandler.post {
                             if (!isStale()) onStarted()
                         }
@@ -482,6 +684,13 @@ object VoicePreviewPlayer {
                     }
                 },
                 onFinished = {
+                    if (!ttsStarted.get() && !isStale()) {
+                        val reason = lastLiveError ?: "Device TTS unavailable"
+                        _audioStatusFlow.value = AudioStatusSnapshot(
+                            label = "Audio error: ${reason.take(42)}",
+                            isError = true
+                        )
+                    }
                     finishOnce()
                 }
             )
@@ -492,7 +701,15 @@ object VoicePreviewPlayer {
             previewJob = playerScope.launch {
                 val played = playCachedPcm24k(
                     pcmBytes = cachedPcm,
-                    onStarted = { mainHandler.post { if (!isStale()) onStarted() } },
+                    onStarted = {
+                        _audioStatusFlow.value = AudioStatusSnapshot(
+                            label = if (volumeZero) "Volume 0% — Turn up media" else "AI Voice • ${selectedOption.voiceName}",
+                            isPlaying = !volumeZero,
+                            isLiveAi = true,
+                            isError = volumeZero
+                        )
+                        mainHandler.post { if (!isStale()) onStarted() }
+                    },
                     onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
                     isStale = ::isStale
                 )
@@ -514,7 +731,46 @@ object VoicePreviewPlayer {
                 return
             }
 
+            _audioStatusFlow.value = AudioStatusSnapshot(
+                label = if (volumeZero) "Volume 0% — Turn up media" else "Generating AI voice...",
+                isPlaying = false,
+                isLiveAi = true,
+                isError = volumeZero
+            )
             previewJob = playerScope.launch {
+                // 1) Primary: standard HTTPS Gemini REST TTS (works reliably on AQ. & AIza keys -> plays straight via AudioTrack!)
+                val restPlayed = playViaGeminiRestTts(
+                    appCtx = appCtx,
+                    cacheKey = cacheKey,
+                    apiKey = apiKey,
+                    textToSpeak = textToSpeak,
+                    voiceOption = selectedOption,
+                    customStylePrompt = customStylePrompt,
+                    onStarted = {
+                        _audioStatusFlow.value = AudioStatusSnapshot(
+                            label = if (volumeZero) "Volume 0% — Turn up media" else "AI TTS • ${selectedOption.voiceName}",
+                            isPlaying = !volumeZero,
+                            isLiveAi = true,
+                            isError = volumeZero
+                        )
+                        mainHandler.post { if (!isStale()) onStarted() }
+                    },
+                    onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
+                    isStale = ::isStale
+                )
+                if (isStale()) return@launch
+                if (restPlayed) {
+                    finishOnce()
+                    return@launch
+                }
+
+                // 2) Secondary: Gemini Live WebSocket audio streaming
+                _audioStatusFlow.value = AudioStatusSnapshot(
+                    label = if (volumeZero) "Volume 0% — Turn up media" else "Connecting Live voice...",
+                    isPlaying = false,
+                    isLiveAi = true,
+                    isError = volumeZero
+                )
                 val played = playViaGeminiLivePreview(
                     appCtx = appCtx,
                     cacheKey = cacheKey,
@@ -523,7 +779,15 @@ object VoicePreviewPlayer {
                     voiceOption = selectedOption,
                     cuteWelcomeStyle = cuteWelcomeStyle,
                     customStylePrompt = customStylePrompt,
-                    onStarted = { mainHandler.post { if (!isStale()) onStarted() } },
+                    onStarted = {
+                        _audioStatusFlow.value = AudioStatusSnapshot(
+                            label = if (volumeZero) "Volume 0% — Turn up media" else "AI Live • ${selectedOption.voiceName}",
+                            isPlaying = !volumeZero,
+                            isLiveAi = true,
+                            isError = volumeZero
+                        )
+                        mainHandler.post { if (!isStale()) onStarted() }
+                    },
                     onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
                     isStale = ::isStale
                 )
@@ -537,6 +801,102 @@ object VoicePreviewPlayer {
         } else {
             launchOfflineFallback()
         }
+    }
+
+    /**
+     * Synthesizes real expressive speech via Gemini REST TTS (`gemini-2.5-flash-preview-tts`)
+     * over standard HTTPS POST and plays normalized 24kHz PCM16 straight through AudioTrack.
+     */
+    private suspend fun playViaGeminiRestTts(
+        appCtx: Context,
+        cacheKey: String,
+        apiKey: String,
+        textToSpeak: String,
+        voiceOption: ZoyaVoiceOption,
+        customStylePrompt: String?,
+        onStarted: () -> Unit,
+        onAudioLevel: (Float) -> Unit,
+        isStale: () -> Boolean
+    ): Boolean {
+        val stylePrefix = customStylePrompt?.trim()?.takeIf { it.isNotEmpty() }
+            ?: voiceOption.vocalStylePrompt
+        val directedText = "Read this line aloud naturally with character voice ($stylePrefix): $textToSpeak"
+        val bodyJson = buildJsonObject {
+            putJsonArray("contents") {
+                add(buildJsonObject {
+                    put("role", "user")
+                    putJsonArray("parts") {
+                        add(buildJsonObject { put("text", directedText) })
+                    }
+                })
+            }
+            putJsonObject("generationConfig") {
+                putJsonArray("responseModalities") { add("AUDIO") }
+                putJsonObject("speechConfig") {
+                    putJsonObject("voiceConfig") {
+                        putJsonObject("prebuiltVoiceConfig") {
+                            put("voiceName", voiceOption.voiceName)
+                        }
+                    }
+                }
+            }
+        }.toString()
+
+        val endpoints = if (isAqApiKey(apiKey)) listOf("gemini", "vertex") else listOf("gemini")
+        val models = listOf("gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
+
+        for (endpoint in endpoints) {
+            for (modelId in models) {
+                if (isStale()) return false
+                val req = AudioPcmUtils.buildGeminiRestGenerateRequest(
+                    endpointMode = endpoint,
+                    modelId = modelId,
+                    apiKey = apiKey,
+                    jsonBody = bodyJson
+                )
+                val pcmBytes = runCatching {
+                    restClient.newCall(req).execute().use { resp ->
+                        val rawBody = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val msg = extractErrorMessage(rawBody)
+                            lastLiveError = "TTS ${resp.code}${if (!msg.isNullOrBlank()) ": ${msg.take(36)}" else ""}"
+                            Log.w("VoicePreviewPlayer", "REST TTS failed ($endpoint/$modelId): ${resp.code} $msg")
+                            return@use null
+                        }
+                        val root = json.parseToJsonElement(rawBody).jsonObject
+                        val parts = root["candidates"]?.jsonArray?.firstOrNull()
+                            ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+                        for (partEl in parts) {
+                            val inline = partEl.jsonObject["inlineData"]?.jsonObject ?: continue
+                            val mime = inline["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val b64 = inline["data"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            if (b64.isNotEmpty() && mime.startsWith("audio", ignoreCase = true)) {
+                                val decoded = Base64.decode(b64, Base64.DEFAULT)
+                                val normalized = AudioPcmUtils.stripWavHeaderAndNormalizeTo24kPcm(decoded, mime)
+                                if (isPcmAudible(normalized)) return@use normalized
+                            }
+                        }
+                        null
+                    }
+                }.getOrElse { err ->
+                    lastLiveError = "TTS net: ${err.message?.take(36) ?: "failed"}"
+                    Log.w("VoicePreviewPlayer", "REST TTS exception ($endpoint/$modelId): ${err.message}")
+                    null
+                }
+
+                if (pcmBytes != null && !isStale()) {
+                    saveCachedPcm(appCtx, cacheKey, pcmBytes)
+                    val played = playCachedPcm24k(
+                        pcmBytes = pcmBytes,
+                        onStarted = onStarted,
+                        onAudioLevel = onAudioLevel,
+                        isStale = isStale
+                    )
+                    if (played) return true
+                }
+            }
+        }
+        return false
     }
 
     private fun orderedPreviewCandidateIndices(apiKey: String): List<Int> {
@@ -615,14 +975,17 @@ object VoicePreviewPlayer {
                 offset += len
             }
             if (!isStale()) {
-                delay(120L)
+                runCatching { track.stop() }
+                delay(180L)
             }
             !isStale()
         } catch (_: Exception) {
             false
         } finally {
-            runCatching { track.pause() }
-            runCatching { track.flush() }
+            if (isStale()) {
+                runCatching { track.pause() }
+                runCatching { track.flush() }
+            }
             runCatching { track.stop() }
             runCatching { track.release() }
             if (activeTrack === track) activeTrack = null
@@ -850,11 +1213,16 @@ object VoicePreviewPlayer {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (!startedAudio.get() && code != 1000) {
+                    lastLiveError = "WS $code${if (reason.isNotBlank()) ": ${reason.take(40)}" else ""}"
+                }
                 audioChannel.close()
                 if (!socketDone.isCompleted) socketDone.complete(startedAudio.get())
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val codePart = response?.code?.let { "HTTP $it " }.orEmpty()
+                lastLiveError = "${codePart}${t.message?.take(42) ?: "WS failed"}"
                 Log.w("VoicePreviewPlayer", "WS failure (${candidate.versionPath}/${candidate.modelName}): code=${response?.code} ${t.message}")
                 audioChannel.close()
                 if (!socketDone.isCompleted) socketDone.complete(false)
@@ -916,9 +1284,14 @@ object VoicePreviewPlayer {
             runCatching { ws.cancel() }
             if (activeWebSocket === ws) activeWebSocket = null
             track?.let { t ->
-                runCatching { t.pause() }
-                runCatching { t.flush() }
-                runCatching { t.stop() }
+                if (anyPlayed && !isStale()) {
+                    runCatching { t.stop() }
+                    runCatching { Thread.sleep(160L) }
+                } else {
+                    runCatching { t.pause() }
+                    runCatching { t.flush() }
+                    runCatching { t.stop() }
+                }
                 runCatching { t.release() }
                 if (activeTrack === t) activeTrack = null
             }
@@ -942,6 +1315,7 @@ object VoicePreviewPlayer {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
         if (root.containsKey("error")) {
             val errMsg = root["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+            lastLiveError = errMsg?.take(60) ?: "WS error"
             Log.w("VoicePreviewPlayer", "Live WS error frame: $errMsg")
             audioChannel.close()
             if (!socketDone.isCompleted) socketDone.complete(false)
