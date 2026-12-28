@@ -11,7 +11,6 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,7 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Forum
@@ -63,7 +62,10 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ViewKanban
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -80,6 +82,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -104,49 +107,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.agents.AgentWorkStatus
 import com.example.agents.ZoyaAgentProfile
 import com.example.agents.ZoyaAgentRoster
 import com.example.agents.ZoyaAgentTeamManager
-import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
+import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ZoyaAgentTeamScreen(
-    onOpenApiKey: () -> Unit,
-    onBack: () -> Unit
-) {
+fun ZoyaAgentTeamScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
-    val userName = remember { prefs.getString("user_name", "")?.trim().orEmpty() }
+    var settingsRefreshTick by remember { mutableIntStateOf(0) }
+
+    val userName = remember(settingsRefreshTick) {
+        prefs.getString("user_name", "")?.trim().orEmpty()
+    }
     val hostInitial = remember(userName) {
         userName.firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
     }
-
-    val statuses by ZoyaAgentTeamManager.agentStatuses.collectAsStateWithLifecycle()
-    val activeSpeakerId by ZoyaAgentTeamManager.activeSpeakerId.collectAsStateWithLifecycle()
-    val messages by ZoyaAgentTeamManager.messages.collectAsStateWithLifecycle()
-    val tasks by ZoyaAgentTeamManager.tasks.collectAsStateWithLifecycle()
-    val isBusy by ZoyaAgentTeamManager.isBusy.collectAsStateWithLifecycle()
-    val speakerEnabled by ZoyaAgentTeamManager.speakerEnabled.collectAsStateWithLifecycle()
-
-    var showBoardView by remember { mutableStateOf(false) }
-    var selectedAgentId by remember { mutableStateOf<String?>(null) }
-    var boardFilterAgentId by remember { mutableStateOf<String?>(null) }
-    var showComposer by remember { mutableStateOf(false) }
-    var showOptionsSheet by remember { mutableStateOf(false) }
-    var isMicActive by remember { mutableStateOf(false) }
-    var partialTranscript by remember { mutableStateOf("") }
-    var composerText by remember { mutableStateOf("") }
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
-    val currentSelectedAgentId by rememberUpdatedState(selectedAgentId)
-    val speechLangTag = remember {
+    val speechLangTag = remember(settingsRefreshTick) {
         when (ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))) {
             ZoyaLanguage.BANGLA -> "bn-BD"
             ZoyaLanguage.HINDI -> "hi-IN"
@@ -155,9 +141,38 @@ fun ZoyaAgentTeamScreen(
         }
     }
 
+    val statuses by ZoyaAgentTeamManager.agentStatuses.collectAsStateWithLifecycle()
+    val activeSpeakerId by ZoyaAgentTeamManager.activeSpeakerId.collectAsStateWithLifecycle()
+    val messages by ZoyaAgentTeamManager.messages.collectAsStateWithLifecycle()
+    val tasks by ZoyaAgentTeamManager.tasks.collectAsStateWithLifecycle()
+    val dailyPosts by ZoyaAgentTeamManager.dailyPosts.collectAsStateWithLifecycle()
+    val dailyTargetCount by ZoyaAgentTeamManager.dailyTargetCount.collectAsStateWithLifecycle()
+    val isBusy by ZoyaAgentTeamManager.isBusy.collectAsStateWithLifecycle()
+    val isRunningPipeline by ZoyaAgentTeamManager.isRunningPipeline.collectAsStateWithLifecycle()
+    val speakerEnabled by ZoyaAgentTeamManager.speakerEnabled.collectAsStateWithLifecycle()
+
+    val todayKey = remember { ZoyaAgentTeamManager.todayDateKey() }
+    val todayPostsCount = remember(dailyPosts, todayKey) {
+        dailyPosts.count { it.dateKey == todayKey }
+    }
+
+    var showBoardView by remember { mutableStateOf(false) }
+    var selectedAgentId by remember { mutableStateOf<String?>(null) }
+    var boardFilterAgentId by remember { mutableStateOf<String?>(null) }
+    var showComposer by remember { mutableStateOf(false) }
+    var showOptionsSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var isMicActive by remember { mutableStateOf(false) }
+    var partialTranscript by remember { mutableStateOf("") }
+    var composerText by remember { mutableStateOf("") }
+
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    val currentSelectedAgentId by rememberUpdatedState(selectedAgentId)
+
     LaunchedEffect(Unit) {
         ZoyaAgentTeamManager.ensureLoaded(context)
-        ZoyaAgentTeamManager.playTeamWelcomeRollCall(context)
+        ZoyaAgentTeamManager.checkAndRunDailyPipelineIfDue(context)
     }
 
     fun stopInAppListening() {
@@ -166,6 +181,7 @@ fun ZoyaAgentTeamScreen(
             runCatching { speechRecognizer?.cancel() }
             isMicActive = false
             partialTranscript = ""
+            ZoyaAgentTeamManager.exitUserListeningMode()
         }
     }
 
@@ -180,14 +196,23 @@ fun ZoyaAgentTeamScreen(
         }
     }
 
-    BackHandler {
-        if (showBoardView) {
-            showBoardView = false
-        } else if (showComposer) {
-            showComposer = false
-        } else {
-            onBack()
+    BackHandler(enabled = showBoardView || showComposer || isMicActive) {
+        when {
+            isMicActive -> stopInAppListening()
+            showComposer -> showComposer = false
+            showBoardView -> showBoardView = false
         }
+    }
+
+    fun triggerDailyBatch() {
+        ZoyaAgentTeamManager.runDailyPipelineNow(
+            context = context,
+            isAutoLaunch = false,
+            onMissingKey = {
+                Toast.makeText(context, "Add your Gemini API key in Studio Settings first.", Toast.LENGTH_SHORT).show()
+                showSettingsSheet = true
+            }
+        )
     }
 
     fun dispatchCommand(prompt: String, targetId: String? = selectedAgentId) {
@@ -198,8 +223,8 @@ fun ZoyaAgentTeamScreen(
             promptText = trimmed,
             targetAgentId = targetId,
             onMissingKey = {
-                Toast.makeText(context, "Please set your Gemini API key first.", Toast.LENGTH_SHORT).show()
-                onOpenApiKey()
+                Toast.makeText(context, "Add your Gemini API key in Studio Settings first.", Toast.LENGTH_SHORT).show()
+                showSettingsSheet = true
             }
         )
         composerText = ""
@@ -209,12 +234,12 @@ fun ZoyaAgentTeamScreen(
     fun launchInAppSpeech() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             showComposer = true
-            Toast.makeText(context, "Voice input unavailable — type your command below.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Voice input unavailable — type your message below.", Toast.LENGTH_SHORT).show()
             return
         }
 
-        // Stop any ongoing agent voice so TTS does not bleed into the microphone
-        ZoyaAgentTeamManager.stopSpeakingOnly()
+        // Strict silent mode: immediately stop EVERY agent from talking so they listen quietly
+        ZoyaAgentTeamManager.enterStrictUserListeningMode()
 
         mainHandler.post {
             runCatching {
@@ -240,9 +265,7 @@ fun ZoyaAgentTeamScreen(
                                 ?.firstOrNull()
                                 ?.trim()
                                 .orEmpty()
-                            if (partial.isNotEmpty()) {
-                                partialTranscript = partial
-                            }
+                            if (partial.isNotEmpty()) partialTranscript = partial
                         }
 
                         override fun onResults(results: Bundle?) {
@@ -253,6 +276,7 @@ fun ZoyaAgentTeamScreen(
                                 .orEmpty()
                             isMicActive = false
                             partialTranscript = ""
+                            ZoyaAgentTeamManager.exitUserListeningMode()
                             if (spoken.isNotEmpty()) {
                                 dispatchCommand(spoken, currentSelectedAgentId)
                             }
@@ -261,6 +285,7 @@ fun ZoyaAgentTeamScreen(
                         override fun onError(error: Int) {
                             isMicActive = false
                             partialTranscript = ""
+                            ZoyaAgentTeamManager.exitUserListeningMode()
                             when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH,
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
@@ -296,8 +321,9 @@ fun ZoyaAgentTeamScreen(
             }.onFailure {
                 isMicActive = false
                 partialTranscript = ""
+                ZoyaAgentTeamManager.exitUserListeningMode()
                 showComposer = true
-                Toast.makeText(context, "Voice input unavailable — type your command below.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Voice input unavailable — type your message below.", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -319,11 +345,11 @@ fun ZoyaAgentTeamScreen(
             stopInAppListening()
             return
         }
-        val hasMicPermission = ContextCompat.checkSelfPermission(
+        val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (hasMicPermission) {
+        if (granted) {
             launchInAppSpeech()
         } else {
             recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -350,9 +376,87 @@ fun ZoyaAgentTeamScreen(
                 .imePadding()
                 .widthIn(max = 580.dp)
                 .align(Alignment.TopCenter)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Compact Studio Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(if (isMicActive) Color(0xFF8B5CF6) else EmeraldGlow)
+                    )
+                    Text(
+                        text = "Zoya Agents",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.2.sp
+                        ),
+                        color = PearlWhite
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (todayPostsCount >= dailyTargetCount) {
+                            EmeraldGlow.copy(alpha = 0.16f)
+                        } else {
+                            Color(0xFF1A1B2E)
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (todayPostsCount >= dailyTargetCount) {
+                                EmeraldGlow.copy(alpha = 0.45f)
+                            } else {
+                                Color(0xFFA78BFA).copy(alpha = 0.30f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showBoardView = true }
+                            .testTag("studio_daily_quota_pill")
+                    ) {
+                        Text(
+                            text = "$todayPostsCount/$dailyTargetCount Today",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (todayPostsCount >= dailyTargetCount) EmeraldGlow else Color(0xFFC4B5FD),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("studio_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Agent Studio Settings",
+                            tint = PearlWhite,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
             AnimatedContent(
                 targetState = showBoardView,
                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
@@ -363,25 +467,29 @@ fun ZoyaAgentTeamScreen(
             ) { isBoard ->
                 if (isBoard) {
                     AgentTaskBoardView(
+                        dailyPosts = dailyPosts,
                         tasks = tasks,
                         filterAgentId = boardFilterAgentId,
+                        isRunningPipeline = isRunningPipeline,
                         onSelectFilter = { boardFilterAgentId = it },
+                        onTogglePostPosted = { ZoyaAgentTeamManager.togglePostPosted(context, it) },
+                        onDeletePost = { ZoyaAgentTeamManager.deletePost(context, it) },
                         onToggleComplete = { ZoyaAgentTeamManager.toggleTaskCompleted(context, it) },
                         onDeleteTask = { ZoyaAgentTeamManager.deleteTask(context, it) },
-                        onRunPreset = { preset ->
-                            dispatchCommand(preset, targetId = null)
-                        }
+                        onRunDailyPipeline = { triggerDailyBatch() },
+                        onRunPreset = { preset -> dispatchCommand(preset, targetId = null) }
                     )
                 } else {
                     Column(
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         HostSpeakerBanner(
                             initial = hostInitial,
                             targetLabel = when {
-                                isMicActive -> "Listening..."
-                                isBusy -> "Coordinating..."
+                                isMicActive -> "Everyone listening quietly..."
+                                isRunningPipeline -> "Running daily pipeline..."
+                                isBusy -> "Team replying..."
                                 focusedAgent != null -> "To: ${focusedAgent.name}"
                                 else -> "Tap to speak"
                             },
@@ -389,14 +497,14 @@ fun ZoyaAgentTeamScreen(
                             onClick = { startVoicePrompt() },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(0.95f)
+                                .weight(0.92f)
                         )
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1.1f),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             AgentPortraitTile(
                                 agent = ZoyaAgentRoster.SCOUT,
@@ -404,11 +512,7 @@ fun ZoyaAgentTeamScreen(
                                 isSelected = selectedAgentId == ZoyaAgentRoster.SCOUT.id,
                                 isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.SCOUT.id,
                                 onClick = {
-                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.SCOUT.id) {
-                                        null
-                                    } else {
-                                        ZoyaAgentRoster.SCOUT.id
-                                    }
+                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.SCOUT.id) null else ZoyaAgentRoster.SCOUT.id
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -420,11 +524,7 @@ fun ZoyaAgentTeamScreen(
                                 isSelected = selectedAgentId == ZoyaAgentRoster.MIMI.id,
                                 isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.MIMI.id,
                                 onClick = {
-                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.MIMI.id) {
-                                        null
-                                    } else {
-                                        ZoyaAgentRoster.MIMI.id
-                                    }
+                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.MIMI.id) null else ZoyaAgentRoster.MIMI.id
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -436,7 +536,7 @@ fun ZoyaAgentTeamScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1.1f),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             AgentPortraitTile(
                                 agent = ZoyaAgentRoster.KORA,
@@ -444,11 +544,7 @@ fun ZoyaAgentTeamScreen(
                                 isSelected = selectedAgentId == ZoyaAgentRoster.KORA.id,
                                 isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.KORA.id,
                                 onClick = {
-                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.KORA.id) {
-                                        null
-                                    } else {
-                                        ZoyaAgentRoster.KORA.id
-                                    }
+                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.KORA.id) null else ZoyaAgentRoster.KORA.id
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -460,11 +556,7 @@ fun ZoyaAgentTeamScreen(
                                 isSelected = selectedAgentId == ZoyaAgentRoster.FINN.id,
                                 isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.FINN.id,
                                 onClick = {
-                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.FINN.id) {
-                                        null
-                                    } else {
-                                        ZoyaAgentRoster.FINN.id
-                                    }
+                                    selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.FINN.id) null else ZoyaAgentRoster.FINN.id
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -478,18 +570,19 @@ fun ZoyaAgentTeamScreen(
             // Live transcript / comment bar
             LiveMeetingCaptionCard(
                 headerTitle = when {
-                    isMicActive -> "Listening ($speechLangTag)"
-                    showBoardView -> "Zoya Team / Task Board (${tasks.size})"
+                    isMicActive -> "Listening quietly ($speechLangTag)"
+                    showBoardView -> "Studio Board • $todayPostsCount/$dailyTargetCount Today"
                     focusedAgent != null -> "${focusedAgent.name} / ${focusedAgent.role}"
-                    else -> "Zoya Team / Voice Room"
+                    else -> "Zoya Agents / Voice Room"
                 },
                 captionText = when {
                     isMicActive && partialTranscript.isNotBlank() -> "\"$partialTranscript\""
-                    isMicActive -> "Speak now — Scout, Mimi, Kora & Finn are listening..."
-                    isBusy && activeSpeakerId == "manager" -> "Manager is splitting your goal across Scout, Kora, Mimi & Finn..."
-                    isBusy && focusedAgent != null -> "${focusedAgent.name} is preparing your output..."
+                    isMicActive -> "Speak now — nobody will interrupt. Scout, Mimi, Kora & Finn are listening..."
+                    isRunningPipeline -> "Scout → Mimi (PNG Thumbnail) → Kora (Video Edit) → Finn (IG/FB/YT)..."
+                    isBusy && activeSpeakerId == "manager" -> "Team is putting together a fun response for you..."
+                    isBusy && focusedAgent != null -> "${focusedAgent.name} is thinking..."
                     latestMessage != null -> "${latestMessage.speakerName}: ${latestMessage.text}"
-                    else -> "Tap the mic or write a task for Scout, Mimi, Kora & Finn."
+                    else -> "Tap the mic to talk, or tap ••• to run today's 2–3 post batch!"
                 },
                 isAnimating = isBusy || activeSpeakerId != null || isMicActive,
                 onClick = { showComposer = !showComposer }
@@ -507,9 +600,9 @@ fun ZoyaAgentTeamScreen(
                         placeholder = {
                             Text(
                                 text = if (focusedAgent != null) {
-                                    "Task for ${focusedAgent.name}..."
+                                    "Talk to ${focusedAgent.name}..."
                                 } else {
-                                    "Give a task to the team manager..."
+                                    "Tell the team what to make..."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SilverMuted
@@ -544,7 +637,7 @@ fun ZoyaAgentTeamScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send task",
+                                contentDescription = "Send to team",
                                 tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -553,11 +646,11 @@ fun ZoyaAgentTeamScreen(
                 }
             }
 
-            // Bottom 5-button call dock
+            // Bottom 5-button studio dock
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 6.dp),
+                    .padding(top = 2.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -572,14 +665,14 @@ fun ZoyaAgentTeamScreen(
                 MeetingDockCircleButton(
                     icon = if (isMicActive) Icons.Rounded.Mic else Icons.Rounded.MicOff,
                     contentDescription = "Speak to team",
-                    containerColor = if (isMicActive) Color(0xFF4F46E5) else Color(0xFF232534),
+                    containerColor = if (isMicActive) Color(0xFF6D4AFF) else Color(0xFF232534),
                     iconTint = PearlWhite,
                     onClick = { startVoicePrompt() },
                     testTag = "agent_dock_mic"
                 )
                 MeetingDockCircleButton(
                     icon = if (showBoardView) Icons.Rounded.RecordVoiceOver else Icons.Rounded.ViewKanban,
-                    contentDescription = if (showBoardView) "Switch to voice room" else "Switch to task board",
+                    contentDescription = if (showBoardView) "Switch to voice room" else "Open daily board",
                     containerColor = Color(0xFF6A4C9C),
                     iconTint = Color(0xFFEBDFFF),
                     sizeDp = 58,
@@ -588,22 +681,25 @@ fun ZoyaAgentTeamScreen(
                 )
                 MeetingDockCircleButton(
                     icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "Team actions",
+                    contentDescription = "Studio quick actions",
                     containerColor = Color(0xFF232534),
                     iconTint = PearlWhite,
                     onClick = { showOptionsSheet = true },
                     testTag = "agent_dock_more"
                 )
                 MeetingDockCircleButton(
-                    icon = Icons.Rounded.CallEnd,
-                    contentDescription = "Leave team room",
-                    containerColor = Color(0xFFEF4444),
-                    iconTint = Color.White,
+                    icon = if (isBusy) Icons.Rounded.Stop else Icons.Rounded.RocketLaunch,
+                    contentDescription = if (isBusy) "Stop team speech" else "Run daily post batch",
+                    containerColor = if (isBusy) Color(0xFFEF4444) else EmeraldGlow.copy(alpha = 0.22f),
+                    iconTint = if (isBusy) Color.White else EmeraldGlow,
                     onClick = {
-                        VoicePreviewPlayer.stopPreview()
-                        onBack()
+                        if (isBusy) {
+                            ZoyaAgentTeamManager.stopSpeakingOnly()
+                        } else {
+                            triggerDailyBatch()
+                        }
                     },
-                    testTag = "agent_dock_exit"
+                    testTag = "agent_dock_action"
                 )
             }
         }
@@ -623,44 +719,59 @@ fun ZoyaAgentTeamScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Team Quick Actions",
+                        text = "Studio Quick Actions",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = PearlWhite
                     )
                     QuickPresetRow(
-                        icon = Icons.Rounded.Schedule,
-                        label = "Plan 3 daily posts (YT, IG, TikTok, FB)",
-                        accent = Color(0xFFFBBF24),
+                        icon = Icons.Rounded.RocketLaunch,
+                        label = "Run today's $dailyTargetCount-post pipeline (IG, FB, YT)",
+                        accent = EmeraldGlow,
                         onClick = {
                             showOptionsSheet = false
-                            dispatchCommand(
-                                "Create a daily 3-video content plan for YouTube Shorts, Instagram Reels, TikTok, and Facebook with ideas, scripts, thumbnail text, and posting schedule.",
-                                targetId = null
-                            )
+                            triggerDailyBatch()
+                        }
+                    )
+                    QuickPresetRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        label = "Playful team check-in (talk together)",
+                        accent = Color(0xFF38BDF8),
+                        onClick = {
+                            showOptionsSheet = false
+                            ZoyaAgentTeamManager.playTeamWelcomeRollCall(context)
                         }
                     )
                     QuickPresetRow(
                         icon = Icons.Rounded.EditNote,
-                        label = "Write viral short video script + thumbnail text",
-                        accent = Color(0xFFA78BFA),
+                        label = "Mimi: Create thumbnail & hand off to Kora",
+                        accent = Color(0xFFFB7185),
                         onClick = {
                             showOptionsSheet = false
                             dispatchCommand(
-                                "Write a high-retention 45-second short video script with hook, editing cues, caption, and bold thumbnail text.",
-                                targetId = ZoyaAgentRoster.KORA.id
+                                "Design a bold viral thumbnail headline for our next Instagram/Facebook/YouTube video and hand it off to Kora.",
+                                targetId = ZoyaAgentRoster.MIMI.id
                             )
                         }
                     )
                     QuickPresetRow(
                         icon = Icons.Rounded.Forum,
-                        label = "Draft smart comment & DM replies",
-                        accent = Color(0xFFFB7185),
+                        label = "Mimi: Smart comment & DM replies",
+                        accent = Color(0xFFA78BFA),
                         onClick = {
                             showOptionsSheet = false
                             dispatchCommand(
-                                "Draft engaging, friendly replies for common viewer comments and DMs across Instagram, YouTube, TikTok, and Facebook.",
+                                "Draft fun, natural replies for common comments and DMs on Instagram, Facebook, and YouTube.",
                                 targetId = ZoyaAgentRoster.MIMI.id
                             )
+                        }
+                    )
+                    QuickPresetRow(
+                        icon = Icons.Rounded.Schedule,
+                        label = "Studio Settings (API Key, Auto-Daily, Niche)",
+                        accent = Color(0xFFFBBF24),
+                        onClick = {
+                            showOptionsSheet = false
+                            showSettingsSheet = true
                         }
                     )
                     QuickPresetRow(
@@ -674,19 +785,27 @@ fun ZoyaAgentTeamScreen(
                     )
                     if (messages.isNotEmpty()) {
                         Text(
-                            text = "Recent Meeting Log",
+                            text = "Recent Studio Banter",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = SilverMuted,
                             modifier = Modifier.padding(top = 6.dp)
                         )
                         MeetingHistoryList(
                             messages = messages,
-                            modifier = Modifier.height(180.dp)
+                            modifier = Modifier.height(170.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                 }
             }
+        }
+
+        if (showSettingsSheet) {
+            ZoyaAgentSettingsSheet(
+                onDismiss = { showSettingsSheet = false },
+                onSettingsSaved = { settingsRefreshTick++ },
+                onRunDailyNow = { triggerDailyBatch() }
+            )
         }
     }
 }
@@ -721,11 +840,7 @@ private fun HostSpeakerBanner(
             .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF19152E),
-                        Color(0xFF171E2E),
-                        Color(0xFF111827)
-                    )
+                    colors = listOf(Color(0xFF19152E), Color(0xFF171E2E), Color(0xFF111827))
                 )
             )
             .clickable(onClick = onClick)
@@ -735,19 +850,19 @@ private fun HostSpeakerBanner(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(88.dp)
+                    .size(84.dp)
                     .graphicsLayer {
                         scaleX = ringScale
                         scaleY = ringScale
                     }
                     .clip(CircleShape)
-                    .background(Color(0xFF6D28D9).copy(alpha = if (isHighlighted) 0.28f else 0.16f))
+                    .background(Color(0xFF6D28D9).copy(alpha = if (isHighlighted) 0.30f else 0.16f))
             )
 
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(72.dp)
+                    .size(68.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF1B1932))
                     .border(
@@ -761,7 +876,7 @@ private fun HostSpeakerBanner(
                     text = initial,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontWeight = FontWeight.Medium,
-                        fontSize = 28.sp
+                        fontSize = 27.sp
                     ),
                     color = PearlWhite
                 )
@@ -773,7 +888,7 @@ private fun HostSpeakerBanner(
                 modifier = Modifier.align(Alignment.BottomStart)
             ) {
                 Text(
-                    text = "You • Host",
+                    text = "You • Director",
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -785,8 +900,10 @@ private fun HostSpeakerBanner(
 
             Text(
                 text = targetLabel,
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = if (isHighlighted) Color(0xFFC4B5FD) else SilverMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(bottom = 4.dp, end = 2.dp)
@@ -807,9 +924,7 @@ private fun AgentPortraitTile(
     val accent = Color(agent.accentHex)
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(agent.avatarRes)
-    } else {
-        null
-    }
+    } else null
     val active = isSpeaking || status == AgentWorkStatus.THINKING || status == AgentWorkStatus.SPEAKING
     val isListening = !active && status == AgentWorkStatus.LISTENING
 
@@ -843,7 +958,7 @@ private fun AgentPortraitTile(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp)
+                .padding(11.dp)
         ) {
             Icon(
                 imageVector = when {
@@ -865,7 +980,7 @@ private fun AgentPortraitTile(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(26.dp)
+                    .size(25.dp)
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
@@ -873,7 +988,7 @@ private fun AgentPortraitTile(
                 Text(
                     text = agent.gender.symbol,
                     color = accent,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -883,12 +998,12 @@ private fun AgentPortraitTile(
                     .align(Alignment.Center)
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxWidth(0.56f)
+                        .fillMaxWidth(0.55f)
                         .aspectRatio(1f)
                         .graphicsLayer {
                             scaleX = pulse
@@ -918,7 +1033,7 @@ private fun AgentPortraitTile(
                         text = agent.name,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 18.sp
+                            fontSize = 17.sp
                         ),
                         color = PearlWhite,
                         maxLines = 1
@@ -926,18 +1041,18 @@ private fun AgentPortraitTile(
                     Text(
                         text = when {
                             isSpeaking -> "Speaking..."
-                            status == AgentWorkStatus.THINKING -> "Thinking..."
+                            status == AgentWorkStatus.THINKING -> "Working..."
                             status == AgentWorkStatus.LISTENING -> "Listening..."
                             status == AgentWorkStatus.DONE -> "${agent.role} • Done"
                             else -> agent.role
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp
+                            fontSize = 10.sp
                         ),
                         color = when {
                             active -> accent
-                            isListening -> accent.copy(alpha = 0.80f)
+                            isListening -> accent.copy(alpha = 0.82f)
                             else -> SilverMuted
                         },
                         maxLines = 1,
@@ -982,8 +1097,8 @@ private fun LiveMeetingCaptionCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1014,8 +1129,8 @@ private fun LiveMeetingCaptionCard(
             Text(
                 text = captionText,
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
                 ),
                 color = PearlWhite.copy(alpha = 0.94f),
                 maxLines = 3,
@@ -1050,7 +1165,7 @@ private fun MeetingDockCircleButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(23.dp)
             )
         }
     }

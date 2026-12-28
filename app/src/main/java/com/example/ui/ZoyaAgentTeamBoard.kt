@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,13 +25,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,76 +67,501 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.agents.AgentMeetingMessage
 import com.example.agents.AgentTaskItem
+import com.example.agents.AgentThumbnailGenerator
+import com.example.agents.DailyPostPackage
 import com.example.agents.ZoyaAgentProfile
 import com.example.agents.ZoyaAgentRoster
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
+import java.io.File
 
 @Composable
 internal fun AgentTaskBoardView(
+    dailyPosts: List<DailyPostPackage>,
     tasks: List<AgentTaskItem>,
     filterAgentId: String?,
+    isRunningPipeline: Boolean,
     onSelectFilter: (String?) -> Unit,
+    onTogglePostPosted: (String) -> Unit,
+    onDeletePost: (String) -> Unit,
     onToggleComplete: (String) -> Unit,
     onDeleteTask: (String) -> Unit,
+    onRunDailyPipeline: () -> Unit,
     onRunPreset: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val filtered = if (filterAgentId == null) tasks else tasks.filter { it.agentId == filterAgentId }
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Daily Posts, 1 = Agent Handoffs
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Primary mode tabs: Daily Posts vs Handoffs
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF141524))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            BoardFilterChip(
-                label = "All",
-                selected = filterAgentId == null,
-                accent = Color(0xFFA78BFA),
-                onClick = { onSelectFilter(null) }
+            BoardMainTab(
+                label = "Daily Posts (${dailyPosts.size})",
+                selected = activeTab == 0,
+                accent = Color(0xFF38BDF8),
+                onClick = { activeTab = 0 },
+                modifier = Modifier.weight(1f),
+                testTag = "board_tab_daily_posts"
             )
-            ZoyaAgentRoster.all.forEach { agent ->
-                BoardFilterChip(
-                    label = agent.name,
-                    selected = filterAgentId == agent.id,
-                    accent = Color(agent.accentHex),
-                    onClick = {
-                        onSelectFilter(if (filterAgentId == agent.id) null else agent.id)
-                    }
-                )
-            }
+            BoardMainTab(
+                label = "Handoffs (${tasks.size})",
+                selected = activeTab == 1,
+                accent = Color(0xFFA78BFA),
+                onClick = { activeTab = 1 },
+                modifier = Modifier.weight(1f),
+                testTag = "board_tab_handoffs"
+            )
         }
 
-        if (filtered.isEmpty()) {
-            EmptyBoardCard(
-                onRunPreset = onRunPreset,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
+        if (activeTab == 0) {
+            if (dailyPosts.isEmpty()) {
+                EmptyDailyPostsCard(
+                    isRunningPipeline = isRunningPipeline,
+                    onRunDailyPipeline = onRunDailyPipeline,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF16182A),
+                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !isRunningPipeline, onClick = onRunDailyPipeline)
+                                .testTag("board_generate_daily_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RocketLaunch,
+                                        contentDescription = null,
+                                        tint = EmeraldGlow,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (isRunningPipeline) "Team is creating today's batch..." else "Generate New Daily Batch",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = PearlWhite
+                                    )
+                                }
+                                Text(
+                                    text = "IG • FB • YT",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = EmeraldGlow
+                                )
+                            }
+                        }
+                    }
+
+                    items(dailyPosts, key = { it.id }) { post ->
+                        DailyPostPackageCard(
+                            post = post,
+                            onTogglePosted = { onTogglePostPosted(post.id) },
+                            onShare = {
+                                AgentThumbnailGenerator.sharePostPackage(
+                                    context = context,
+                                    title = post.title,
+                                    captionAndTags = post.fullShareText(),
+                                    thumbnailPath = post.thumbnailPath
+                                )
+                            },
+                            onCopyScript = {
+                                copyAgentOutput(
+                                    context,
+                                    post.title,
+                                    "HOOK: ${post.hook}\n\nSCRIPT:\n${post.script}\n\nEDIT NOTES (Kora):\n${post.editNotes}\n\nCAPTION:\n${post.fullShareText()}"
+                                )
+                            },
+                            onDelete = { onDeletePost(post.id) }
+                        )
+                    }
+                }
+            }
         } else {
-            LazyColumn(
+            val filtered = if (filterAgentId == null) tasks else tasks.filter { it.agentId == filterAgentId }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BoardFilterChip(
+                    label = "All",
+                    selected = filterAgentId == null,
+                    accent = Color(0xFFA78BFA),
+                    onClick = { onSelectFilter(null) }
+                )
+                ZoyaAgentRoster.all.forEach { agent ->
+                    BoardFilterChip(
+                        label = agent.name,
+                        selected = filterAgentId == agent.id,
+                        accent = Color(agent.accentHex),
+                        onClick = {
+                            onSelectFilter(if (filterAgentId == agent.id) null else agent.id)
+                        }
+                    )
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                EmptyBoardCard(
+                    onRunPreset = onRunPreset,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filtered, key = { it.id }) { item ->
+                        val agent = ZoyaAgentRoster.byId(item.agentId) ?: ZoyaAgentRoster.KORA
+                        AgentTaskOutputCard(
+                            task = item,
+                            agent = agent,
+                            onToggleComplete = { onToggleComplete(item.id) },
+                            onCopy = { copyAgentOutput(context, item.title, item.output) },
+                            onDelete = { onDeleteTask(item.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoardMainTab(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) PearlWhite else SilverMuted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun DailyPostPackageCard(
+    post: DailyPostPackage,
+    onTogglePosted: () -> Unit,
+    onShare: () -> Unit,
+    onCopyScript: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val thumbFile = remember(post.thumbnailPath) {
+        post.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFF141524),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (post.posted) EmeraldGlow.copy(alpha = 0.48f) else Color(0xFFA78BFA).copy(alpha = 0.28f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("daily_post_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top slot & status row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF38BDF8).copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = post.slotLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color(0xFF38BDF8),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                Text(
+                    text = post.handoffChain,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Color(0xFFC4B5FD),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Real generated thumbnail preview (Mimi -> Kora)
+            if (thumbFile != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                ) {
+                    AsyncImage(
+                        model = thumbFile,
+                        contentDescription = "Thumbnail created by Mimi for ${post.title}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Text(
+                text = post.title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = PearlWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            // Platform pills
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                post.platforms.forEach { platform ->
+                    val chipColor = when (platform.lowercase()) {
+                        "instagram" -> Color(0xFFFB7185)
+                        "facebook" -> Color(0xFF38BDF8)
+                        "youtube" -> Color(0xFFEF4444)
+                        else -> Color(0xFFA78BFA)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = chipColor.copy(alpha = 0.15f)
+                    ) {
+                        Text(
+                            text = platform,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = chipColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            // Kora edit & script summary box
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ObsidianDeep.copy(alpha = 0.7f))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                items(filtered, key = { it.id }) { item ->
-                    val agent = ZoyaAgentRoster.byId(item.agentId) ?: ZoyaAgentRoster.KORA
-                    AgentTaskOutputCard(
-                        task = item,
-                        agent = agent,
-                        onToggleComplete = { onToggleComplete(item.id) },
-                        onCopy = { copyAgentOutput(context, item.title, item.output) },
-                        onDelete = { onDeleteTask(item.id) }
+                Text(
+                    text = "Hook: ${post.hook}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = PearlWhite
+                )
+                Text(
+                    text = "Kora Edit: ${post.editNotes}",
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                    color = Color(0xFFC4B5FD),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = post.caption,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                    color = SilverMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Action row: Share PNG+Caption, Copy Script, Mark Posted, Delete
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = onShare,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6D4AFF)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("post_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Share Post",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+
+                IconButton(
+                    onClick = onCopyScript,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy script and caption",
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onTogglePosted,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = if (post.posted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (post.posted) "Posted" else "Mark posted",
+                        tint = if (post.posted) EmeraldGlow else SilverMuted,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete post",
+                        tint = SilverMuted,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyDailyPostsCard(
+    isRunningPipeline: Boolean,
+    onRunDailyPipeline: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF141524),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RocketLaunch,
+                    contentDescription = "Daily pipeline",
+                    tint = Color(0xFF38BDF8),
+                    modifier = Modifier.size(36.dp)
+                )
+                Text(
+                    text = "Daily Studio Queue Empty",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = PearlWhite
+                )
+                Text(
+                    text = "Run the team once to get 2–3 daily posts: Scout researches → Mimi creates real PNG thumbnails → Kora builds edits & scripts → Finn schedules Instagram, Facebook & YouTube.",
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                    color = SilverMuted
+                )
+                Button(
+                    onClick = onRunDailyPipeline,
+                    enabled = !isRunningPipeline,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6D4AFF)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("empty_run_daily_button")
+                ) {
+                    Text(
+                        text = if (isRunningPipeline) "Team Working..." else "Run Daily Pipeline Now",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
                 }
             }
@@ -160,7 +596,7 @@ private fun BoardFilterChip(
             ),
             color = if (selected) PearlWhite else SilverMuted,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
         )
     }
 }
@@ -187,26 +623,26 @@ private fun EmptyBoardCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "Empty task board",
+                    contentDescription = "Empty handoffs board",
                     tint = Color(0xFFA78BFA),
                     modifier = Modifier.size(34.dp)
                 )
                 Text(
-                    text = "Team Board Ready",
+                    text = "Agent Handoffs Ready",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = PearlWhite
                 )
                 Text(
-                    text = "Assign a goal to the team manager. Scout, Kora, Mimi, and Finn will share their work right here.",
+                    text = "Watch Scout pass hooks to Mimi, Mimi hand PNG thumbnails to Kora, and Kora send final edits to Finn.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SilverMuted
                 )
                 QuickPresetRow(
                     icon = Icons.Rounded.Schedule,
-                    label = "Daily 3-Video Content Plan",
+                    label = "Brainstorm 3 viral ideas & hand off",
                     accent = Color(0xFFFBBF24),
                     onClick = {
-                        onRunPreset("Create a daily 3-video content plan for YouTube Shorts, Instagram Reels, TikTok, and Facebook with ideas, scripts, thumbnail text, and posting times.")
+                        onRunPreset("Brainstorm 3 viral short video ideas for Instagram, Facebook, and YouTube, create a thumbnail headline for Mimi to hand to Kora, and give the posting schedule.")
                     }
                 )
                 QuickPresetRow(
@@ -214,7 +650,7 @@ private fun EmptyBoardCard(
                     label = "Comment & DM Reply Pack",
                     accent = Color(0xFFFB7185),
                     onClick = {
-                        onRunPreset("Create a friendly and witty comment and DM reply template pack for my social media followers.")
+                        onRunPreset("Create a friendly and witty comment and DM reply template pack for my Instagram, Facebook, and YouTube followers.")
                     }
                 )
             }
@@ -273,8 +709,9 @@ private fun AgentTaskOutputCard(
     val accent = Color(agent.accentHex)
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(agent.avatarRes)
-    } else {
-        null
+    } else null
+    val thumbFile = remember(task.thumbnailPath) {
+        task.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
     }
 
     Surface(
@@ -333,6 +770,67 @@ private fun AgentTaskOutputCard(
                         contentDescription = if (task.completed) "Mark incomplete" else "Mark done",
                         tint = if (task.completed) EmeraldGlow else SilverMuted,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (task.handoffFrom != null || task.handoffTo != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (task.handoffFrom != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.White.copy(alpha = 0.08f)
+                        ) {
+                            Text(
+                                text = "From ${task.handoffFrom}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = SilverMuted,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (task.handoffFrom != null && task.handoffTo != null) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    if (task.handoffTo != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = accent.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "Passed to ${task.handoffTo}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (thumbFile != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(12.dp))
+                ) {
+                    AsyncImage(
+                        model = thumbFile,
+                        contentDescription = "Generated thumbnail preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }

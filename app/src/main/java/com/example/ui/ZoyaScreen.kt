@@ -1173,10 +1173,7 @@ fun ZoyaScreen(
                 ZoyaSubScreen.VOICE_ENGINE -> VoiceEngineScreen(
                     onBack = { activeSubScreen = ZoyaSubScreen.NONE }
                 )
-                ZoyaSubScreen.AGENT_TEAM -> ZoyaAgentTeamScreen(
-                    onOpenApiKey = { showApiKeyDialog = true },
-                    onBack = { activeSubScreen = ZoyaSubScreen.NONE }
-                )
+                ZoyaSubScreen.AGENT_TEAM -> ZoyaAgentTeamScreen()
                 ZoyaSubScreen.PERSONAL -> PersonalSettingsScreen(
                     initialApiKey = apiKey,
                     onApiKeySaved = { saved ->
