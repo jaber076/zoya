@@ -344,6 +344,7 @@ object ZoyaAgentTeamManager {
         val next = !_speakerEnabled.value
         _speakerEnabled.value = next
         if (!next) {
+            AgentLiveFastAudioEngine.interruptPlayback()
             VoicePreviewPlayer.stopPreview()
             if (!_isBusy.value) _activeSpeakerId.value = null
         }
@@ -409,6 +410,7 @@ object ZoyaAgentTeamManager {
     fun clearSession(context: Context) {
         activeMeetingJob?.cancel()
         activeMeetingJob = null
+        AgentLiveFastAudioEngine.interruptPlayback()
         VoicePreviewPlayer.stopPreview()
         _messages.value = emptyList()
         _activeSpeakerId.value = null
@@ -428,6 +430,7 @@ object ZoyaAgentTeamManager {
         _userIsSpeaking.value = true
         activeMeetingJob?.cancel()
         activeMeetingJob = null
+        AgentLiveFastAudioEngine.interruptPlayback()
         VoicePreviewPlayer.stopPreview()
         _isBusy.value = false
         _isRunningPipeline.value = false
@@ -445,11 +448,16 @@ object ZoyaAgentTeamManager {
     fun stopSpeakingOnly() {
         activeMeetingJob?.cancel()
         activeMeetingJob = null
+        AgentLiveFastAudioEngine.interruptPlayback()
         VoicePreviewPlayer.stopPreview()
         _isBusy.value = false
         _isRunningPipeline.value = false
         _activeSpeakerId.value = null
         _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
+    }
+
+    fun closeLiveConnections() {
+        AgentLiveFastAudioEngine.closeAll()
     }
 
     /**
@@ -459,6 +467,8 @@ object ZoyaAgentTeamManager {
     fun checkAndRunDailyPipelineIfDue(context: Context) {
         ensureLoaded(context)
         VoicePreviewPlayer.warmUpPreviewConnection(context)
+        // Open and keep the Live API WebSocket warm from call start for instant first reply
+        AgentLiveFastAudioEngine.prewarm(context, ZoyaAgentRoster.SCOUT.voiceName)
         if (!_autoDailyEnabled.value) return
         val today = todayDateKey()
         val hasTodayPosts = _dailyPosts.value.any { it.dateKey == today }
@@ -987,6 +997,61 @@ object ZoyaAgentTeamManager {
         agent: ZoyaAgentProfile,
         userPrompt: String
     ) {
+        // Fast path: stream audio directly from pre-warmed Gemini Live API (zero text -> TTS delay!)
+        val directMsgId = UUID.randomUUID().toString()
+        val liveInstruction = buildString {
+            append(agent.specialtyPrompt)
+            append(" Answer the user directly in 1-2 crisp, funny, natural spoken sentences right away. ")
+            append("Language rule: ${lang.promptInstruction}")
+        }
+        val liveTurn = AgentLiveFastAudioEngine.streamReplyDirectly(
+            context = appCtx,
+            apiKey = apiKey,
+            agent = agent,
+            lang = lang,
+            systemInstruction = liveInstruction,
+            userPrompt = userPrompt,
+            speakAudio = _speakerEnabled.value,
+            onStarted = {
+                if (!_userIsSpeaking.value) setSpeakerAndListeners(agent.id)
+            },
+            onTranscriptUpdate = { partial ->
+                if (!_userIsSpeaking.value && partial.isNotBlank()) {
+                    upsertStreamingMessage(appCtx, directMsgId, agent, partial)
+                }
+            }
+        )
+        if (_userIsSpeaking.value) return
+        if (liveTurn != null && (liveTurn.playedAudio || liveTurn.transcript.isNotBlank())) {
+            val spokenText = liveTurn.transcript.ifBlank { "Done bhai — live reply complete!" }
+            upsertStreamingMessage(appCtx, directMsgId, agent, spokenText)
+            prependTasks(
+                appCtx,
+                listOf(
+                    AgentTaskItem(
+                        agentId = agent.id,
+                        title = "${agent.role} Live Reply",
+                        platform = when (agent.id) {
+                            "scout" -> "Instagram"
+                            "finn" -> "Facebook"
+                            "mimi" -> "Thumbnails"
+                            "kora" -> "Video Editor"
+                            "bablu" -> "Brand Deals"
+                            else -> "IG • FB • YT"
+                        },
+                        output = spokenText
+                    )
+                )
+            )
+            if (agent.id == "bablu") _babluConnected.value = true
+            _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
+                other.id to if (other.id == agent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
+            }
+            _activeSpeakerId.value = null
+            return
+        }
+
+        // Fallback path only if direct Live API WebSocket is unreachable
         val sysPrompt = buildString {
             appendLine(agent.specialtyPrompt)
             appendLine("Be funny, warm, and natural — answer the user directly first!")
@@ -1000,7 +1065,7 @@ object ZoyaAgentTeamManager {
         if (raw.isNullOrBlank()) {
             setAgentStatus(agent.id, AgentWorkStatus.IDLE)
             _activeSpeakerId.value = null
-            val detail = lastGeminiError?.take(110)
+            val detail = (AgentLiveFastAudioEngine.lastError ?: lastGeminiError)?.take(110)
             appendMessage(
                 appCtx,
                 AgentMeetingMessage(
@@ -1085,6 +1150,52 @@ object ZoyaAgentTeamManager {
         lang: ZoyaLanguage,
         userPrompt: String
     ) {
+        // Fast path: reply IMMEDIATELY with direct Live API audio (no JSON text -> TTS wait!)
+        val leadAgent = ZoyaAgentRoster.SCOUT
+        val directMsgId = UUID.randomUUID().toString()
+        val fastTeamInstruction = buildString {
+            append("You are Scout speaking first on behalf of the 5-agent creator studio team (Scout/Instagram, Finn/Facebook, Mimi/Thumbnails, Kora/Video Editor, Bablu/Brand Deals). ")
+            append("Answer the user directly and fast in 1-2 crisp, funny, punchy natural sentences, briefly mentioning which teammate handles the follow-up. ")
+            append("Language rule: ${lang.promptInstruction}")
+        }
+        val liveTurn = AgentLiveFastAudioEngine.streamReplyDirectly(
+            context = appCtx,
+            apiKey = apiKey,
+            agent = leadAgent,
+            lang = lang,
+            systemInstruction = fastTeamInstruction,
+            userPrompt = userPrompt,
+            speakAudio = _speakerEnabled.value,
+            onStarted = {
+                if (!_userIsSpeaking.value) setSpeakerAndListeners(leadAgent.id)
+            },
+            onTranscriptUpdate = { partial ->
+                if (!_userIsSpeaking.value && partial.isNotBlank()) {
+                    upsertStreamingMessage(appCtx, directMsgId, leadAgent, partial)
+                }
+            }
+        )
+        if (_userIsSpeaking.value) return
+        if (liveTurn != null && (liveTurn.playedAudio || liveTurn.transcript.isNotBlank())) {
+            val spokenText = liveTurn.transcript.ifBlank { "Got it bhai! Team ekhon-e kaj shuru korche!" }
+            upsertStreamingMessage(appCtx, directMsgId, leadAgent, spokenText)
+            prependTasks(
+                appCtx,
+                listOf(
+                    AgentTaskItem(
+                        agentId = leadAgent.id,
+                        title = "Team Live Reply",
+                        platform = "IG • FB • YT",
+                        output = spokenText
+                    )
+                )
+            )
+            _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.DONE }
+            _activeSpeakerId.value = null
+            return
+        }
+
+        // Fallback path only if direct Live API WebSocket is unreachable
         val sysPrompt = buildString {
             appendLine("You run a HILARIOUS, LIVELY 5-agent creator studio voice call where everyone stayed completely silent while the user spoke, and NOW they take turns answering the user AND playfully teasing/roasting each other by name (just like a fun friend group on a call!):")
             appendLine("- scout (Male, Instagram): cheeky viral reels & hooks guy, tosses banter to Finn/Mimi.")
@@ -1110,7 +1221,7 @@ object ZoyaAgentTeamManager {
         if (raw.isNullOrBlank()) {
             _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
             _activeSpeakerId.value = null
-            val detail = lastGeminiError?.take(120)
+            val detail = (AgentLiveFastAudioEngine.lastError ?: lastGeminiError)?.take(120)
             appendMessage(
                 appCtx,
                 AgentMeetingMessage(
@@ -1273,7 +1384,7 @@ object ZoyaAgentTeamManager {
                     putJsonObject("generationConfig") {
                         put("temperature", 0.78)
                         put("maxOutputTokens", maxTokens)
-                        if (!isProModel && modelId == "gemini-2.5-flash") {
+                        if (!isProModel && (modelId == "gemini-2.5-flash" || modelId == "gemini-2.5-flash-lite")) {
                             putJsonObject("thinkingConfig") { put("thinkingBudget", 0) }
                         }
                     }
@@ -1511,6 +1622,30 @@ object ZoyaAgentTeamManager {
 
     private fun appendMessage(appCtx: Context, msg: AgentMeetingMessage) {
         val updated = (_messages.value + msg).takeLast(MAX_MESSAGES)
+        _messages.value = updated
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MESSAGES_JSON, json.encodeToString(updated)).apply()
+    }
+
+    private fun upsertStreamingMessage(
+        appCtx: Context,
+        messageId: String,
+        agent: ZoyaAgentProfile,
+        text: String
+    ) {
+        val current = _messages.value
+        val existingIdx = current.indexOfLast { it.id == messageId }
+        val newMsg = AgentMeetingMessage(
+            id = messageId,
+            speakerId = agent.id,
+            speakerName = agent.name,
+            text = text
+        )
+        val updated = if (existingIdx >= 0) {
+            current.toMutableList().apply { set(existingIdx, newMsg) }
+        } else {
+            (current + newMsg).takeLast(MAX_MESSAGES)
+        }
         _messages.value = updated
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_MESSAGES_JSON, json.encodeToString(updated)).apply()

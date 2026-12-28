@@ -204,6 +204,7 @@ fun ZoyaAgentTeamScreen() {
                 speechRecognizer = null
             }
             ZoyaAgentTeamManager.stopSpeakingOnly()
+            ZoyaAgentTeamManager.closeLiveConnections()
         }
     }
 

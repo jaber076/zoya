@@ -211,6 +211,24 @@ object VoicePreviewPlayer {
     private val _audioStatusFlow = MutableStateFlow(AudioStatusSnapshot())
     val audioStatusFlow: StateFlow<AudioStatusSnapshot> = _audioStatusFlow.asStateFlow()
 
+    fun publishExternalAudioLevel(level: Float) {
+        _previewAudioLevelFlow.value = level.coerceIn(0f, 1f)
+    }
+
+    fun publishExternalAudioStatus(
+        label: String,
+        isPlaying: Boolean,
+        isLiveAi: Boolean,
+        isError: Boolean = false
+    ) {
+        _audioStatusFlow.value = AudioStatusSnapshot(
+            label = label,
+            isPlaying = isPlaying,
+            isLiveAi = isLiveAi,
+            isError = isError
+        )
+    }
+
     @Volatile
     private var lastLiveError: String? = null
 
@@ -732,13 +750,46 @@ object VoicePreviewPlayer {
             }
 
             _audioStatusFlow.value = AudioStatusSnapshot(
-                label = if (volumeZero) "Volume 0% — Turn up media" else "Generating AI voice...",
+                label = if (volumeZero) "Volume 0% — Turn up media" else "Connecting Live voice...",
                 isPlaying = false,
                 isLiveAi = true,
                 isError = volumeZero
             )
             previewJob = playerScope.launch {
-                // 1) Primary: standard HTTPS Gemini REST TTS (works reliably on AQ. & AIza keys -> plays straight via AudioTrack!)
+                // 1) Primary: Gemini Live WebSocket streaming — plays on the VERY FIRST PCM chunk!
+                val livePlayed = playViaGeminiLivePreview(
+                    appCtx = appCtx,
+                    cacheKey = cacheKey,
+                    apiKey = apiKey,
+                    textToSpeak = textToSpeak,
+                    voiceOption = selectedOption,
+                    cuteWelcomeStyle = cuteWelcomeStyle,
+                    customStylePrompt = customStylePrompt,
+                    onStarted = {
+                        _audioStatusFlow.value = AudioStatusSnapshot(
+                            label = if (volumeZero) "Volume 0% — Turn up media" else "AI Live • ${selectedOption.voiceName}",
+                            isPlaying = !volumeZero,
+                            isLiveAi = true,
+                            isError = volumeZero
+                        )
+                        mainHandler.post { if (!isStale()) onStarted() }
+                    },
+                    onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
+                    isStale = ::isStale
+                )
+                if (isStale()) return@launch
+                if (livePlayed) {
+                    finishOnce()
+                    return@launch
+                }
+
+                // 2) Secondary: standard HTTPS Gemini REST TTS (if Live WS unavailable)
+                _audioStatusFlow.value = AudioStatusSnapshot(
+                    label = if (volumeZero) "Volume 0% — Turn up media" else "Generating AI voice...",
+                    isPlaying = false,
+                    isLiveAi = true,
+                    isError = volumeZero
+                )
                 val restPlayed = playViaGeminiRestTts(
                     appCtx = appCtx,
                     cacheKey = cacheKey,
@@ -760,39 +811,6 @@ object VoicePreviewPlayer {
                 )
                 if (isStale()) return@launch
                 if (restPlayed) {
-                    finishOnce()
-                    return@launch
-                }
-
-                // 2) Secondary: Gemini Live WebSocket audio streaming
-                _audioStatusFlow.value = AudioStatusSnapshot(
-                    label = if (volumeZero) "Volume 0% — Turn up media" else "Connecting Live voice...",
-                    isPlaying = false,
-                    isLiveAi = true,
-                    isError = volumeZero
-                )
-                val played = playViaGeminiLivePreview(
-                    appCtx = appCtx,
-                    cacheKey = cacheKey,
-                    apiKey = apiKey,
-                    textToSpeak = textToSpeak,
-                    voiceOption = selectedOption,
-                    cuteWelcomeStyle = cuteWelcomeStyle,
-                    customStylePrompt = customStylePrompt,
-                    onStarted = {
-                        _audioStatusFlow.value = AudioStatusSnapshot(
-                            label = if (volumeZero) "Volume 0% — Turn up media" else "AI Live • ${selectedOption.voiceName}",
-                            isPlaying = !volumeZero,
-                            isLiveAi = true,
-                            isError = volumeZero
-                        )
-                        mainHandler.post { if (!isStale()) onStarted() }
-                    },
-                    onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
-                    isStale = ::isStale
-                )
-                if (isStale()) return@launch
-                if (played) {
                     finishOnce()
                 } else {
                     launchOfflineFallback()
