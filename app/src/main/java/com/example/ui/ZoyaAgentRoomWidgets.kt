@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.agents.AgentScreenShare
+import com.example.agents.AgentTaskItem
+import com.example.agents.AgentTaskStatus
 import com.example.agents.AgentThumbnailGenerator
 import com.example.agents.AgentWorkStatus
 import com.example.agents.ZoyaAgentProfile
@@ -135,31 +137,31 @@ internal fun HostMeetingCard(
     val pulseTransition = rememberInfiniteTransition(label = "host_ring")
     val ringScale by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = if (isSpeaking) 1.14f else 1.04f,
+        targetValue = if (isSpeaking) 1.16f else 1.05f,
         animationSpec = infiniteRepeatable(
-            animation = tween(950, easing = FastOutSlowInEasing),
+            animation = tween(900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "host_ring_scale"
     )
     val dynamicRingScale = if (isSpeaking) {
-        ringScale + (audioLevel.coerceIn(0f, 1f) * 0.24f)
+        ringScale + (audioLevel.coerceIn(0f, 1f) * 0.28f)
     } else {
         ringScale
     }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = Color.Transparent,
         border = BorderStroke(
-            width = if (isSpeaking) 2.dp else 1.dp,
-            color = if (isSpeaking) Color(0xFF34D399).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f)
+            width = if (isSpeaking) 2.dp else 1.2.dp,
+            color = if (isSpeaking) Color(0xFF34D399) else Color(0xFF8B5CF6).copy(alpha = 0.45f)
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF28203E), Color(0xFF1A2236), Color(0xFF111827))
+                    colors = listOf(Color(0xFF2D1B4E), Color(0xFF18223C), Color(0xFF0F172A))
                 )
             )
             .clickable(onClick = onClick)
@@ -168,32 +170,32 @@ internal fun HostMeetingCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp)
+                .padding(14.dp)
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(86.dp)
+                    .size(92.dp)
                     .graphicsLayer {
                         scaleX = dynamicRingScale
                         scaleY = dynamicRingScale
                     }
                     .clip(CircleShape)
                     .background(
-                        if (isSpeaking) Color(0xFF34D399).copy(alpha = (0.22f + audioLevel.coerceIn(0f, 1f) * 0.22f))
-                        else Color(0xFF8B5CF6).copy(alpha = 0.18f)
+                        if (isSpeaking) Color(0xFF34D399).copy(alpha = (0.24f + audioLevel.coerceIn(0f, 1f) * 0.25f))
+                        else Color(0xFFC084FC).copy(alpha = 0.16f)
                     )
             )
 
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(66.dp)
+                    .size(70.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF1C1933))
+                    .background(Color(0xFF141824))
                     .border(
-                        width = 2.dp,
-                        color = if (isSpeaking) Color(0xFF34D399) else Color(0xFFA78BFA).copy(alpha = 0.72f),
+                        width = 2.2.dp,
+                        color = if (isSpeaking) Color(0xFF34D399) else Color(0xFFC084FC).copy(alpha = 0.85f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -202,60 +204,71 @@ internal fun HostMeetingCard(
                     text = hostInitial,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 26.sp
+                        fontSize = 28.sp
                     ),
                     color = PearlWhite
                 )
             }
 
-            // Bottom-left Host badge with mini waveform (just like the video!)
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF0A0A14).copy(alpha = 0.86f),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF0A0D16).copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
                 modifier = Modifier.align(Alignment.BottomStart)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (isSpeaking) Color(0xFF34D399) else Color(0xFF38BDF8))
+                    )
                     Text(
                         text = "$hostName • Host",
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         ),
                         color = PearlWhite,
                         maxLines = 1
                     )
                     AnimatedSoundWaveBars(
-                        color = if (isSpeaking) Color(0xFF34D399) else Color.White.copy(alpha = 0.75f),
+                        color = if (isSpeaking) Color(0xFF34D399) else Color(0xFF38BDF8),
                         isAnimating = isSpeaking,
                         barCount = 4,
-                        maxHeightDp = 12,
-                        barWidthDp = 2,
+                        maxHeightDp = 13,
+                        barWidthDp = 2.2f.toInt(),
                         audioLevel = audioLevel
                     )
                 }
             }
 
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                ),
-                color = when {
-                    isSpeaking -> Color(0xFF34D399)
-                    isBusy -> Color(0xFFFBBF24)
-                    else -> SilverMuted
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(bottom = 4.dp, end = 2.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF0F1420).copy(alpha = 0.82f),
+                modifier = Modifier.align(Alignment.BottomEnd)
+            ) {
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = when {
+                        isSpeaking -> Color(0xFF34D399)
+                        isBusy -> Color(0xFFFBBF24)
+                        else -> SilverMuted
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                )
+            }
         }
     }
 }
@@ -268,6 +281,7 @@ internal fun MeetingAgentTile(
     isSpeaking: Boolean,
     isCompactRow: Boolean,
     inMeeting: Boolean = false,
+    currentTask: AgentTaskItem? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -276,41 +290,46 @@ internal fun MeetingAgentTile(
         painterResource(agent.avatarRes)
     } else null
     val active = isSpeaking || status == AgentWorkStatus.THINKING || status == AgentWorkStatus.SPEAKING
+    val isFailed = currentTask?.status == AgentTaskStatus.FAILED
 
     val pulseTransition = rememberInfiniteTransition(label = "tile_pulse_${agent.id}")
     val pulse by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = if (active) 1.07f else 1f,
+        targetValue = if (active) 1.08f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(680, easing = FastOutSlowInEasing),
+            animation = tween(650, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "tile_scale_${agent.id}"
     )
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (active) accent.copy(alpha = 0.14f) else Color(0xFF141720),
+        shape = RoundedCornerShape(20.dp),
+        color = when {
+            isFailed -> Color(0xFFEF4444).copy(alpha = 0.12f)
+            active -> accent.copy(alpha = 0.16f)
+            else -> Color(0xFF131722)
+        },
         border = BorderStroke(
-            width = if (active || isSelected) 1.8.dp else 1.dp,
+            width = if (active || isSelected || isFailed) 2.dp else 1.2.dp,
             color = when {
+                isFailed -> Color(0xFFF87171)
                 active -> accent
-                isSelected -> accent.copy(alpha = 0.72f)
-                inMeeting -> Color(0xFF34D399).copy(alpha = 0.45f)
-                else -> Color.White.copy(alpha = 0.08f)
+                isSelected -> accent.copy(alpha = 0.85f)
+                inMeeting -> Color(0xFF34D399).copy(alpha = 0.55f)
+                else -> Color.White.copy(alpha = 0.10f)
             }
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("agent_tile_${agent.id}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 9.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp)
         ) {
-            // Top-left active equalizer or muted mic
             if (active) {
                 AnimatedSoundWaveBars(
                     color = accent,
@@ -324,37 +343,43 @@ internal fun MeetingAgentTile(
                 Icon(
                     imageVector = Icons.Rounded.MicOff,
                     contentDescription = "${agent.name} listening",
-                    tint = SilverMuted.copy(alpha = 0.62f),
+                    tint = SilverMuted.copy(alpha = 0.55f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .size(14.dp)
+                        .size(13.dp)
                 )
             }
 
-            // Top-right CEO badge for Aruhi or active Meeting Room dot
+            val taskBadgeColor = when (currentTask?.status) {
+                AgentTaskStatus.FAILED -> Color(0xFFF87171)
+                AgentTaskStatus.IN_PROGRESS, AgentTaskStatus.QUEUED -> Color(0xFFFBBF24)
+                AgentTaskStatus.APPROVED -> Color(0xFFC084FC)
+                AgentTaskStatus.HANDED_OFF, AgentTaskStatus.COMPLETED -> Color(0xFF34D399)
+                null -> if (inMeeting) Color(0xFF34D399) else SilverMuted
+            }
             if (agent.id == "aruhi") {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = accent.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(8.dp),
+                    color = accent.copy(alpha = 0.28f),
                     modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     Text(
                         text = "CEO",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = accent,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
-            } else if (inMeeting) {
+            } else if (currentTask != null || inMeeting) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(7.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF34D399))
+                        .background(taskBadgeColor)
                 )
             }
 
@@ -362,14 +387,14 @@ internal fun MeetingAgentTile(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .padding(top = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (isCompactRow) 5.dp else 6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(if (isCompactRow) 52.dp else 56.dp)
+                        .size(if (isCompactRow) 48.dp else 54.dp)
                         .aspectRatio(1f)
                         .graphicsLayer {
                             scaleX = pulse
@@ -378,13 +403,13 @@ internal fun MeetingAgentTile(
                         .shadow(
                             elevation = if (active) 12.dp else 4.dp,
                             shape = CircleShape,
-                            ambientColor = accent.copy(alpha = 0.45f),
-                            spotColor = accent.copy(alpha = 0.45f)
+                            ambientColor = accent.copy(alpha = 0.5f),
+                            spotColor = accent.copy(alpha = 0.5f)
                         )
                         .clip(CircleShape)
                         .border(
                             width = if (active) 2.2.dp else 1.5.dp,
-                            color = accent.copy(alpha = if (active) 1f else 0.72f),
+                            color = accent.copy(alpha = if (active) 1f else 0.8f),
                             shape = CircleShape
                         )
                 ) {
@@ -398,26 +423,52 @@ internal fun MeetingAgentTile(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                ) {
                     Text(
                         text = agent.name,
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = if (isCompactRow) 13.sp else 14.sp
+                            fontSize = if (isCompactRow) 12.5.sp else 13.5.sp
                         ),
                         color = PearlWhite,
                         maxLines = 1
                     )
                     Text(
-                        text = when {
-                            isSpeaking -> "Speaking"
-                            status == AgentWorkStatus.THINKING -> "Working..."
-                            else -> agent.role
-                        },
+                        text = agent.department,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = if (isCompactRow) 10.sp else 11.sp
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         ),
                         color = if (active) accent else SilverMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    val taskStatusLine = when {
+                        isSpeaking -> "Speaking live"
+                        status == AgentWorkStatus.THINKING -> "Working..."
+                        currentTask != null -> {
+                            val shortTitle = currentTask.title
+                                .removePrefix("${agent.name} • ")
+                                .trim()
+                            "${currentTask.status.name.lowercase().replace('_', ' ')}: $shortTitle"
+                        }
+                        else -> "Ready • Idle"
+                    }
+                    Text(
+                        text = taskStatusLine,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 8.5.sp
+                        ),
+                        color = when {
+                            isFailed -> Color(0xFFFCA5A5)
+                            active -> accent
+                            currentTask != null -> taskBadgeColor.copy(alpha = 0.95f)
+                            else -> SilverMuted.copy(alpha = 0.75f)
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center

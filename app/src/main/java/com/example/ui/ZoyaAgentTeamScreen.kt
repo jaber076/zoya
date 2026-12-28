@@ -156,6 +156,8 @@ fun ZoyaAgentTeamScreen() {
     val dailyPosts by ZoyaAgentTeamManager.dailyPosts.collectAsStateWithLifecycle()
     val decisions by ZoyaAgentTeamManager.decisions.collectAsStateWithLifecycle()
     val inMeetingAgentIds by ZoyaAgentTeamManager.inMeetingAgentIds.collectAsStateWithLifecycle()
+    val currentTasksByAgent by ZoyaAgentTeamManager.currentTasksByAgent.collectAsStateWithLifecycle()
+    val agentMemories by ZoyaAgentTeamManager.agentMemories.collectAsStateWithLifecycle()
     val dailyTargetCount by ZoyaAgentTeamManager.dailyTargetCount.collectAsStateWithLifecycle()
     val isBusy by ZoyaAgentTeamManager.isBusy.collectAsStateWithLifecycle()
     val isRunningPipeline by ZoyaAgentTeamManager.isRunningPipeline.collectAsStateWithLifecycle()
@@ -663,6 +665,7 @@ fun ZoyaAgentTeamScreen() {
                         tasks = tasks,
                         decisions = decisions,
                         messages = messages,
+                        agentMemories = agentMemories,
                         filterAgentId = boardFilterAgentId,
                         initialTab = boardInitialTab,
                         isRunningPipeline = isRunningPipeline,
@@ -694,9 +697,9 @@ fun ZoyaAgentTeamScreen() {
                             hostInitial = hostInitial,
                             statusLabel = when {
                                 isMicActive -> "Agents paused • Listening"
-                                isRunningPipeline -> "Pipeline running..."
+                                isRunningPipeline -> "Workflow running..."
                                 isBusy -> "Tap to interrupt & speak"
-                                focusedAgent != null -> "Asking ${focusedAgent.name} directly"
+                                focusedAgent != null -> "${focusedAgent.name} • ${focusedAgent.department}"
                                 handsFreeEnabled -> "Hands-Free ON"
                                 else -> "Tap to speak"
                             },
@@ -748,6 +751,7 @@ fun ZoyaAgentTeamScreen() {
                                                 isSpeaking = !isMicActive && activeSpeakerId == agent.id,
                                                 isCompactRow = true,
                                                 inMeeting = inMeetingAgentIds.contains(agent.id),
+                                                currentTask = currentTasksByAgent[agent.id],
                                                 onClick = {
                                                     selectedAgentId = if (selectedAgentId == agent.id) null else agent.id
                                                 },
@@ -758,7 +762,7 @@ fun ZoyaAgentTeamScreen() {
                                         }
                                     }
 
-                                    // Row 2: Mimi (Creative & Prep), Kora (Video Agent), Bablu (Gmail & Deals)
+                                    // Row 2: Mimi (Creative Design), Kora (Video Production), Bablu (Business & Communication)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -776,6 +780,7 @@ fun ZoyaAgentTeamScreen() {
                                                 isSpeaking = !isMicActive && activeSpeakerId == agent.id,
                                                 isCompactRow = true,
                                                 inMeeting = inMeetingAgentIds.contains(agent.id),
+                                                currentTask = currentTasksByAgent[agent.id],
                                                 onClick = {
                                                     selectedAgentId = if (selectedAgentId == agent.id) null else agent.id
                                                 },
@@ -793,6 +798,7 @@ fun ZoyaAgentTeamScreen() {
                                                 isSpeaking = !isMicActive && activeSpeakerId == ZoyaAgentRoster.BABLU.id,
                                                 isCompactRow = true,
                                                 inMeeting = inMeetingAgentIds.contains(ZoyaAgentRoster.BABLU.id),
+                                                currentTask = currentTasksByAgent[ZoyaAgentRoster.BABLU.id],
                                                 onClick = {
                                                     selectedAgentId = if (selectedAgentId == ZoyaAgentRoster.BABLU.id) null else ZoyaAgentRoster.BABLU.id
                                                 },
@@ -1204,7 +1210,7 @@ fun ZoyaAgentTeamScreen() {
                     )
                     QuickPresetRow(
                         icon = Icons.Rounded.RocketLaunch,
-                        label = "Run today's $dailyTargetCount-post pipeline (IG, FB, YT)",
+                        label = "Run 6-Agent Workflow ($dailyTargetCount posts: Scout → Aruhi → Mimi → Kora → Finn → Bablu)",
                         accent = EmeraldGlow,
                         onClick = {
                             showOptionsSheet = false

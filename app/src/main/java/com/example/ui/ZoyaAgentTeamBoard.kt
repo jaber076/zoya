@@ -74,7 +74,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.agents.AgentMeetingMessage
+import com.example.agents.AgentMemoryEntry
 import com.example.agents.AgentTaskItem
+import com.example.agents.AgentTaskStatus
 import com.example.agents.AgentThumbnailGenerator
 import com.example.agents.DailyPostPackage
 import com.example.agents.LivePlatformConnectors
@@ -97,6 +99,7 @@ internal fun AgentTaskBoardView(
     tasks: List<AgentTaskItem>,
     decisions: List<MeetingDecisionItem>,
     messages: List<AgentMeetingMessage>,
+    agentMemories: Map<String, List<AgentMemoryEntry>> = emptyMap(),
     filterAgentId: String?,
     initialTab: Int = 0,
     isRunningPipeline: Boolean,
@@ -211,7 +214,7 @@ internal fun AgentTaskBoardView(
                                     )
                                 }
                                 Text(
-                                    text = "IG • FB • YT",
+                                    text = "FB • IG • TikTok • YT",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = EmeraldGlow
                                 )
@@ -257,7 +260,13 @@ internal fun AgentTaskBoardView(
                 }
             }
         } else if (activeTab == 1) {
-            val filtered = if (filterAgentId == null) tasks else tasks.filter { it.agentId == filterAgentId }
+            val selectedAgentProfile = filterAgentId?.let { ZoyaAgentRoster.byId(it) }
+            val filtered = if (filterAgentId == null) {
+                tasks
+            } else {
+                tasks.filter { it.ownerId == filterAgentId || it.agentId == filterAgentId }
+            }
+            val selectedMemories = filterAgentId?.let { agentMemories[it].orEmpty() }.orEmpty()
 
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -284,6 +293,13 @@ internal fun AgentTaskBoardView(
                 }
             }
 
+            if (selectedAgentProfile != null) {
+                AgentDepartmentMemoryCard(
+                    agent = selectedAgentProfile,
+                    memories = selectedMemories
+                )
+            }
+
             if (filtered.isEmpty()) {
                 EmptyBoardCard(
                     onRunPreset = onRunPreset,
@@ -300,7 +316,7 @@ internal fun AgentTaskBoardView(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filtered, key = { it.id }) { item ->
-                        val agent = ZoyaAgentRoster.byId(item.agentId) ?: ZoyaAgentRoster.KORA
+                        val agent = ZoyaAgentRoster.byId(item.ownerId.ifBlank { item.agentId }) ?: ZoyaAgentRoster.KORA
                         AgentTaskOutputCard(
                             task = item,
                             agent = agent,
@@ -459,6 +475,7 @@ private fun DailyPostPackageCard(
                     val chipColor = when (platform.lowercase()) {
                         "instagram" -> Color(0xFFFB7185)
                         "facebook" -> Color(0xFF38BDF8)
+                        "tiktok" -> Color(0xFF2DD4BF)
                         "youtube" -> Color(0xFFEF4444)
                         else -> Color(0xFFA78BFA)
                     }
@@ -638,7 +655,7 @@ private fun EmptyDailyPostsCard(
                     color = PearlWhite
                 )
                 Text(
-                    text = "Run the team once to get 2–3 daily posts: Scout researches → Mimi creates real PNG thumbnails → Kora builds edits & scripts → Finn schedules Instagram, Facebook & YouTube.",
+                    text = "Scout researches → Aruhi approves → Mimi designs graphics → Kora produces videos → Finn queues FB, IG, TikTok & YT → Bablu checks business opportunities → Aruhi reports to Boss.",
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     color = SilverMuted
                 )
@@ -793,6 +810,53 @@ internal fun QuickPresetRow(
 }
 
 @Composable
+private fun AgentDepartmentMemoryCard(
+    agent: ZoyaAgentProfile,
+    memories: List<AgentMemoryEntry>
+) {
+    val accent = Color(agent.accentHex)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("agent_memory_card_${agent.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = "${agent.name} • ${agent.department}",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = accent
+            )
+            Text(
+                text = "Scope: ${agent.responsibilities.joinToString(" • ")}",
+                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
+                color = PearlWhite.copy(alpha = 0.85f)
+            )
+            if (memories.isNotEmpty()) {
+                Text(
+                    text = "Separate Memory (${memories.size}): ${memories.take(2).joinToString(" | ") { "[${it.status}] ${it.summary}" }}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = SilverMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = "Separate Memory: No department runs recorded yet.",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = SilverMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AgentTaskOutputCard(
     task: AgentTaskItem,
     agent: ZoyaAgentProfile,
@@ -807,13 +871,25 @@ private fun AgentTaskOutputCard(
     val thumbFile = remember(task.thumbnailPath) {
         task.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
     }
+    val statusColor = when (task.status) {
+        AgentTaskStatus.FAILED -> Color(0xFFF87171)
+        AgentTaskStatus.IN_PROGRESS, AgentTaskStatus.QUEUED -> Color(0xFFFBBF24)
+        AgentTaskStatus.APPROVED -> Color(0xFFC084FC)
+        AgentTaskStatus.HANDED_OFF, AgentTaskStatus.COMPLETED -> EmeraldGlow
+    }
+    val ownerDisplay = task.ownerName.ifBlank { agent.name }
+    val deptDisplay = task.department.ifBlank { agent.department }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = Color(0xFF141522),
         border = BorderStroke(
             width = 1.dp,
-            color = if (task.completed) EmeraldGlow.copy(alpha = 0.35f) else accent.copy(alpha = 0.25f)
+            color = when (task.status) {
+                AgentTaskStatus.FAILED -> Color(0xFFF87171).copy(alpha = 0.55f)
+                AgentTaskStatus.COMPLETED, AgentTaskStatus.HANDED_OFF -> EmeraldGlow.copy(alpha = 0.35f)
+                else -> accent.copy(alpha = 0.32f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -848,11 +924,25 @@ private fun AgentTaskOutputCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${agent.name} • ${agent.role} • ${task.platform}",
+                        text = "Owner: $ownerDisplay • $deptDisplay",
                         style = MaterialTheme.typography.labelSmall,
                         color = accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = statusColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = task.status.name.replace('_', ' '),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                 }
                 IconButton(
@@ -868,11 +958,40 @@ private fun AgentTaskOutputCard(
                 }
             }
 
-            if (task.handoffFrom != null || task.handoffTo != null) {
+            if (!task.failureReason.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Aruhi Failure Alert: ${task.failureReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFFCA5A5),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (task.delegatedBy != null || task.handoffFrom != null || task.handoffTo != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (!task.delegatedBy.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFC084FC).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "By ${task.delegatedBy}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = Color(0xFFC084FC),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                     if (task.handoffFrom != null) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -922,7 +1041,7 @@ private fun AgentTaskOutputCard(
                 ) {
                     AsyncImage(
                         model = thumbFile,
-                        contentDescription = "Generated thumbnail preview",
+                        contentDescription = "Generated graphic preview",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
