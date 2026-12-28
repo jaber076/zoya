@@ -92,6 +92,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -243,7 +244,8 @@ private enum class ZoyaSubScreen {
     ALL_PERMISSIONS,
     TOOLS,
     NOTIFICATIONS,
-    ALL_FEATURES_GUIDE
+    ALL_FEATURES_GUIDE,
+    AGENT_TEAM
 }
 
 private data class QuickToolAction(
@@ -999,6 +1001,7 @@ fun ZoyaScreen(
                             hasUnreadNotifications = hasUnreadNotifications,
                             onOpenMenu = { showMenu = true },
                             onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
+                            onOpenAgentTeam = { activeSubScreen = ZoyaSubScreen.AGENT_TEAM },
                             onCheckUpdates = {
                                 val currentRes = updateResult
                                 if (currentRes is UpdateCheckResult.Success && currentRes.release.isUpdateAvailable) {
@@ -1103,6 +1106,7 @@ fun ZoyaScreen(
             onDismiss = { showMenu = false },
             onOpenPersonal = { activeSubScreen = ZoyaSubScreen.PERSONAL },
             onOpenVoiceEngine = { activeSubScreen = ZoyaSubScreen.VOICE_ENGINE },
+            onOpenAgentTeam = { activeSubScreen = ZoyaSubScreen.AGENT_TEAM },
             onOpenAllFeaturesGuide = { activeSubScreen = ZoyaSubScreen.ALL_FEATURES_GUIDE },
             onOpenAllPermissions = { activeSubScreen = ZoyaSubScreen.ALL_PERMISSIONS },
             onOpenSettings = { activeSubScreen = ZoyaSubScreen.SETTINGS },
@@ -1167,6 +1171,10 @@ fun ZoyaScreen(
                     onBack = { activeSubScreen = ZoyaSubScreen.NONE }
                 )
                 ZoyaSubScreen.VOICE_ENGINE -> VoiceEngineScreen(
+                    onBack = { activeSubScreen = ZoyaSubScreen.NONE }
+                )
+                ZoyaSubScreen.AGENT_TEAM -> ZoyaAgentTeamScreen(
+                    onOpenApiKey = { showApiKeyDialog = true },
                     onBack = { activeSubScreen = ZoyaSubScreen.NONE }
                 )
                 ZoyaSubScreen.PERSONAL -> PersonalSettingsScreen(
@@ -1590,6 +1598,7 @@ private fun HomeTabContent(
     hasUnreadNotifications: Boolean,
     onOpenMenu: () -> Unit,
     onOpenPersonal: () -> Unit = {},
+    onOpenAgentTeam: () -> Unit = {},
     onCheckUpdates: () -> Unit,
     availableUpdateTag: String?
 ) {
@@ -1845,15 +1854,40 @@ private fun HomeTabContent(
                     }
                 }
 
-                val menuButtonInteraction = remember { MutableInteractionSource() }
-                val isMenuBtnPressed by menuButtonInteraction.collectIsPressedAsState()
-                val menuBtnScale by animateFloatAsState(
-                    targetValue = if (isMenuBtnPressed) 0.90f else 1f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 850f),
-                    label = "menuBtnScale"
-                )
-                Surface(
-                    onClick = onOpenMenu,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onOpenAgentTeam,
+                        color = AuroraViolet.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.2.dp, AuroraViolet.copy(alpha = 0.60f)),
+                        modifier = Modifier
+                            .size(52.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(18.dp))
+                            .testTag("home_agent_team_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = "Agent Team Room",
+                                tint = PearlWhite,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                    }
+
+                    val menuButtonInteraction = remember { MutableInteractionSource() }
+                    val isMenuBtnPressed by menuButtonInteraction.collectIsPressedAsState()
+                    val menuBtnScale by animateFloatAsState(
+                        targetValue = if (isMenuBtnPressed) 0.90f else 1f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = 850f),
+                        label = "menuBtnScale"
+                    )
+                    Surface(
+                        onClick = onOpenMenu,
                     interactionSource = menuButtonInteraction,
                     color = Color.Transparent,
                     shape = RoundedCornerShape(18.dp),
@@ -1936,6 +1970,7 @@ private fun HomeTabContent(
                             )
                         }
                     }
+                }
                 }
             }
 

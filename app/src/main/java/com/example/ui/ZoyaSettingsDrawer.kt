@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -154,6 +155,7 @@ fun ZoyaSettingsDrawer(
     onDismiss: () -> Unit,
     onOpenPersonal: () -> Unit,
     onOpenVoiceEngine: () -> Unit,
+    onOpenAgentTeam: () -> Unit = {},
     onOpenAllFeaturesGuide: () -> Unit = {},
     onOpenAllPermissions: () -> Unit = {},
     onOpenSettings: () -> Unit,
@@ -243,6 +245,21 @@ fun ZoyaSettingsDrawer(
                 onClick = {
                     onDismiss()
                     onOpenAllPermissions()
+                }
+            ),
+            DrawerMenuItemData(
+                id = "agent_team",
+                title = "Agent Team",
+                subtitle = "Scout, Mimi, Kora & Finn room",
+                section = "SYSTEM",
+                icon = Icons.Rounded.Groups,
+                accent = AuroraViolet,
+                badge = "NEW",
+                showIndicatorDot = true,
+                dotColor = AuroraViolet,
+                onClick = {
+                    onDismiss()
+                    onOpenAgentTeam()
                 }
             ),
             DrawerMenuItemData(
