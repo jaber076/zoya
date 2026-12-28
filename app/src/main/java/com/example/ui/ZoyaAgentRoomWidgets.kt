@@ -77,6 +77,7 @@ internal fun AnimatedSoundWaveBars(
     barCount: Int = 4,
     maxHeightDp: Int = 14,
     barWidthDp: Int = 3,
+    audioLevel: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "eq_bars")
@@ -84,11 +85,12 @@ internal fun AnimatedSoundWaveBars(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(640, easing = FastOutSlowInEasing),
+            animation = tween(560, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "eq_phase"
     )
+    val clampedLevel = audioLevel.coerceIn(0f, 1f)
 
     Row(
         modifier = modifier,
@@ -98,7 +100,13 @@ internal fun AnimatedSoundWaveBars(
         repeat(barCount) { index ->
             val offsetPhase = (phase + index * 0.27f) % 1f
             val frac = if (isAnimating) {
-                (0.28f + 0.72f * kotlin.math.abs(offsetPhase * 2f - 1f)).coerceIn(0.25f, 1f)
+                val baseWave = 0.28f + 0.72f * kotlin.math.abs(offsetPhase * 2f - 1f)
+                val boosted = if (clampedLevel > 0.04f) {
+                    (0.32f + clampedLevel * 0.68f) * (0.65f + 0.35f * kotlin.math.abs(offsetPhase * 2f - 1f))
+                } else {
+                    baseWave
+                }
+                boosted.coerceIn(0.24f, 1f)
             } else {
                 0.35f + (index % 2) * 0.22f
             }
@@ -120,6 +128,7 @@ internal fun HostMeetingCard(
     statusLabel: String,
     isSpeaking: Boolean,
     isBusy: Boolean,
+    audioLevel: Float = 0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -133,6 +142,11 @@ internal fun HostMeetingCard(
         ),
         label = "host_ring_scale"
     )
+    val dynamicRingScale = if (isSpeaking) {
+        ringScale + (audioLevel.coerceIn(0f, 1f) * 0.24f)
+    } else {
+        ringScale
+    }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -161,12 +175,12 @@ internal fun HostMeetingCard(
                     .align(Alignment.Center)
                     .size(86.dp)
                     .graphicsLayer {
-                        scaleX = ringScale
-                        scaleY = ringScale
+                        scaleX = dynamicRingScale
+                        scaleY = dynamicRingScale
                     }
                     .clip(CircleShape)
                     .background(
-                        if (isSpeaking) Color(0xFF34D399).copy(alpha = 0.24f)
+                        if (isSpeaking) Color(0xFF34D399).copy(alpha = (0.22f + audioLevel.coerceIn(0f, 1f) * 0.22f))
                         else Color(0xFF8B5CF6).copy(alpha = 0.18f)
                     )
             )
@@ -219,7 +233,8 @@ internal fun HostMeetingCard(
                         isAnimating = isSpeaking,
                         barCount = 4,
                         maxHeightDp = 12,
-                        barWidthDp = 2
+                        barWidthDp = 2,
+                        audioLevel = audioLevel
                     )
                 }
             }

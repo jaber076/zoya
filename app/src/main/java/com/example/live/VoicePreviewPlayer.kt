@@ -190,6 +190,9 @@ object VoicePreviewPlayer {
     @Volatile
     private var cachedPreviewCandidateIdx: Int = -1
 
+    @Volatile
+    private var liveWsUnsupportedKey: String = ""
+
     private var pulseJob: Job? = null
     private var previewJob: Job? = null
     private var activeWebSocket: WebSocket? = null
@@ -539,6 +542,30 @@ object VoicePreviewPlayer {
         stopAndAdvanceSession()
     }
 
+    fun resolveDirectVoiceOption(
+        voiceName: String,
+        isMale: Boolean = false,
+        devicePitch: Float = 1.0f,
+        deviceRateFactor: Float = 1.0f
+    ): ZoyaVoiceOption {
+        val base = ZoyaVoices.all.firstOrNull { it.voiceName.equals(voiceName.trim(), ignoreCase = true) }
+        return base?.copy(
+            devicePitch = devicePitch,
+            deviceRateFactor = deviceRateFactor,
+            isMaleVoice = isMale
+        ) ?: ZoyaVoiceOption(
+            label = voiceName,
+            voiceName = voiceName,
+            subtitle = voiceName,
+            badge = voiceName.uppercase(Locale.ROOT),
+            vocalStylePrompt = if (isMale) "Speak naturally with a distinct expressive male voice." else "Speak naturally with a distinct expressive female voice.",
+            previewLine = "",
+            devicePitch = devicePitch,
+            deviceRateFactor = deviceRateFactor,
+            isMaleVoice = isMale
+        )
+    }
+
     fun prefetchGuideText(
         context: Context,
         cacheKey: String,
@@ -547,7 +574,9 @@ object VoicePreviewPlayer {
         bengaliText: String? = null,
         englishText: String? = null,
         useWelcomeKey: Boolean = false,
-        cuteWelcomeStyle: Boolean = false
+        cuteWelcomeStyle: Boolean = false,
+        customStylePrompt: String? = null,
+        voiceOverride: ZoyaVoiceOption? = null
     ) {
         val appCtx = context.applicationContext
         if (cacheKey.isBlank() || readCachedPcm(appCtx, cacheKey) != null) return
@@ -555,7 +584,7 @@ object VoicePreviewPlayer {
         if (!isValidGeminiKey(apiKey) || !isNetworkConnected(appCtx)) return
         if (!inFlightPrefetches.add(cacheKey)) return
 
-        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
+        val selectedOption = voiceOverride ?: ZoyaVoices.findByVoiceName(voiceName)
         val textToSpeak = resolveLocalizedGuideText(appCtx, spokenText, bengaliText, englishText)
         if (textToSpeak.isBlank()) {
             inFlightPrefetches.remove(cacheKey)
@@ -564,13 +593,25 @@ object VoicePreviewPlayer {
 
         playerScope.launch {
             try {
-                val pcm = fetchGeminiLivePreviewPcm(
+                val pcmFromLive = if (liveWsUnsupportedKey != apiKey) {
+                    fetchGeminiLivePreviewPcm(
+                        apiKey = apiKey,
+                        textToSpeak = textToSpeak,
+                        voiceOption = selectedOption,
+                        cuteWelcomeStyle = cuteWelcomeStyle,
+                        customStylePrompt = customStylePrompt
+                    )
+                } else {
+                    null
+                }
+                val pcm = pcmFromLive ?: fetchGeminiRestTtsPcm(
                     apiKey = apiKey,
                     textToSpeak = textToSpeak,
                     voiceOption = selectedOption,
-                    cuteWelcomeStyle = cuteWelcomeStyle
+                    customStylePrompt = customStylePrompt,
+                    isStale = { false }
                 )
-                if (pcm != null && pcm.size >= 4800) {
+                if (pcm != null && isPcmAudible(pcm)) {
                     saveCachedPcm(appCtx, cacheKey, pcm)
                 }
             } finally {
@@ -609,6 +650,7 @@ object VoicePreviewPlayer {
         useWelcomeKey: Boolean = false,
         cuteWelcomeStyle: Boolean = false,
         customStylePrompt: String? = null,
+        voiceOverride: ZoyaVoiceOption? = null,
         onStarted: () -> Unit,
         onAudioLevel: (Float) -> Unit = {},
         onFinished: () -> Unit
@@ -616,7 +658,7 @@ object VoicePreviewPlayer {
         val appCtx = context.applicationContext
         val session = stopAndAdvanceSession()
         val finished = AtomicBoolean(false)
-        val selectedOption = ZoyaVoices.findByVoiceName(voiceName)
+        val selectedOption = voiceOverride ?: ZoyaVoices.findByVoiceName(voiceName)
         lastLiveError = null
         val volumeZero = isMediaVolumeZero(appCtx)
         requestTransientAudioFocus(appCtx)
@@ -666,6 +708,9 @@ object VoicePreviewPlayer {
                 bengaliText = bengaliText,
                 englishText = englishText,
                 voiceName = selectedOption.voiceName,
+                customPitch = selectedOption.devicePitch,
+                customRate = selectedOption.deviceRateFactor,
+                isMaleOverride = selectedOption.isMaleVoice,
                 onTtsCreated = { created ->
                     if (playbackSessionId.get() == session) {
                         activeTts = created
@@ -757,26 +802,30 @@ object VoicePreviewPlayer {
             )
             previewJob = playerScope.launch {
                 // 1) Primary: Gemini Live WebSocket streaming — plays on the VERY FIRST PCM chunk!
-                val livePlayed = playViaGeminiLivePreview(
-                    appCtx = appCtx,
-                    cacheKey = cacheKey,
-                    apiKey = apiKey,
-                    textToSpeak = textToSpeak,
-                    voiceOption = selectedOption,
-                    cuteWelcomeStyle = cuteWelcomeStyle,
-                    customStylePrompt = customStylePrompt,
-                    onStarted = {
-                        _audioStatusFlow.value = AudioStatusSnapshot(
-                            label = if (volumeZero) "Volume 0% — Turn up media" else "AI Live • ${selectedOption.voiceName}",
-                            isPlaying = !volumeZero,
-                            isLiveAi = true,
-                            isError = volumeZero
-                        )
-                        mainHandler.post { if (!isStale()) onStarted() }
-                    },
-                    onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
-                    isStale = ::isStale
-                )
+                val livePlayed = if (liveWsUnsupportedKey != apiKey) {
+                    playViaGeminiLivePreview(
+                        appCtx = appCtx,
+                        cacheKey = cacheKey,
+                        apiKey = apiKey,
+                        textToSpeak = textToSpeak,
+                        voiceOption = selectedOption,
+                        cuteWelcomeStyle = cuteWelcomeStyle,
+                        customStylePrompt = customStylePrompt,
+                        onStarted = {
+                            _audioStatusFlow.value = AudioStatusSnapshot(
+                                label = if (volumeZero) "Volume 0% — Turn up media" else "AI Live • ${selectedOption.voiceName}",
+                                isPlaying = !volumeZero,
+                                isLiveAi = true,
+                                isError = volumeZero
+                            )
+                            mainHandler.post { if (!isStale()) onStarted() }
+                        },
+                        onAudioLevel = { lvl -> mainHandler.post { if (!isStale()) onAudioLevel(lvl) } },
+                        isStale = ::isStale
+                    )
+                } else {
+                    false
+                }
                 if (isStale()) return@launch
                 if (livePlayed) {
                     finishOnce()
@@ -836,6 +885,33 @@ object VoicePreviewPlayer {
         onAudioLevel: (Float) -> Unit,
         isStale: () -> Boolean
     ): Boolean {
+        val pcmBytes = fetchGeminiRestTtsPcm(
+            apiKey = apiKey,
+            textToSpeak = textToSpeak,
+            voiceOption = voiceOption,
+            customStylePrompt = customStylePrompt,
+            isStale = isStale
+        ) ?: return false
+
+        if (!isStale()) {
+            saveCachedPcm(appCtx, cacheKey, pcmBytes)
+            return playCachedPcm24k(
+                pcmBytes = pcmBytes,
+                onStarted = onStarted,
+                onAudioLevel = onAudioLevel,
+                isStale = isStale
+            )
+        }
+        return false
+    }
+
+    private fun fetchGeminiRestTtsPcm(
+        apiKey: String,
+        textToSpeak: String,
+        voiceOption: ZoyaVoiceOption,
+        customStylePrompt: String?,
+        isStale: () -> Boolean
+    ): ByteArray? {
         val stylePrefix = customStylePrompt?.trim()?.takeIf { it.isNotEmpty() }
             ?: voiceOption.vocalStylePrompt
         val directedText = "Read this line aloud naturally with character voice ($stylePrefix): $textToSpeak"
@@ -865,7 +941,7 @@ object VoicePreviewPlayer {
 
         for (endpoint in endpoints) {
             for (modelId in models) {
-                if (isStale()) return false
+                if (isStale()) return null
                 val req = AudioPcmUtils.buildGeminiRestGenerateRequest(
                     endpointMode = endpoint,
                     modelId = modelId,
@@ -901,20 +977,10 @@ object VoicePreviewPlayer {
                     Log.w("VoicePreviewPlayer", "REST TTS exception ($endpoint/$modelId): ${err.message}")
                     null
                 }
-
-                if (pcmBytes != null && !isStale()) {
-                    saveCachedPcm(appCtx, cacheKey, pcmBytes)
-                    val played = playCachedPcm24k(
-                        pcmBytes = pcmBytes,
-                        onStarted = onStarted,
-                        onAudioLevel = onAudioLevel,
-                        isStale = isStale
-                    )
-                    if (played) return true
-                }
+                if (pcmBytes != null) return pcmBytes
             }
         }
-        return false
+        return null
     }
 
     private fun orderedPreviewCandidateIndices(apiKey: String): List<Int> {
@@ -937,7 +1003,7 @@ object VoicePreviewPlayer {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufSize = if (minBuf > 0) maxOf(minBuf * 2, 9600) else 9600
+        val bufSize = if (minBuf > 0) maxOf(minBuf, 4800) else 4800
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1151,8 +1217,9 @@ object VoicePreviewPlayer {
         val startedAt = System.currentTimeMillis()
         for (idx in orderedPreviewCandidateIndices(apiKey)) {
             if (isStale()) return false
-            if (System.currentTimeMillis() - startedAt >= 9_000L) {
-                Log.w("VoicePreviewPlayer", "Live audio deadline reached; falling back to device TTS")
+            if (System.currentTimeMillis() - startedAt >= 5_500L) {
+                Log.w("VoicePreviewPlayer", "Live audio deadline reached; failing over")
+                liveWsUnsupportedKey = apiKey
                 return false
             }
             val candidate = PREVIEW_CANDIDATES[idx]
@@ -1172,10 +1239,12 @@ object VoicePreviewPlayer {
             if (played) {
                 cachedPreviewKey = apiKey
                 cachedPreviewCandidateIdx = idx
+                liveWsUnsupportedKey = ""
                 return true
             }
         }
-        Log.w("VoicePreviewPlayer", "All Gemini Live voice candidates failed; falling back to device TTS")
+        liveWsUnsupportedKey = apiKey
+        Log.w("VoicePreviewPlayer", "All Gemini Live voice candidates failed; failing over")
         return false
     }
 
@@ -1254,8 +1323,8 @@ object VoicePreviewPlayer {
         var anyPlayed = false
         val recordedForCache = if (cacheKey.isNotBlank()) ByteArrayOutputStream() else null
         try {
-            // Fast first-chunk deadline so dead/slow candidates fail over immediately to next model or device TTS
-            val firstChunk = withTimeoutOrNull(4_500L) {
+            // Fast first-chunk deadline so dead/slow candidates fail over immediately to next model or REST/device TTS
+            val firstChunk = withTimeoutOrNull(2_800L) {
                 audioChannel.receiveCatching().getOrNull()
             } ?: run {
                 Log.w("VoicePreviewPlayer", "First audio chunk timeout (${candidate.versionPath}/${candidate.modelName})")

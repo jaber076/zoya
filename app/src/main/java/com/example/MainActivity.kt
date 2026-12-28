@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import com.example.ui.ZoyaAgentTeamScreen
 import com.example.ui.theme.MyApplicationTheme
 
+import android.content.Intent
+import com.example.agents.LivePlatformConnectors
+
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,6 +26,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         requestHighRefreshRateDisplay()
+        LivePlatformConnectors.ensureLoaded(this)
+        LivePlatformConnectors.handleOAuthRedirectUri(this, intent?.data)
 
         setContent {
             MyApplicationTheme(darkTheme = true) {
@@ -36,9 +41,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        LivePlatformConnectors.handleOAuthRedirectUri(this, intent.data)
+    }
+
     override fun onResume() {
         super.onResume()
         requestHighRefreshRateDisplay()
+        LivePlatformConnectors.refreshStatus(this)
     }
 
     private fun requestHighRefreshRateDisplay() {

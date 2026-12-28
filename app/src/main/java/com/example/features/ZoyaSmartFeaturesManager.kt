@@ -80,6 +80,9 @@ object ZoyaSmartFeaturesManager {
 
     private var batteryReceiver: BroadcastReceiver? = null
 
+    private val _recentNotificationsFlow = kotlinx.coroutines.flow.MutableStateFlow<List<CapturedAppNotification>>(emptyList())
+    val recentNotificationsFlow: kotlinx.coroutines.flow.StateFlow<List<CapturedAppNotification>> = _recentNotificationsFlow
+
     fun isVoiceNotificationReaderEnabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getBoolean(KEY_VOICE_NOTIF_READER, true)
@@ -91,6 +94,9 @@ object ZoyaSmartFeaturesManager {
             .putBoolean(KEY_VOICE_NOTIF_READER, enabled)
             .apply()
     }
+
+    fun getRecentCapturedNotifications(limit: Int = 10): List<CapturedAppNotification> =
+        recentNotifications.take(limit)
 
     fun onNotificationObserved(
         context: Context,
@@ -122,6 +128,8 @@ object ZoyaSmartFeaturesManager {
 
         val appLabel = when {
             pkgLower.contains("whatsapp") -> "WhatsApp"
+            pkgLower.contains("google.android.gm") || pkgLower.contains("gmail") -> "Gmail"
+            pkgLower.contains("youtube") -> "YouTube"
             pkgLower.contains("mms") || pkgLower.contains("messaging") || pkgLower.contains("sms") -> "SMS"
             pkgLower.contains("orca") || pkgLower.contains("facebook") || pkgLower.contains("mlite") -> "Messenger"
             pkgLower.contains("telegram") -> "Telegram"
@@ -185,11 +193,12 @@ object ZoyaSmartFeaturesManager {
             timestampMs = now
         )
         recentNotifications.add(0, entry)
-        while (recentNotifications.size > 15) {
+        while (recentNotifications.size > 20) {
             recentNotifications.removeAt(recentNotifications.size - 1)
         }
+        _recentNotificationsFlow.value = recentNotifications.toList()
 
-        // Background WhatsApp / Chat Auto-Reply (works even when screen is off or Zoya voice is sleeping)
+        // Background WhatsApp / Instagram / Messenger / Gmail / Chat Auto-Reply
         ZoyaAutoReplyManager.handleIncomingNotification(
             context = context,
             appLabel = appLabel,
@@ -201,7 +210,7 @@ object ZoyaSmartFeaturesManager {
         )
 
         // Auto voice announcement for important communication apps when Zoya is live and listening
-        val isPriorityCommApp = appLabel in setOf("WhatsApp", "SMS", "Messenger", "Telegram", "Phone Call")
+        val isPriorityCommApp = appLabel in setOf("WhatsApp", "Instagram", "Gmail", "SMS", "Messenger", "Telegram", "Phone Call")
         if (isPriorityCommApp && isVoiceNotificationReaderEnabled(context)) {
             val activeService = ZoyaForegroundService.activeService
             if (activeService != null && ZoyaForegroundService.currentState == ZoyaState.LISTENING) {

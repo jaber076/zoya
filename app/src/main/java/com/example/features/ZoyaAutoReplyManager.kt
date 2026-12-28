@@ -88,7 +88,7 @@ object ZoyaAutoReplyManager {
     private const val DEFAULT_BUSY_MESSAGE =
         "Ami ekhon ektu busy achi, kaj sesh kore apnake call ba message korchi."
 
-    val SUPPORTED_APPS = listOf("WhatsApp", "Messenger", "Telegram", "SMS")
+    val SUPPORTED_APPS = listOf("WhatsApp", "Instagram", "Messenger", "Gmail", "Telegram", "SMS")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }

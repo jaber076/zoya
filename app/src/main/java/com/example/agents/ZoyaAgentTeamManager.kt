@@ -65,9 +65,19 @@ data class ZoyaAgentProfile(
     @DrawableRes val avatarRes: Int,
     val accentHex: Long,
     val voiceName: String,
+    val devicePitch: Float,
+    val deviceRateFactor: Float,
     val voiceStylePrompt: String,
     val specialtyPrompt: String
-)
+) {
+    fun toDirectVoiceOption(): com.example.live.ZoyaVoiceOption =
+        VoicePreviewPlayer.resolveDirectVoiceOption(
+            voiceName = voiceName,
+            isMale = gender == AgentGender.MALE,
+            devicePitch = devicePitch,
+            deviceRateFactor = deviceRateFactor
+        )
+}
 
 object ZoyaAgentRoster {
     val SCOUT = ZoyaAgentProfile(
@@ -77,21 +87,25 @@ object ZoyaAgentRoster {
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_scout,
         accentHex = 0xFF38BDF8,
-        voiceName = "Fenrir",
+        voiceName = "Puck",
+        devicePitch = 1.01f,
+        deviceRateFactor = 1.08f,
         voiceStylePrompt = "You are Scout, a cheeky, fast-talking, hyper-energetic young male Instagram creator buddy. Deliver ONLY the exact requested sentence with upbeat grin and snappy comedic timing.",
-        specialtyPrompt = "You are Scout, the cheeky, energetic male Instagram & Trends agent. You spot viral reels, trending hooks, and reply to Instagram DMs/comments. You love playfully teasing Finn and Mimi!"
+        specialtyPrompt = "You are Scout, the cheeky, energetic male Instagram & Trends agent. You spot viral reels, trending hooks, read real Instagram comments/DM notifications, and playfully tease Finn and Mimi."
     )
 
     val FINN = ZoyaAgentProfile(
         id = "finn",
         name = "Finn",
-        role = "Facebook",
+        role = "Facebook & YT",
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_finn,
         accentHex = 0xFF34D399,
         voiceName = "Fenrir",
-        voiceStylePrompt = "You are Finn, a laid-back, deep-voiced, chill desi male buddy who runs Facebook scheduling. Deliver ONLY the exact requested sentence in a relaxed, warm, slightly amused tone.",
-        specialtyPrompt = "You are Finn, the funny, chill male Facebook & Schedule agent. You plan daily 2-3 posts across Instagram, Facebook & YouTube, track real queue progress, and love teasing everyone about deadlines!"
+        devicePitch = 0.85f,
+        deviceRateFactor = 0.98f,
+        voiceStylePrompt = "You are Finn, a laid-back, deep-voiced, chill desi male buddy who runs Facebook & YouTube scheduling. Deliver ONLY the exact requested sentence in a relaxed, warm, slightly amused tone.",
+        specialtyPrompt = "You are Finn, the funny, chill male Facebook & YouTube Schedule agent. You plan daily 2-3 posts, check live YouTube channel stats, publish to connected Facebook Pages, and keep everyone on deadline."
     )
 
     val MIMI = ZoyaAgentProfile(
@@ -102,8 +116,10 @@ object ZoyaAgentRoster {
         avatarRes = R.drawable.img_agent_mimi,
         accentHex = 0xFF2DD4BF,
         voiceName = "Leda",
+        devicePitch = 1.12f,
+        deviceRateFactor = 1.03f,
         voiceStylePrompt = "You are Mimi, a bubbly, playful, cheeky young female thumbnail designer. Deliver ONLY the exact requested sentence with smiling teasing energy and natural rhythm.",
-        specialtyPrompt = "You are Mimi, the witty, bubbly female Thumbnail Designer. You create bold PNG thumbnails and hand them directly to Kora the Video Editor, playfully arguing for credit over Kora's edits!"
+        specialtyPrompt = "You are Mimi, the witty, bubbly female Thumbnail Designer. You create bold PNG thumbnails and hand them directly to Kora the Video Editor, playfully claiming your thumbnails bring all the clicks."
     )
 
     val KORA = ZoyaAgentProfile(
@@ -114,20 +130,24 @@ object ZoyaAgentRoster {
         avatarRes = R.drawable.img_agent_kora,
         accentHex = 0xFFFB923C,
         voiceName = "Kore",
+        devicePitch = 1.00f,
+        deviceRateFactor = 1.06f,
         voiceStylePrompt = "You are Kora, a sharp, confident, witty, slightly sassy female video editor who loves roasting Mimi back. Deliver ONLY the exact requested sentence crisply and expressively.",
-        specialtyPrompt = "You are Kora, the sharp, playful female Video Editor & Script Director. You take Mimi's thumbnail PNG and Scout's hook, assemble shot-by-shot editing cues, cuts, voiceover script, and caption, then hand off to Finn!"
+        specialtyPrompt = "You are Kora, the sharp, playful female Video Editor & Script Director. You take Mimi's thumbnail PNG and Scout's hook, assemble shot-by-shot editing cues, cuts, voiceover script, and caption, then hand off to Finn."
     )
 
     val BABLU = ZoyaAgentProfile(
         id = "bablu",
         name = "Bablu",
-        role = "Brand Deals",
+        role = "Gmail & Deals",
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_bablu,
         accentHex = 0xFFA78BFA,
-        voiceName = "Fenrir",
-        voiceStylePrompt = "You are Bablu, an ultra-polite, humble, soft-spoken yet hilarious male newcomer handling brand deals. Deliver ONLY the exact requested sentence gently with respectful comedic charm.",
-        specialtyPrompt = "You are Bablu, the polite yet hilarious male Brand Deals & Sponsorship agent (the newest member hired to manage sponsor emails!). You draft crisp collaboration pitches, sponsor replies, and outreach emails for the creator."
+        voiceName = "Charon",
+        devicePitch = 0.92f,
+        deviceRateFactor = 0.95f,
+        voiceStylePrompt = "You are Bablu, an ultra-polite, humble, soft-spoken yet hilarious male newcomer handling brand deals and Gmail. Deliver ONLY the exact requested sentence gently with respectful comedic charm.",
+        specialtyPrompt = "You are Bablu, the polite yet hilarious male Brand Deals & Gmail agent. You check real Gmail inbox messages, send sponsor replies/emails when connected, and handle WhatsApp/Gmail business inquiries for the creator."
     )
 
     val all: List<ZoyaAgentProfile> = listOf(SCOUT, FINN, MIMI, KORA, BABLU)
@@ -272,6 +292,9 @@ object ZoyaAgentTeamManager {
     private val _babluConnected = MutableStateFlow(false)
     val babluConnected: StateFlow<Boolean> = _babluConnected.asStateFlow()
 
+    private val _lastReplyCompletedMs = MutableStateFlow(0L)
+    val lastReplyCompletedMs: StateFlow<Long> = _lastReplyCompletedMs.asStateFlow()
+
     private var banterSceneIndex: Int = 0
 
     fun dismissSharedPanel() {
@@ -407,6 +430,37 @@ object ZoyaAgentTeamManager {
         persistPosts(context, updated)
     }
 
+    fun publishPostLiveToFacebook(
+        context: Context,
+        post: DailyPostPackage,
+        onResult: (Result<String>) -> Unit
+    ) {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        scope.launch {
+            val res = LivePlatformConnectors.publishToFacebookPage(appCtx, post.fullShareText())
+            if (res.isSuccess) {
+                val updated = _dailyPosts.value.map { item ->
+                    if (item.id == post.id) item.copy(posted = true) else item
+                }
+                _dailyPosts.value = updated
+                persistPosts(appCtx, updated)
+                val info = res.getOrNull().orEmpty()
+                appendMessage(
+                    appCtx,
+                    AgentMeetingMessage(
+                        speakerId = ZoyaAgentRoster.FINN.id,
+                        speakerName = ZoyaAgentRoster.FINN.name,
+                        text = info
+                    )
+                )
+            }
+            withContext(Dispatchers.Main) {
+                onResult(res)
+            }
+        }
+    }
+
     fun clearSession(context: Context) {
         activeMeetingJob?.cancel()
         activeMeetingJob = null
@@ -461,48 +515,57 @@ object ZoyaAgentTeamManager {
     }
 
     /**
-     * Automatically triggers today's 2-3 post pipeline when the app opens on a new day
-     * (only if auto-daily is ON, API key is set, and today's batch hasn't run yet).
+     * Right on call entry: warms Live connections AND immediately starts the 5-agent 1-by-1
+     * voice intro (Scout -> Finn -> Mimi -> Kora -> Bablu). If daily auto-pilot is due, builds
+     * today's posts quietly onto the Daily Board right after the intros finish.
      */
     fun checkAndRunDailyPipelineIfDue(context: Context) {
         ensureLoaded(context)
+        LivePlatformConnectors.ensureLoaded(context)
         VoicePreviewPlayer.warmUpPreviewConnection(context)
-        // Open and keep the Live API WebSocket warm from call start for instant first reply
-        AgentLiveFastAudioEngine.prewarm(context, ZoyaAgentRoster.SCOUT.voiceName)
-        if (!_autoDailyEnabled.value) return
+        AgentLiveFastAudioEngine.prewarmRoster(context, ZoyaAgentRoster.all.map { it.voiceName })
+
         val today = todayDateKey()
         val hasTodayPosts = _dailyPosts.value.any { it.dateKey == today }
-        if (_lastAutoRunDate.value == today && hasTodayPosts) {
-            playTeamWelcomeRollCall(context)
-            return
-        }
         val apiKey = VoicePreviewPlayer.resolveApiKey(context)
-        if (apiKey.isEmpty()) {
-            playTeamWelcomeRollCall(context)
-            return
-        }
-        runDailyPipelineNow(context, isAutoLaunch = true)
+        val shouldBuildDailyAfterIntro = _autoDailyEnabled.value &&
+            apiKey.isNotEmpty() &&
+            !(_lastAutoRunDate.value == today && hasTodayPosts)
+
+        playTeamWelcomeRollCall(
+            context = context,
+            isLaunchIntro = true,
+            runQuietBatchAfter = shouldBuildDailyAfterIntro
+        )
     }
 
-    fun playTeamWelcomeRollCall(context: Context) {
+    fun playTeamWelcomeRollCall(
+        context: Context,
+        isLaunchIntro: Boolean = false,
+        runQuietBatchAfter: Boolean = false
+    ) {
         ensureLoaded(context)
         if (_isBusy.value || _userIsSpeaking.value || activeMeetingJob?.isActive == true) return
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
         val rawName = prefs.getString("user_name", "")?.trim().orEmpty()
         val lang = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
-        val namePart = if (rawName.isNotEmpty()) " $rawName" else ""
+        val nameCall = if (rawName.isNotEmpty()) " $rawName bhai" else " bhai"
         val todayCount = _dailyPosts.value.count { it.dateKey == todayDateKey() }
 
-        val scene = (banterSceneIndex++) % 3
+        val scene = if (isLaunchIntro) 0 else (banterSceneIndex++) % 3
         val welcomeTurns: List<Pair<ZoyaAgentProfile, String>> = when (lang) {
             ZoyaLanguage.BANGLA -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "জি ভাই! স্কাউট হাজির, ইনস্টাগ্রাম রিলস রেডি।",
-                    ZoyaAgentRoster.FINN to "সালাম ভাই! ফিন আছি, আজ $todayCount টা পোস্টের শিডিউল আছে!",
-                    ZoyaAgentRoster.MIMI to "গুড মর্নিং ভাই! আমি মিমি — থাম্বনেল রেডি!",
-                    ZoyaAgentRoster.KORA to "হ্যালো ভাই! আমি কোরা, ভিডিও এডিট নিয়ে তৈরি!",
-                    ZoyaAgentRoster.BABLU to "প্রণাম বড় ভাই! আমি বাবলু — আজই মিমি আমাকে হায়ার করেছে ব্র্যান্ড ডিলের জন্য!"
+                    ZoyaAgentRoster.SCOUT to "হ্যালো$nameCall! আমি স্কাউট, ইনস্টাগ্রাম আর ট্রেন্ডিং রিলস রিসার্চ করি।",
+                    ZoyaAgentRoster.FINN to if (todayCount > 0) {
+                        "সালাম ভাই! আমি ফিন, আজ $todayCount টা পোস্ট ফেসবুক আর ইউটিউবে সাজানো আছে।"
+                    } else {
+                        "সালাম ভাই! আমি ফিন, ফেসবুক আর ইউটিউব পোস্ট শিডিউল করি।"
+                    },
+                    ZoyaAgentRoster.MIMI to "হাই ভাই! আমি মিমি, ভাইরাল সব থাম্বনেল ডিজাইন করি!",
+                    ZoyaAgentRoster.KORA to "হ্যালো ভাই! আমি কোরা, ভিডিও এডিট আর স্ক্রিপ্ট রেডি করি।",
+                    ZoyaAgentRoster.BABLU to "প্রণাম বড় ভাই! আমি বাবলু — আজই মিমি আমাকে ব্র্যান্ড ডিলের জন্য এনেছে!"
                 )
                 1 -> listOf(
                     ZoyaAgentRoster.MIMI to "ভাই সত্যি বলো, সব ভিউ তো আমার থাম্বনেলেই আসে!",
@@ -521,11 +584,15 @@ object ZoyaAgentTeamManager {
             }
             ZoyaLanguage.HINDI -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "जी भाई! स्काउट हाज़िर, इंस्टाग्राम रेडी!",
-                    ZoyaAgentRoster.FINN to "राम राम भाई! मैं फिन हूँ, आज $todayCount पोस्ट लाइन में हैं!",
-                    ZoyaAgentRoster.MIMI to "गुड मॉर्निंग भाई! मिमी थंबनेल लेकर तैयार!",
-                    ZoyaAgentRoster.KORA to "हेलो भाई! कोरा आ गई वीडियो एडिटिंग के लिए!",
-                    ZoyaAgentRoster.BABLU to "प्रणाम बड़े भैया! हम बबलू हैं — आज ही मिमी ने ब्रांड डील्स के लिए हायर किया!"
+                    ZoyaAgentRoster.SCOUT to "जी भाई! मैं स्काउट हूँ, इंस्टाग्राम और वायरल रील्स देखता हूँ!",
+                    ZoyaAgentRoster.FINN to if (todayCount > 0) {
+                        "राम राम भाई! मैं फिन हूँ, आज $todayCount पोस्ट लाइन में हैं!"
+                    } else {
+                        "राम राम भाई! मैं फिन हूँ, फेसबुक और यूट्यूब पोस्ट शेड्यूल करता हूँ!"
+                    },
+                    ZoyaAgentRoster.MIMI to "गुड मॉर्निंग भाई! मैं मिमी हूँ, क्लिकेबल थंबनेल बनाती हूँ!",
+                    ZoyaAgentRoster.KORA to "हेलो भाई! मैं कोरा हूँ, वीडियो एडिटिंग और स्क्रिप्ट मेरा काम है!",
+                    ZoyaAgentRoster.BABLU to "प्रणाम बड़े भैया! हम बबलू हैं — आज ही मिमी ने ब्रांड डील्स के लिए रखा है!"
                 )
                 1 -> listOf(
                     ZoyaAgentRoster.MIMI to "भाई, थंबनेल तो मैंने बनाए हैं — व्यूज मेरे नाम!",
@@ -544,11 +611,15 @@ object ZoyaAgentTeamManager {
             }
             ZoyaLanguage.ENGLISH -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "Here boss! Scout ready on Instagram!",
-                    ZoyaAgentRoster.FINN to "Yo boss! Finn on Facebook — $todayCount posts queued!",
-                    ZoyaAgentRoster.MIMI to "Morning boss! Mimi bringing the bold thumbnails!",
-                    ZoyaAgentRoster.KORA to "Hey boss! Kora locked in for video edits!",
-                    ZoyaAgentRoster.BABLU to "Greetings boss! Bablu just joined to handle brand deals!"
+                    ZoyaAgentRoster.SCOUT to "Hey boss! I'm Scout — I research trending Instagram hooks!",
+                    ZoyaAgentRoster.FINN to if (todayCount > 0) {
+                        "Yo boss! I'm Finn — $todayCount posts are queued for Facebook and YouTube!"
+                    } else {
+                        "Yo boss! I'm Finn — I schedule your daily posts on Facebook and YouTube!"
+                    },
+                    ZoyaAgentRoster.MIMI to "Morning boss! I'm Mimi — I design your bold viral thumbnails!",
+                    ZoyaAgentRoster.KORA to "Hey boss! I'm Kora — I handle your scripts and video edits!",
+                    ZoyaAgentRoster.BABLU to "Greetings boss! I'm Bablu — Mimi just hired me for brand deals!"
                 )
                 1 -> listOf(
                     ZoyaAgentRoster.MIMI to "Let's be real boss, my thumbnails get all the clicks!",
@@ -567,10 +638,14 @@ object ZoyaAgentTeamManager {
             }
             ZoyaLanguage.BANGLISH -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.SCOUT to "Ji bhai! Scout hajir, Instagram ready!",
-                    ZoyaAgentRoster.FINN to "Salam bhai! Finn achi, aj $todayCount ta post queue-te!",
-                    ZoyaAgentRoster.MIMI to "Good morning bhai! Ami Mimi, thumbnail ready!",
-                    ZoyaAgentRoster.KORA to "Hello bhai! Ami Kora, video edit niye ready!",
+                    ZoyaAgentRoster.SCOUT to "Hello$nameCall! Ami Scout, Instagram ar viral reels research kori!",
+                    ZoyaAgentRoster.FINN to if (todayCount > 0) {
+                        "Salam bhai! Ami Finn, aj $todayCount ta post Facebook ar YouTube queue-te!"
+                    } else {
+                        "Salam bhai! Ami Finn, Facebook ar YouTube post schedule handle kori!"
+                    },
+                    ZoyaAgentRoster.MIMI to "Hi bhai! Ami Mimi, viral sob thumbnail design kori!",
+                    ZoyaAgentRoster.KORA to "Hello bhai! Ami Kora, video edit ar script amar kaaj!",
                     ZoyaAgentRoster.BABLU to "Salam boro bhai! Ami Bablu — ajkei Mimi hire korse brand deals-er jonno!"
                 )
                 1 -> listOf(
@@ -590,16 +665,33 @@ object ZoyaAgentTeamManager {
             }
         }
 
+        // Prefetch turns 2..5 immediately while turn 1 speaks so intros flow 1-by-1 without pauses!
+        if (_speakerEnabled.value) {
+            welcomeTurns.drop(1).forEach { (nextAgent, nextLine) ->
+                val cleanPrefetch = nextLine.trim().take(220)
+                VoicePreviewPlayer.prefetchGuideText(
+                    context = appCtx,
+                    cacheKey = "agent_v3_${nextAgent.id}_${cleanPrefetch.hashCode()}",
+                    spokenText = cleanPrefetch,
+                    voiceName = nextAgent.voiceName,
+                    bengaliText = cleanPrefetch,
+                    englishText = cleanPrefetch,
+                    customStylePrompt = nextAgent.voiceStylePrompt,
+                    voiceOverride = nextAgent.toDirectVoiceOption()
+                )
+            }
+        }
+
         _isBusy.value = true
         _babluConnected.value = false
         activeMeetingJob = scope.launch {
+            var completedAllIntros = false
             try {
-                delay(240L)
+                delay(60L)
                 for ((agent, line) in welcomeTurns) {
                     if (_userIsSpeaking.value) break
                     if (agent.id == ZoyaAgentRoster.BABLU.id) {
-                        // Dramatic entrance just like the video!
-                        delay(420L)
+                        delay(180L)
                         _babluConnected.value = true
                     }
                     setSpeakerAndListeners(agent.id)
@@ -612,8 +704,9 @@ object ZoyaAgentTeamManager {
                         )
                     )
                     speakLineAndWait(appCtx, agent, line)
-                    delay(120L)
+                    delay(40L)
                 }
+                completedAllIntros = !_userIsSpeaking.value
                 _babluConnected.value = true
                 _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.LISTENING }
                 _activeSpeakerId.value = null
@@ -623,7 +716,96 @@ object ZoyaAgentTeamManager {
                 _babluConnected.value = true
                 _isBusy.value = false
                 if (_activeSpeakerId.value != null) _activeSpeakerId.value = null
+                if (completedAllIntros && runQuietBatchAfter) {
+                    scope.launch { prepareDailyBatchQuietly(appCtx) }
+                }
             }
+        }
+    }
+
+    /**
+     * Generates today's 2-3 IG/FB/YT posts & PNG thumbnails quietly onto the Daily Board
+     * after the launch voice intros finish, without interrupting the user.
+     */
+    private suspend fun prepareDailyBatchQuietly(appCtx: Context) {
+        val today = todayDateKey()
+        if (_dailyPosts.value.any { it.dateKey == today } && _lastAutoRunDate.value == today) return
+        val apiKey = VoicePreviewPlayer.resolveApiKey(appCtx)
+        if (apiKey.isEmpty()) return
+
+        val lang = ZoyaLanguage.fromKey(
+            appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+                .getString("preferred_language", null)
+        )
+        val targetCount = _dailyTargetCount.value.coerceIn(2, 3)
+        val niche = _channelNiche.value
+        val slots = if (targetCount == 2) {
+            listOf("Morning • 10:30 AM", "Night • 8:30 PM")
+        } else {
+            listOf("Morning • 10:30 AM", "Afternoon • 3:30 PM", "Night • 8:30 PM")
+        }
+        val sysPrompt = buildString {
+            appendLine("Prepare TODAY's $targetCount short-form video posts for Instagram Reels, Facebook Reels, and YouTube Shorts. Niche: $niche.")
+            appendLine("Language rule: ${lang.promptInstruction}")
+            appendLine("Return ONLY valid raw JSON:")
+            appendLine(
+                """{"posts":[""" +
+                    slots.joinToString(",") { slot ->
+                        """{"slotLabel":"$slot","title":"short catchy post title","hook":"first 3-sec hook","thumbnailHeadline":"3-6 PUNCHY WORDS","thumbnailBadge":"HOT TAKE","script":"concise 35-45s voiceover script","editNotes":"cuts, zoom & music cues","caption":"social caption","hashtags":"#reels #shorts #viral"}"""
+                    } +
+                    """]}"""
+            )
+        }
+        val raw = callGemini(apiKey, sysPrompt, "Generate $targetCount posts for $today ($niche).", maxTokens = 1800) ?: return
+        val root = extractJsonObject(raw) ?: return
+        val postsArr = runCatching { root["posts"]?.jsonArray }.getOrNull() ?: return
+        if (postsArr.isEmpty()) return
+
+        val builtPosts = mutableListOf<DailyPostPackage>()
+        postsArr.take(targetCount).forEachIndexed { idx, el ->
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: return@forEachIndexed
+            val postId = UUID.randomUUID().toString()
+            val slot = obj.optStringOrNull("slotLabel") ?: slots.getOrElse(idx) { "Slot ${idx + 1}" }
+            val title = obj.optStringOrNull("title") ?: "Daily Short #${idx + 1}"
+            val hook = obj.optStringOrNull("hook") ?: "Stop scrolling!"
+            val thumbHeadline = obj.optStringOrNull("thumbnailHeadline") ?: title.take(36)
+            val thumbBadge = obj.optStringOrNull("thumbnailBadge") ?: "VIRAL PICK"
+            val script = obj.optStringOrNull("script") ?: hook
+            val editNotes = obj.optStringOrNull("editNotes") ?: "Fast zoom cuts, bold subtitles, sync beat drop."
+            val caption = obj.optStringOrNull("caption") ?: title
+            val hashtags = obj.optStringOrNull("hashtags") ?: "#reels #shorts #instagram #youtube #facebook"
+            val pngPath = AgentThumbnailGenerator.generateThumbnailPng(
+                context = appCtx,
+                postId = postId,
+                headline = thumbHeadline,
+                badgeText = thumbBadge,
+                slotLabel = slot,
+                paletteSeed = idx + today.hashCode()
+            )
+            builtPosts.add(
+                DailyPostPackage(
+                    id = postId,
+                    dateKey = today,
+                    slotLabel = slot,
+                    title = title,
+                    platforms = listOf("Instagram", "Facebook", "YouTube"),
+                    hook = hook,
+                    thumbnailHeadline = thumbHeadline,
+                    thumbnailBadge = thumbBadge,
+                    thumbnailPath = pngPath,
+                    script = script,
+                    editNotes = editNotes,
+                    caption = caption,
+                    hashtags = hashtags,
+                    handoffChain = "Scout → Mimi → Kora → Finn"
+                )
+            )
+        }
+        if (builtPosts.isNotEmpty()) {
+            prependPosts(appCtx, builtPosts)
+            _lastAutoRunDate.value = today
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_LAST_AUTO_RUN_DATE, today).apply()
         }
     }
 
@@ -906,6 +1088,43 @@ object ZoyaAgentTeamManager {
         }
     }
 
+    /**
+     * Strictly detects when the user addresses a teammate by name (English, Banglish, Bangla,
+     * Hindi, or common STT spellings) so ONLY that named agent thinks and speaks.
+     */
+    fun detectAddressedAgent(promptText: String): ZoyaAgentProfile? {
+        val raw = promptText.trim()
+        if (raw.isEmpty()) return null
+        val lower = raw.lowercase(Locale.ROOT)
+
+        val aliases: List<Pair<ZoyaAgentProfile, List<String>>> = listOf(
+            ZoyaAgentRoster.SCOUT to listOf("scout", "skout", "scott", "skot", "স্কাউট", "স্কট", "स्काउट"),
+            ZoyaAgentRoster.FINN to listOf("finn", "phin", "fin", "ফিন", "फिन"),
+            ZoyaAgentRoster.MIMI to listOf("mimi", "mimy", "meemee", "মিমি", "মীমী", "মিমী", "मिमी"),
+            ZoyaAgentRoster.KORA to listOf("kora", "cora", "koura", "কোরা", "कोरा"),
+            ZoyaAgentRoster.BABLU to listOf("bablu", "babloo", "babulu", "babla", "বাবলু", "ববলু", "बबलू")
+        )
+
+        var bestIndex = Int.MAX_VALUE
+        var bestAgent: ZoyaAgentProfile? = null
+        for ((agent, names) in aliases) {
+            for (token in names) {
+                val isLatin = token.all { it in 'a'..'z' }
+                val pattern = if (isLatin) {
+                    Regex("(?<![a-z0-9])${Regex.escape(token)}(?:['’]s|-er|-ke|-re|-da|-vai|-bhai)?(?![a-z0-9])")
+                } else {
+                    Regex("(?<![\\u0980-\\u09FF\\u0900-\\u097F])${Regex.escape(token)}(?:র|ের|কে|দা|ভাই)?(?![\\u0980-\\u09FF\\u0900-\\u097F])")
+                }
+                val match = pattern.find(lower)
+                if (match != null && match.range.first < bestIndex) {
+                    bestIndex = match.range.first
+                    bestAgent = agent
+                }
+            }
+        }
+        return bestAgent
+    }
+
     fun sendMeetingCommand(
         context: Context,
         promptText: String,
@@ -913,6 +1132,7 @@ object ZoyaAgentTeamManager {
         onMissingKey: () -> Unit = {}
     ) {
         ensureLoaded(context)
+        LivePlatformConnectors.ensureLoaded(context)
         val cleanPrompt = promptText.trim()
         if (cleanPrompt.isEmpty()) return
 
@@ -925,8 +1145,10 @@ object ZoyaAgentTeamManager {
                 .getString("preferred_language", null)
         )
 
+        // Explicit spoken/typed name ALWAYS wins so ONLY that named teammate speaks!
+        val explicitlyNamedAgent = detectAddressedAgent(cleanPrompt)
         val lower = cleanPrompt.lowercase(Locale.ROOT)
-        if (targetAgentId == null) {
+        if (explicitlyNamedAgent == null && targetAgentId == null) {
             when {
                 lower.contains("daily") || lower.contains("batch") || lower.contains("3 post") || lower.contains("2 post") || lower.contains("ডেইলি") -> {
                     runDailyPipelineNow(context, isAutoLaunch = false, onMissingKey = onMissingKey)
@@ -946,28 +1168,31 @@ object ZoyaAgentTeamManager {
             return
         }
 
-        val inferredAgentId = targetAgentId ?: when {
-            lower.contains("brand") || lower.contains("sponsor") || lower.contains("deal") || lower.contains("email") || lower.contains("স্পনসর") || lower.contains("ব্র্যান্ড") -> ZoyaAgentRoster.BABLU.id
-            lower.contains("thumbnail") || lower.contains("থাম্বনেল") -> ZoyaAgentRoster.MIMI.id
-            lower.contains("edit") || lower.contains("script") || lower.contains("এডিট") || lower.contains("স্ক্রিপ্ট") -> ZoyaAgentRoster.KORA.id
-            else -> null
-        }
+        val resolvedAgent = explicitlyNamedAgent
+            ?: ZoyaAgentRoster.byId(targetAgentId)
+            ?: when {
+                lower.contains("gmail") || lower.contains("brand") || lower.contains("sponsor") || lower.contains("deal") || lower.contains("email") || lower.contains("whatsapp") || lower.contains("messenger") || lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("notification") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("স্পনসর") || lower.contains("ব্র্যান্ড") || lower.contains("জিমেইল") || lower.contains("অটো রিপ্লাই") -> ZoyaAgentRoster.BABLU
+                lower.contains("thumbnail") || lower.contains("থাম্বনেল") -> ZoyaAgentRoster.MIMI
+                lower.contains("edit") || lower.contains("script") || lower.contains("এডিট") || lower.contains("স্ক্রিপ্ট") -> ZoyaAgentRoster.KORA
+                lower.contains("instagram") || lower.contains("insta") || lower.contains("ইনস্টাগ্রাম") -> ZoyaAgentRoster.SCOUT
+                lower.contains("facebook") || lower.contains("youtube") || lower.contains("ফেসবুক") || lower.contains("ইউটিউব") -> ZoyaAgentRoster.FINN
+                else -> null
+            }
 
         appendMessage(appCtx, AgentMeetingMessage(speakerId = "user", speakerName = "You", text = cleanPrompt))
 
         _isBusy.value = true
-        val targetAgent = ZoyaAgentRoster.byId(inferredAgentId)
         _agentStatuses.value = ZoyaAgentRoster.all.associate { agent ->
-            val shouldWork = targetAgent == null || targetAgent.id == agent.id
+            val shouldWork = resolvedAgent == null || resolvedAgent.id == agent.id
             agent.id to if (shouldWork) AgentWorkStatus.THINKING else AgentWorkStatus.LISTENING
         }
-        _activeSpeakerId.value = targetAgent?.id ?: "manager"
+        _activeSpeakerId.value = resolvedAgent?.id ?: "manager"
 
         activeMeetingJob?.cancel()
         activeMeetingJob = scope.launch {
             try {
-                if (targetAgent != null) {
-                    handleSingleAgentTask(appCtx, apiKey, lang, targetAgent, cleanPrompt)
+                if (resolvedAgent != null) {
+                    handleSingleAgentTask(appCtx, apiKey, lang, resolvedAgent, cleanPrompt)
                 } else {
                     handleManagerDelegation(appCtx, apiKey, lang, cleanPrompt)
                 }
@@ -990,6 +1215,109 @@ object ZoyaAgentTeamManager {
         }
     }
 
+    private suspend fun gatherLivePlatformContext(
+        appCtx: Context,
+        agent: ZoyaAgentProfile,
+        userPrompt: String
+    ): String {
+        val lower = userPrompt.lowercase(Locale.ROOT)
+        val notes = mutableListOf<String>()
+        LivePlatformConnectors.refreshStatus(appCtx)
+        val connState = LivePlatformConnectors.state.value
+
+        // 1) Auto-reply toggle commands for WhatsApp/IG/Messenger/Gmail notifications
+        if ((lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("অটো রিপ্লাই")) &&
+            (lower.contains("on") || lower.contains("enable") || lower.contains("start") || lower.contains("চালু"))
+        ) {
+            val res = LivePlatformConnectors.enableAllSocialAutoReply(appCtx, true)
+            notes.add("AUTO-REPLY ACTION EXECUTED: $res. Notification permission granted=${connState.notificationAccessGranted}.")
+        } else if ((lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("অটো রিপ্লাই")) &&
+            (lower.contains("off") || lower.contains("stop") || lower.contains("disable") || lower.contains("বন্ধ"))
+        ) {
+            val res = LivePlatformConnectors.enableAllSocialAutoReply(appCtx, false)
+            notes.add("AUTO-REPLY ACTION EXECUTED: $res")
+        }
+
+        // 2) Live Notification Inbox read (WhatsApp, Instagram, Messenger, Gmail notifications)
+        if (lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("message") || lower.contains("notification") || lower.contains("inbox") || lower.contains("dm")) {
+            val filter = when {
+                lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") -> "WhatsApp"
+                lower.contains("instagram") || lower.contains("insta") -> "Instagram"
+                lower.contains("messenger") -> "Messenger"
+                else -> null
+            }
+            notes.add(LivePlatformConnectors.getLiveNotificationInboxReport(appCtx, filter))
+        }
+
+        // 3) Real Gmail API (Bablu)
+        if (agent.id == "bablu" || lower.contains("gmail") || lower.contains("email") || lower.contains("mail") || lower.contains("sponsor")) {
+            val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+            val matchedEmail = emailRegex.find(userPrompt)?.value
+            if (matchedEmail != null && (lower.contains("send") || lower.contains("pathao") || lower.contains("পাঠাও"))) {
+                val res = LivePlatformConnectors.sendGmailEmail(
+                    context = appCtx,
+                    toEmail = matchedEmail,
+                    subject = "Creator Collaboration — ${_channelNiche.value}",
+                    bodyText = "Hi,\n\nI'd love to discuss a brand collaboration for our channel.\n\nBest regards,\nZoya Studio"
+                )
+                notes.add(res.getOrElse { "REAL GMAIL SEND ERROR: ${it.message}" })
+            } else if (connState.gmailReady) {
+                val inboxRes = LivePlatformConnectors.fetchRecentGmailMessages(appCtx, maxResults = 4)
+                notes.add(inboxRes.getOrElse { "REAL GMAIL ERROR: ${it.message}" })
+            } else {
+                val notifReport = LivePlatformConnectors.getLiveNotificationInboxReport(appCtx, "Gmail")
+                notes.add("Gmail OAuth API status: NOT CONNECTED yet (connect in Live Apps button). Device Gmail notifications: $notifReport")
+            }
+        }
+
+        // 4) Real YouTube Data API (Finn or YouTube queries)
+        if (lower.contains("youtube") || lower.contains("yt") || lower.contains("subscriber") || lower.contains("channel") || lower.contains("ইউটিউব")) {
+            if (connState.youtubeReady) {
+                val ytRes = LivePlatformConnectors.fetchYouTubeLiveSnapshot(appCtx)
+                notes.add(ytRes.getOrElse { "REAL YOUTUBE ERROR: ${it.message}" })
+            } else {
+                notes.add("YouTube OAuth API status: NOT CONNECTED yet (connect Google OAuth in Live Apps to read real subscribers & comments).")
+            }
+        }
+
+        // 5) Real Facebook Page Graph API (Finn or Facebook queries)
+        if (lower.contains("facebook") || lower.contains("fb") || lower.contains("ফেসবুক")) {
+            if (lower.contains("publish") || lower.contains("post") || lower.contains("পোস্ট")) {
+                if (connState.fbConnected) {
+                    val todayPost = _dailyPosts.value.firstOrNull { !it.posted }
+                    val bodyText = todayPost?.fullShareText() ?: userPrompt
+                    val pubRes = LivePlatformConnectors.publishToFacebookPage(appCtx, bodyText)
+                    if (pubRes.isSuccess && todayPost != null) {
+                        togglePostPosted(appCtx, todayPost.id)
+                    }
+                    notes.add(pubRes.getOrElse { "REAL FACEBOOK PUBLISH ERROR: ${it.message}" })
+                } else {
+                    notes.add("Facebook Page Graph API: NOT CONNECTED yet (enter Meta Page Token in Live Apps, or use 1-tap Share Post on the Daily Board).")
+                }
+            } else {
+                notes.add(
+                    if (connState.fbConnected) {
+                        "Facebook Page CONNECTED LIVE: ${connState.fbPageName} (ID: ${connState.fbPageId}). Ready for live posting."
+                    } else {
+                        "Facebook Page Graph API: NOT CONNECTED yet (connect Page Token in Live Apps)."
+                    }
+                )
+            }
+        }
+
+        // 6) Real Instagram Graph API (Scout or Instagram queries)
+        if (lower.contains("instagram") || lower.contains("insta") || lower.contains("ig") || lower.contains("ইনস্টাগ্রাম")) {
+            if (connState.igConnected) {
+                val igRes = LivePlatformConnectors.fetchInstagramRecentActivity(appCtx)
+                notes.add(igRes.getOrElse { "REAL INSTAGRAM ERROR: ${it.message}" })
+            } else {
+                notes.add("Instagram Business Graph API: NOT CONNECTED yet (connect Meta Token in Live Apps for live IG comments/stats, or enable Notification Access for DM auto-reply).")
+            }
+        }
+
+        return notes.joinToString("\n").take(1400)
+    }
+
     private suspend fun handleSingleAgentTask(
         appCtx: Context,
         apiKey: String,
@@ -997,11 +1325,19 @@ object ZoyaAgentTeamManager {
         agent: ZoyaAgentProfile,
         userPrompt: String
     ) {
+        val liveContext = gatherLivePlatformContext(appCtx, agent, userPrompt)
+        val recentHistory = _messages.value.takeLast(6).map { it.speakerName to it.text }
+
         // Fast path: stream audio directly from pre-warmed Gemini Live API (zero text -> TTS delay!)
         val directMsgId = UUID.randomUUID().toString()
         val liveInstruction = buildString {
+            append("You are ${agent.name} (${agent.role}). The user addressed ONLY YOU by name. ")
             append(agent.specialtyPrompt)
-            append(" Answer the user directly in 1-2 crisp, funny, natural spoken sentences right away. ")
+            append(" Answer ONLY as ${agent.name} directly in 1-2 crisp, funny, expressive natural sentences right away. ")
+            append("Never pretend to be another teammate. Never invent fake numbers, fake sent emails, or fake posts — report the real Live Connection data below honestly. ")
+            if (liveContext.isNotBlank()) {
+                append("\nREAL LIVE APP DATA:\n$liveContext\n")
+            }
             append("Language rule: ${lang.promptInstruction}")
         }
         val liveTurn = AgentLiveFastAudioEngine.streamReplyDirectly(
@@ -1011,6 +1347,7 @@ object ZoyaAgentTeamManager {
             lang = lang,
             systemInstruction = liveInstruction,
             userPrompt = userPrompt,
+            recentContext = recentHistory,
             speakAudio = _speakerEnabled.value,
             onStarted = {
                 if (!_userIsSpeaking.value) setSpeakerAndListeners(agent.id)
@@ -1023,23 +1360,23 @@ object ZoyaAgentTeamManager {
         )
         if (_userIsSpeaking.value) return
         if (liveTurn != null && (liveTurn.playedAudio || liveTurn.transcript.isNotBlank())) {
-            val spokenText = liveTurn.transcript.ifBlank { "Done bhai — live reply complete!" }
+            val spokenText = liveTurn.transcript.ifBlank { "Done bhai — ${agent.name} replied live!" }
             upsertStreamingMessage(appCtx, directMsgId, agent, spokenText)
             prependTasks(
                 appCtx,
                 listOf(
                     AgentTaskItem(
                         agentId = agent.id,
-                        title = "${agent.role} Live Reply",
+                        title = "${agent.name} • ${agent.role}",
                         platform = when (agent.id) {
                             "scout" -> "Instagram"
-                            "finn" -> "Facebook"
+                            "finn" -> "Facebook • YouTube"
                             "mimi" -> "Thumbnails"
                             "kora" -> "Video Editor"
-                            "bablu" -> "Brand Deals"
+                            "bablu" -> "Gmail • Brand Deals"
                             else -> "IG • FB • YT"
                         },
-                        output = spokenText
+                        output = if (liveContext.isNotBlank()) "$spokenText\n\n$liveContext" else spokenText
                     )
                 )
             )
@@ -1048,13 +1385,18 @@ object ZoyaAgentTeamManager {
                 other.id to if (other.id == agent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
             }
             _activeSpeakerId.value = null
+            _lastReplyCompletedMs.value = System.currentTimeMillis()
             return
         }
 
         // Fallback path only if direct Live API WebSocket is unreachable
         val sysPrompt = buildString {
             appendLine(agent.specialtyPrompt)
-            appendLine("Be funny, warm, and natural — answer the user directly first!")
+            appendLine("Be funny, warm, and natural — answer the user directly first! Never invent fake metrics or fake sent emails.")
+            if (liveContext.isNotBlank()) {
+                appendLine("REAL LIVE APP DATA:")
+                appendLine(liveContext)
+            }
             appendLine("Language rule: ${lang.promptInstruction}")
             appendLine("Return ONLY valid raw JSON (no markdown fences):")
             appendLine("""{"title":"short task title","platform":"Instagram / Facebook / YouTube","thumbnailHeadline":"optional 3-5 bold words if thumbnail needed","summary":"1-2 playful natural spoken sentences for the voice meeting","output":"full actionable deliverable"}""")
@@ -1142,6 +1484,7 @@ object ZoyaAgentTeamManager {
             other.id to if (other.id == agent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
         }
         _activeSpeakerId.value = null
+        if (!_userIsSpeaking.value) _lastReplyCompletedMs.value = System.currentTimeMillis()
     }
 
     private suspend fun handleManagerDelegation(
@@ -1192,6 +1535,7 @@ object ZoyaAgentTeamManager {
             )
             _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.DONE }
             _activeSpeakerId.value = null
+            _lastReplyCompletedMs.value = System.currentTimeMillis()
             return
         }
 
@@ -1328,6 +1672,7 @@ object ZoyaAgentTeamManager {
         }
 
         _activeSpeakerId.value = null
+        if (!_userIsSpeaking.value) _lastReplyCompletedMs.value = System.currentTimeMillis()
     }
 
     private suspend fun callGemini(
@@ -1583,12 +1928,13 @@ object ZoyaAgentTeamManager {
                 cont.invokeOnCancellation { VoicePreviewPlayer.stopPreview() }
                 VoicePreviewPlayer.speakGuideText(
                     context = appCtx,
-                    cacheKey = "agent_v2_${agent.id}_${clean.hashCode()}",
+                    cacheKey = "agent_v3_${agent.id}_${clean.hashCode()}",
                     spokenText = clean,
                     voiceName = agent.voiceName,
                     bengaliText = clean,
                     englishText = clean,
                     customStylePrompt = agent.voiceStylePrompt,
+                    voiceOverride = agent.toDirectVoiceOption(),
                     onStarted = {
                         if (!_userIsSpeaking.value) _activeSpeakerId.value = agent.id
                     },

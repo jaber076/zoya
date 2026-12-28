@@ -10,6 +10,10 @@ import com.example.live.AudioPcmUtils
 import com.example.live.LiveEndpointCandidate
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -43,8 +47,8 @@ import okio.ByteString
  *
  * 1) Streams AI replies directly as 24kHz PCM16 audio (no text -> TTS double roundtrip).
  * 2) Disables/minimizes reasoning latency (`thinkingBudget = 0` on supported Live models).
- * 3) Pre-warms and keeps a ready `BidiGenerateContent` WebSocket open from call start.
- * 4) Starts `AudioTrack.play()` + `write()` on the very first arriving audio chunk.
+ * 3) Pre-warms and keeps per-voice `BidiGenerateContent` WebSockets open across all 5 agents.
+ * 4) Starts `AudioTrack.play()` + `write()` on the very first arriving audio chunk with AudioFocus.
  */
 object AgentLiveFastAudioEngine {
     private const val TAG = "AgentLiveFastAudio"
@@ -95,14 +99,21 @@ object AgentLiveFastAudioEngine {
 
     private val lock = Any()
 
-    @Volatile
-    private var warmSession: WarmSession? = null
+    // Multi-voice pre-warmed socket pool keyed by voiceName.lowercase()
+    private val warmSessionPool = ConcurrentHashMap<String, WarmSession>()
+    private val prewarmInFlightVoices = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var activeSession: WarmSession? = null
 
     @Volatile
     private var activeTrack: AudioTrack? = null
+
+    @Volatile
+    private var activeFocusRequest: AudioFocusRequest? = null
+
+    @Volatile
+    private var activeFocusContext: Context? = null
 
     private val turnEpoch = AtomicLong(0L)
 
@@ -113,11 +124,47 @@ object AgentLiveFastAudioEngine {
     private var cachedKeyHash: Int = 0
 
     @Volatile
-    private var prewarmInFlight: Boolean = false
-
-    @Volatile
     var lastError: String? = null
         private set
+
+    private fun requestTransientAudioFocus(appCtx: Context) {
+        runCatching {
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            activeFocusContext = appCtx
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (activeFocusRequest != null) return
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                am.requestAudioFocus(req)
+                activeFocusRequest = req
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        }
+    }
+
+    private fun abandonTransientAudioFocus() {
+        runCatching {
+            val ctx = activeFocusContext ?: return
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                activeFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+            activeFocusContext = null
+        }
+    }
 
     private fun loadCachedCandidate(appCtx: Context, apiKey: String) {
         val hash = apiKey.hashCode()
@@ -159,9 +206,29 @@ object AgentLiveFastAudioEngine {
     }
 
     /**
-     * Opens and completes a Gemini Live handshake right when the call screen starts so the
-     * user's first question gets instant audio with zero connection delay.
+     * Pre-warms warm ready Live sockets sequentially across all distinct agent voices so calling ANY
+     * agent by name (Scout, Finn, Mimi, Kora, or Bablu) connects with zero handshake lag.
      */
+    fun prewarmRoster(
+        context: Context,
+        voiceNames: List<String>,
+        lang: ZoyaLanguage? = null
+    ) {
+        val appCtx = context.applicationContext
+        val apiKey = VoicePreviewPlayer.resolveApiKey(appCtx)
+        if (apiKey.isEmpty()) return
+        val resolvedLang = lang ?: ZoyaLanguage.fromKey(
+            appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+                .getString("preferred_language", null)
+        )
+        val uniqueVoices = voiceNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        engineScope.launch {
+            for (vName in uniqueVoices) {
+                prewarmSingleVoiceSuspend(appCtx, apiKey, vName, resolvedLang)
+            }
+        }
+    }
+
     fun prewarm(
         context: Context,
         voiceName: String = ZoyaAgentRoster.SCOUT.voiceName,
@@ -174,38 +241,42 @@ object AgentLiveFastAudioEngine {
             appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
                 .getString("preferred_language", null)
         )
-        val existing = warmSession
+        engineScope.launch {
+            prewarmSingleVoiceSuspend(appCtx, apiKey, voiceName, resolvedLang)
+        }
+    }
+
+    private suspend fun prewarmSingleVoiceSuspend(
+        appCtx: Context,
+        apiKey: String,
+        voiceName: String,
+        resolvedLang: ZoyaLanguage
+    ) {
+        val key = voiceName.lowercase()
+        val existing = warmSessionPool[key]
         if (existing != null &&
             existing.openForUse.get() &&
-            existing.voiceName.equals(voiceName, ignoreCase = true) &&
+            existing.readyOk.get() &&
             existing.langKey == resolvedLang.key &&
             existing.apiKeyHash == apiKey.hashCode()
         ) {
             return
         }
-        if (prewarmInFlight) return
-        prewarmInFlight = true
-        engineScope.launch {
-            try {
-                val created = openReadySession(appCtx, apiKey, voiceName, resolvedLang)
-                if (created != null) {
-                    val stale = synchronized(lock) {
-                        val prev = warmSession
-                        warmSession = created
-                        prev
-                    }
-                    stale?.let { runCatching { it.ws.close(1000, "Replaced") } }
-                    Log.d(TAG, "Warm Live session ready (voice=$voiceName, candidate=${created.candidateIdx})")
+        if (!prewarmInFlightVoices.add(key)) return
+        try {
+            val created = openReadySession(appCtx, apiKey, voiceName, resolvedLang)
+            if (created != null) {
+                val prev = warmSessionPool.put(key, created)
+                if (prev != null && prev !== created) {
+                    runCatching { prev.ws.close(1000, "Replaced") }
                 }
-            } finally {
-                prewarmInFlight = false
+                Log.d(TAG, "Warm Live session ready (voice=$voiceName, candidate=${created.candidateIdx})")
             }
+        } finally {
+            prewarmInFlightVoices.remove(key)
         }
     }
 
-    /**
-     * Immediately halts any currently playing direct-Live audio turn (barge-in / user speaking).
-     */
     fun interruptPlayback() {
         turnEpoch.incrementAndGet()
         val oldActive = synchronized(lock) {
@@ -225,22 +296,17 @@ object AgentLiveFastAudioEngine {
             runCatching { t.release() }
             if (activeTrack === t) activeTrack = null
         }
+        abandonTransientAudioFocus()
         VoicePreviewPlayer.publishExternalAudioLevel(0f)
     }
 
-    /**
-     * Closes both active playback and the pre-warmed socket when leaving the meeting screen.
-     */
     fun closeAll() {
         interruptPlayback()
-        val oldWarm = synchronized(lock) {
-            val s = warmSession
-            warmSession = null
-            s
-        }
-        oldWarm?.let {
-            runCatching { it.ws.close(1000, "Screen closed") }
-            runCatching { it.ws.cancel() }
+        val pooled = warmSessionPool.values.toList()
+        warmSessionPool.clear()
+        pooled.forEach { s ->
+            runCatching { s.ws.close(1000, "Screen closed") }
+            runCatching { s.ws.cancel() }
         }
     }
 
@@ -249,13 +315,6 @@ object AgentLiveFastAudioEngine {
         val transcript: String
     )
 
-    /**
-     * Streams a direct spoken answer from Gemini Live API (`responseModalities: ["AUDIO"]`),
-     * playing the very first arriving PCM chunk immediately through `AudioTrack` and emitting
-     * live `outputTranscription` text while speaking.
-     *
-     * Automatically re-warms a fresh Live socket in the background after the turn finishes.
-     */
     suspend fun streamReplyDirectly(
         context: Context,
         apiKey: String,
@@ -263,6 +322,7 @@ object AgentLiveFastAudioEngine {
         lang: ZoyaLanguage,
         systemInstruction: String,
         userPrompt: String,
+        recentContext: List<Pair<String, String>> = emptyList(),
         speakAudio: Boolean,
         onStarted: () -> Unit,
         onTranscriptUpdate: (String) -> Unit
@@ -275,37 +335,39 @@ object AgentLiveFastAudioEngine {
         fun isCancelled(): Boolean = turnEpoch.get() != myEpoch
 
         if (speakAudio) {
+            requestTransientAudioFocus(appCtx)
             VoicePreviewPlayer.publishExternalAudioStatus(
-                label = if (volumeZero) "Volume 0% — Turn up media" else "Live AI connecting...",
+                label = if (volumeZero) "Volume 0% — Turn up media" else "${agent.name} Live...",
                 isPlaying = false,
                 isLiveAi = true,
                 isError = volumeZero
             )
         }
 
-        // Reuse the pre-warmed open socket immediately if voice/key/language match!
-        val reused: WarmSession? = synchronized(lock) {
-            val candidate = warmSession
-            if (candidate != null &&
-                candidate.openForUse.get() &&
-                candidate.readyOk.get() &&
-                candidate.voiceName.equals(agent.voiceName, ignoreCase = true) &&
-                candidate.langKey == lang.key &&
-                candidate.apiKeyHash == apiKey.hashCode()
-            ) {
-                warmSession = null
-                candidate.openForUse.set(false)
-                candidate
-            } else {
-                null
-            }
+        val voiceKey = agent.voiceName.lowercase()
+        val candidate = warmSessionPool.remove(voiceKey)
+        val reused: WarmSession? = if (
+            candidate != null &&
+            candidate.openForUse.compareAndSet(true, false) &&
+            candidate.readyOk.get() &&
+            candidate.langKey == lang.key &&
+            candidate.apiKeyHash == apiKey.hashCode()
+        ) {
+            candidate
+        } else {
+            candidate?.let { runCatching { it.ws.close(1000, "Stale") } }
+            null
         }
 
         val session = reused ?: openReadySession(appCtx, apiKey, agent.voiceName, lang)
-            ?: return@withContext null
+            ?: run {
+                abandonTransientAudioFocus()
+                return@withContext null
+            }
 
         if (isCancelled()) {
             runCatching { session.ws.close(1000, "Cancelled") }
+            abandonTransientAudioFocus()
             return@withContext null
         }
 
@@ -345,10 +407,15 @@ object AgentLiveFastAudioEngine {
             }
         }
 
-        // Send concise role directive + user question directly over the open WebSocket (0ms handshake!)
         val turnText = buildString {
-            append(systemInstruction)
-            append("\nUser says: ")
+            appendLine(systemInstruction)
+            if (recentContext.isNotEmpty()) {
+                appendLine("Recent meeting context:")
+                recentContext.takeLast(5).forEach { (spk, txt) ->
+                    appendLine("- $spk: ${txt.take(120)}")
+                }
+            }
+            append("User now says: ")
             append(userPrompt)
         }
         val clientPayload = buildJsonObject {
@@ -369,6 +436,7 @@ object AgentLiveFastAudioEngine {
         if (!sent) {
             lastError = "Live send failed"
             cleanupSession(session, drain = false, track = null)
+            abandonTransientAudioFocus()
             return@withContext null
         }
 
@@ -376,7 +444,6 @@ object AgentLiveFastAudioEngine {
         var playedAny = false
         try {
             if (!speakAudio) {
-                // Speaker muted by user: just wait for transcript stream
                 withTimeoutOrNull(14_000L) {
                     for (@Suppress("UNUSED_VARIABLE") ignored in audioChannel) {
                         if (isCancelled()) break
@@ -390,7 +457,6 @@ object AgentLiveFastAudioEngine {
                 }
             }
 
-            // Wait quickly for the very first audio chunk and play it IMMEDIATELY (zero extra buffering)
             val firstChunk = withTimeoutOrNull(5_500L) {
                 audioChannel.receiveCatching().getOrNull()
             } ?: run {
@@ -417,7 +483,7 @@ object AgentLiveFastAudioEngine {
 
             onStarted()
             VoicePreviewPlayer.publishExternalAudioStatus(
-                label = if (volumeZero) "Volume 0% — Turn up media" else "AI Live • ${agent.voiceName}",
+                label = if (volumeZero) "Volume 0% — Turn up media" else "${agent.name} • Live",
                 isPlaying = !volumeZero,
                 isLiveAi = true,
                 isError = volumeZero
@@ -441,6 +507,7 @@ object AgentLiveFastAudioEngine {
             return@withContext LiveTurnResult(playedAudio = playedAny, transcript = finalText)
         } finally {
             cleanupSession(session, drain = playedAny && !isCancelled(), track = track)
+            abandonTransientAudioFocus()
             VoicePreviewPlayer.publishExternalAudioLevel(0f)
             if (speakAudio && !isCancelled()) {
                 VoicePreviewPlayer.publishExternalAudioStatus(
@@ -450,7 +517,7 @@ object AgentLiveFastAudioEngine {
                     isError = volumeZero
                 )
             }
-            // Immediately pre-warm the next Live connection in the background for zero-lag follow-ups
+            // Immediately re-warm this agent's voice in the background for zero-lag follow-ups
             prewarm(appCtx, agent.voiceName, lang)
         }
     }

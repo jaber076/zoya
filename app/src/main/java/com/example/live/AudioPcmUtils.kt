@@ -612,6 +612,9 @@ object AudioPcmUtils {
         bengaliText: String? = null,
         englishText: String? = null,
         voiceName: String? = null,
+        customPitch: Float? = null,
+        customRate: Float? = null,
+        isMaleOverride: Boolean? = null,
         onTtsCreated: (TextToSpeech) -> Unit = {},
         onStarted: () -> Unit = {},
         onFinished: () -> Unit = {}
@@ -667,7 +670,17 @@ object AudioPcmUtils {
                         cleanBengali = cleanBengali,
                         cleanEnglish = cleanEnglish
                     )
-                    val voiceOpt = voiceName?.let { ZoyaVoices.findByVoiceName(it) }
+                    val baseOpt = voiceName?.let { ZoyaVoices.findByVoiceName(it) }
+                    val voiceOpt = if (customPitch != null || customRate != null || isMaleOverride != null) {
+                        val base = baseOpt ?: ZoyaVoices.all.first()
+                        base.copy(
+                            devicePitch = customPitch ?: base.devicePitch,
+                            deviceRateFactor = customRate ?: base.deviceRateFactor,
+                            isMaleVoice = isMaleOverride ?: base.isMaleVoice
+                        )
+                    } else {
+                        baseOpt
+                    }
                     configureDeviceTtsVoiceAndTone(appCtx, tts, chosenLocale, voiceOpt)
 
                     tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

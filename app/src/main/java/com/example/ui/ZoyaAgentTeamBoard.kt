@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Schedule
@@ -47,8 +48,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,8 +73,10 @@ import com.example.agents.AgentMeetingMessage
 import com.example.agents.AgentTaskItem
 import com.example.agents.AgentThumbnailGenerator
 import com.example.agents.DailyPostPackage
+import com.example.agents.LivePlatformConnectors
 import com.example.agents.ZoyaAgentProfile
 import com.example.agents.ZoyaAgentRoster
+import com.example.agents.ZoyaAgentTeamManager
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.PearlWhite
@@ -94,6 +99,8 @@ internal fun AgentTaskBoardView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val connState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
+    var publishingPostId by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Daily Posts, 1 = Agent Handoffs
 
     Column(
@@ -190,6 +197,19 @@ internal fun AgentTaskBoardView(
                     items(dailyPosts, key = { it.id }) { post ->
                         DailyPostPackageCard(
                             post = post,
+                            fbConnected = connState.fbConnected,
+                            isPublishingFb = publishingPostId == post.id,
+                            onPublishFb = {
+                                publishingPostId = post.id
+                                ZoyaAgentTeamManager.publishPostLiveToFacebook(context, post) { res ->
+                                    publishingPostId = null
+                                    Toast.makeText(
+                                        context,
+                                        res.getOrElse { it.localizedMessage ?: "Facebook publish failed" },
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
                             onTogglePosted = { onTogglePostPosted(post.id) },
                             onShare = {
                                 AgentThumbnailGenerator.sharePostPackage(
@@ -308,6 +328,9 @@ private fun BoardMainTab(
 @Composable
 private fun DailyPostPackageCard(
     post: DailyPostPackage,
+    fbConnected: Boolean,
+    isPublishingFb: Boolean,
+    onPublishFb: () -> Unit,
     onTogglePosted: () -> Unit,
     onShare: () -> Unit,
     onCopyScript: () -> Unit,
@@ -472,6 +495,32 @@ private fun DailyPostPackageCard(
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )
+                }
+
+                if (fbConnected && !post.posted) {
+                    Button(
+                        onClick = onPublishFb,
+                        enabled = !isPublishingFb,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("post_live_fb_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = "Publish live to Facebook Page",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isPublishingFb) "..." else "Post FB",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
                 }
 
                 IconButton(

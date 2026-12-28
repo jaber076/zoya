@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.agents.LivePlatformConnectors
 import com.example.agents.ZoyaAgentTeamManager
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
@@ -70,11 +72,13 @@ import com.example.ui.theme.SilverMuted
 internal fun ZoyaAgentSettingsSheet(
     onDismiss: () -> Unit,
     onSettingsSaved: () -> Unit,
-    onRunDailyNow: () -> Unit
+    onRunDailyNow: () -> Unit,
+    onOpenLiveApps: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
 
+    val connState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
     val autoDailyEnabled by ZoyaAgentTeamManager.autoDailyEnabled.collectAsStateWithLifecycle()
     val dailyTargetCount by ZoyaAgentTeamManager.dailyTargetCount.collectAsStateWithLifecycle()
     val savedNiche by ZoyaAgentTeamManager.channelNiche.collectAsStateWithLifecycle()
@@ -123,6 +127,52 @@ internal fun ZoyaAgentSettingsSheet(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = PearlWhite
                 )
+            }
+
+            // Live Social & App Connectors quick card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = EmeraldGlow.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.42f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable {
+                        onDismiss()
+                        onOpenLiveApps()
+                    }
+                    .testTag("agent_settings_open_live_apps")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Hub,
+                        contentDescription = null,
+                        tint = EmeraldGlow,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Connect Live Apps (${connState.activePlatformCount}/5 Active)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = PearlWhite
+                        )
+                        Text(
+                            text = "WhatsApp • Instagram • Facebook • YouTube • Gmail",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldGlow
+                        )
+                    }
+                    Text(
+                        text = "Open",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = EmeraldGlow
+                    )
+                }
             }
 
             // Daily Auto-Pilot card
@@ -218,7 +268,7 @@ internal fun ZoyaAgentSettingsSheet(
                     )
 
                     Text(
-                        text = "Direct silent uploads to Instagram, Facebook & YouTube require official OAuth tokens, so each ready post includes a real PNG thumbnail + caption for 1-tap Share Sheet posting.",
+                        text = "Connect official tokens inside Live Apps for live FB Page posting, YouTube stats, Gmail, and WhatsApp/IG auto-reply — or use 1-tap Share Sheet posting anytime.",
                         style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
                         color = Color(0xFFFBBF24).copy(alpha = 0.90f)
                     )

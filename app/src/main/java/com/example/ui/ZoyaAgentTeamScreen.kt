@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -77,7 +79,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -99,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.agents.AgentWorkStatus
+import com.example.agents.LivePlatformConnectors
 import com.example.agents.ZoyaAgentRoster
 import com.example.agents.ZoyaAgentTeamManager
 import com.example.live.VoicePreviewPlayer
@@ -149,6 +154,8 @@ fun ZoyaAgentTeamScreen() {
     val speakerEnabled by ZoyaAgentTeamManager.speakerEnabled.collectAsStateWithLifecycle()
     val sharedPanel by ZoyaAgentTeamManager.sharedPanel.collectAsStateWithLifecycle()
     val babluConnected by ZoyaAgentTeamManager.babluConnected.collectAsStateWithLifecycle()
+    val lastReplyCompletedMs by ZoyaAgentTeamManager.lastReplyCompletedMs.collectAsStateWithLifecycle()
+    val liveConnState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
     val hasGeminiKey = remember(settingsRefreshTick) {
         VoicePreviewPlayer.resolveApiKey(context).isNotEmpty()
     }
@@ -162,7 +169,12 @@ fun ZoyaAgentTeamScreen() {
     var showComposer by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showLiveAppsSheet by remember { mutableStateOf(false) }
     var isMicActive by remember { mutableStateOf(false) }
+    var micRmsLevel by remember { mutableFloatStateOf(0f) }
+    var handsFreeEnabled by remember { mutableStateOf(false) }
+    var lastInputWasVoice by remember { mutableStateOf(false) }
+    var lastHandledReplyMs by remember { mutableLongStateOf(0L) }
     var partialTranscript by remember { mutableStateOf("") }
     var composerText by remember { mutableStateOf("") }
 
@@ -191,6 +203,7 @@ fun ZoyaAgentTeamScreen() {
             runCatching { speechRecognizer?.stopListening() }
             runCatching { speechRecognizer?.cancel() }
             isMicActive = false
+            micRmsLevel = 0f
             partialTranscript = ""
             ZoyaAgentTeamManager.exitUserListeningMode()
         }
@@ -228,14 +241,21 @@ fun ZoyaAgentTeamScreen() {
         )
     }
 
-    fun dispatchCommand(prompt: String, targetId: String? = selectedAgentId) {
+    fun dispatchCommand(prompt: String, targetId: String? = selectedAgentId, fromVoice: Boolean = false) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return
+        val spokenNamedAgent = ZoyaAgentTeamManager.detectAddressedAgent(trimmed)
+        if (spokenNamedAgent != null) {
+            selectedAgentId = spokenNamedAgent.id
+        }
+        val effectiveTargetId = spokenNamedAgent?.id ?: targetId
+        lastInputWasVoice = fromVoice
         ZoyaAgentTeamManager.sendMeetingCommand(
             context = context,
             promptText = trimmed,
-            targetAgentId = targetId,
+            targetAgentId = effectiveTargetId,
             onMissingKey = {
+                lastInputWasVoice = false
                 Toast.makeText(context, "Add your Gemini API key in Studio Settings first.", Toast.LENGTH_SHORT).show()
                 showSettingsSheet = true
             }
@@ -267,9 +287,13 @@ fun ZoyaAgentTeamScreen() {
                             isMicActive = true
                         }
 
-                        override fun onRmsChanged(rmsdB: Float) = Unit
+                        override fun onRmsChanged(rmsdB: Float) {
+                            micRmsLevel = ((rmsdB + 2f) / 10f).coerceIn(0f, 1f)
+                        }
                         override fun onBufferReceived(buffer: ByteArray?) = Unit
-                        override fun onEndOfSpeech() = Unit
+                        override fun onEndOfSpeech() {
+                            micRmsLevel = 0f
+                        }
                         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
                         override fun onPartialResults(partialResults: Bundle?) {
@@ -288,15 +312,17 @@ fun ZoyaAgentTeamScreen() {
                                 ?.trim()
                                 .orEmpty()
                             isMicActive = false
+                            micRmsLevel = 0f
                             partialTranscript = ""
                             ZoyaAgentTeamManager.exitUserListeningMode()
                             if (spoken.isNotEmpty()) {
-                                dispatchCommand(spoken, currentSelectedAgentId)
+                                dispatchCommand(spoken, currentSelectedAgentId, fromVoice = true)
                             }
                         }
 
                         override fun onError(error: Int) {
                             isMicActive = false
+                            micRmsLevel = 0f
                             partialTranscript = ""
                             ZoyaAgentTeamManager.exitUserListeningMode()
                             when (error) {
@@ -325,6 +351,9 @@ fun ZoyaAgentTeamScreen() {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLangTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
                     putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 }
 
@@ -366,6 +395,17 @@ fun ZoyaAgentTeamScreen() {
             launchInAppSpeech()
         } else {
             recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(lastReplyCompletedMs, handsFreeEnabled) {
+        if (handsFreeEnabled && lastInputWasVoice && lastReplyCompletedMs > lastHandledReplyMs) {
+            lastHandledReplyMs = lastReplyCompletedMs
+            lastInputWasVoice = false
+            delay(420L)
+            if (!isMicActive && !isBusy && !showLiveAppsSheet && !showSettingsSheet && !showOptionsSheet) {
+                startVoicePrompt()
+            }
         }
     }
 
@@ -471,8 +511,45 @@ fun ZoyaAgentTeamScreen() {
                         isAnimating = isMicActive || (audioStatus.isPlaying && previewAudioLevel > 0.03f),
                         barCount = 4,
                         maxHeightDp = 16,
-                        barWidthDp = 3
+                        barWidthDp = 3,
+                        audioLevel = if (isMicActive) micRmsLevel else previewAudioLevel
                     )
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (liveConnState.activePlatformCount > 0) EmeraldGlow.copy(alpha = 0.16f) else Color(0xFF151923),
+                        border = BorderStroke(
+                            1.dp,
+                            if (liveConnState.activePlatformCount > 0) EmeraldGlow.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showLiveAppsSheet = true }
+                            .testTag("live_apps_topbar_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Hub,
+                                contentDescription = "Live Social & App Connectors",
+                                tint = if (liveConnState.activePlatformCount > 0) EmeraldGlow else Color(0xFF38BDF8),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Live ${liveConnState.activePlatformCount}/5",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = PearlWhite,
+                                maxLines = 1
+                            )
+                        }
+                    }
 
                     IconButton(
                         onClick = { showSettingsSheet = true },
@@ -594,11 +671,13 @@ fun ZoyaAgentTeamScreen() {
                                 isMicActive -> "Listening..."
                                 isRunningPipeline -> "Pipeline running..."
                                 isBusy -> "Team replying..."
-                                focusedAgent != null -> "To: ${focusedAgent.name}"
+                                focusedAgent != null -> "Only ${focusedAgent.name} speaks"
+                                handsFreeEnabled -> "Hands-Free ON"
                                 else -> "Tap to speak"
                             },
                             isSpeaking = isMicActive,
                             isBusy = isBusy,
+                            audioLevel = micRmsLevel,
                             onClick = { startVoicePrompt() },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -755,55 +834,102 @@ fun ZoyaAgentTeamScreen() {
                             )
                         }
 
-                        // Real audio engine status + 1-tap chime & voice test pill
-                        val pillColor = when {
-                            audioStatus.isError -> Color(0xFFF87171)
-                            audioStatus.isPlaying && audioStatus.isLiveAi -> Color(0xFF34D399)
-                            audioStatus.isPlaying -> Color(0xFF38BDF8)
-                            else -> SilverMuted
-                        }
-                        val pillText = when {
-                            !speakerEnabled -> "Muted"
-                            audioStatus.label == "Ready" -> "Test Sound"
-                            else -> audioStatus.label
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = pillColor.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, pillColor.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    if (!speakerEnabled) {
-                                        ZoyaAgentTeamManager.toggleSpeaker(context)
-                                    }
-                                    mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
-                                    VoicePreviewPlayer.playTestToneAndGreeting(context)
-                                }
-                                .testTag("agent_test_voice_button")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (handsFreeEnabled) EmeraldGlow.copy(alpha = 0.18f) else Color(0xFF1D2231),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (handsFreeEnabled) EmeraldGlow.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        handsFreeEnabled = !handsFreeEnabled
+                                        Toast.makeText(
+                                            context,
+                                            if (handsFreeEnabled) "Hands-Free ON — mic auto-listens after replies" else "Hands-Free OFF",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .testTag("hands_free_toggle_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = "Test voice sound",
-                                    tint = pillColor,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = pillText,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = pillColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Hearing,
+                                        contentDescription = "Toggle Hands-Free auto listen",
+                                        tint = if (handsFreeEnabled) EmeraldGlow else SilverMuted,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (handsFreeEnabled) "Auto ON" else "Auto",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = if (handsFreeEnabled) EmeraldGlow else SilverMuted
+                                    )
+                                }
+                            }
+
+                            // Real audio engine status + 1-tap chime & voice test pill
+                            val pillColor = when {
+                                audioStatus.isError -> Color(0xFFF87171)
+                                audioStatus.isPlaying && audioStatus.isLiveAi -> Color(0xFF34D399)
+                                audioStatus.isPlaying -> Color(0xFF38BDF8)
+                                else -> SilverMuted
+                            }
+                            val pillText = when {
+                                !speakerEnabled -> "Muted"
+                                audioStatus.label == "Ready" -> "Test Sound"
+                                else -> audioStatus.label
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = pillColor.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, pillColor.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        if (!speakerEnabled) {
+                                            ZoyaAgentTeamManager.toggleSpeaker(context)
+                                        }
+                                        mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
+                                        VoicePreviewPlayer.playTestToneAndGreeting(context)
+                                    }
+                                    .testTag("agent_test_voice_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = "Test voice sound",
+                                        tint = pillColor,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = pillText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = pillColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -928,6 +1054,7 @@ fun ZoyaAgentTeamScreen() {
                     iconTint = Color.White,
                     widthDp = 64,
                     onClick = {
+                        lastInputWasVoice = false
                         if (isBusy) {
                             ZoyaAgentTeamManager.stopSpeakingOnly()
                         } else {
@@ -962,6 +1089,15 @@ fun ZoyaAgentTeamScreen() {
                         text = "AI Team Actions",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = PearlWhite
+                    )
+                    QuickPresetRow(
+                        icon = Icons.Rounded.Hub,
+                        label = "Connect Live Apps (${liveConnState.activePlatformCount}/5 • WA, IG, FB, YT, Gmail)",
+                        accent = Color(0xFF22C55E),
+                        onClick = {
+                            showOptionsSheet = false
+                            showLiveAppsSheet = true
+                        }
                     )
                     QuickPresetRow(
                         icon = Icons.Rounded.RocketLaunch,
@@ -1045,7 +1181,17 @@ fun ZoyaAgentTeamScreen() {
             ZoyaAgentSettingsSheet(
                 onDismiss = { showSettingsSheet = false },
                 onSettingsSaved = { settingsRefreshTick++ },
-                onRunDailyNow = { triggerDailyBatch() }
+                onRunDailyNow = { triggerDailyBatch() },
+                onOpenLiveApps = { showLiveAppsSheet = true }
+            )
+        }
+
+        if (showLiveAppsSheet) {
+            ZoyaLiveAppsSheet(
+                onDismiss = {
+                    showLiveAppsSheet = false
+                    LivePlatformConnectors.refreshStatus(context)
+                }
             )
         }
     }
