@@ -3,4 +3,7 @@
     <files-path
         name="agent_thumbnails"
         path="agent_thumbnails/" />
+    <files-path
+        name="agent_videos"
+        path="agent_videos/" />
 </paths>

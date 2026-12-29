@@ -63,6 +63,11 @@ data class LiveConnectionsState(
     val igUserId: String = "",
     val igUsername: String = "",
     val igConnected: Boolean = false,
+    val tiktokConnected: Boolean = false,
+    val tiktokHasToken: Boolean = false,
+    val tiktokHandle: String = "",
+    val tiktokDisplayName: String = "",
+    val tiktokFollowerCount: String = "",
     val isVerifying: Boolean = false,
     val lastStatusNote: String = ""
 ) {
@@ -74,6 +79,7 @@ data class LiveConnectionsState(
             if (youtubeReady) count++
             if (fbConnected) count++
             if (igConnected) count++
+            if (tiktokConnected) count++
             return count
         }
 }
@@ -104,6 +110,11 @@ object LivePlatformConnectors {
     private const val KEY_IG_USER_ID = "ig_user_id"
     private const val KEY_IG_USERNAME = "ig_username"
     private const val KEY_IG_CONNECTED = "ig_connected"
+    private const val KEY_TIKTOK_TOKEN = "tiktok_access_token"
+    private const val KEY_TIKTOK_HANDLE = "tiktok_handle"
+    private const val KEY_TIKTOK_DISPLAY_NAME = "tiktok_display_name"
+    private const val KEY_TIKTOK_FOLLOWERS = "tiktok_followers"
+    private const val KEY_TIKTOK_CONNECTED = "tiktok_connected"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
@@ -149,7 +160,12 @@ object LivePlatformConnectors {
             fbConnected = metaToken.isNotEmpty() && fbId.isNotEmpty() && prefs.getBoolean(KEY_FB_CONNECTED, false),
             igUserId = igId,
             igUsername = prefs.getString(KEY_IG_USERNAME, "").orEmpty(),
-            igConnected = metaToken.isNotEmpty() && igId.isNotEmpty() && prefs.getBoolean(KEY_IG_CONNECTED, false)
+            igConnected = metaToken.isNotEmpty() && igId.isNotEmpty() && prefs.getBoolean(KEY_IG_CONNECTED, false),
+            tiktokConnected = prefs.getBoolean(KEY_TIKTOK_CONNECTED, false),
+            tiktokHasToken = prefs.getString(KEY_TIKTOK_TOKEN, "").orEmpty().isNotBlank(),
+            tiktokHandle = prefs.getString(KEY_TIKTOK_HANDLE, "").orEmpty(),
+            tiktokDisplayName = prefs.getString(KEY_TIKTOK_DISPLAY_NAME, "").orEmpty(),
+            tiktokFollowerCount = prefs.getString(KEY_TIKTOK_FOLLOWERS, "").orEmpty()
         )
         loaded = true
     }
@@ -1342,6 +1358,162 @@ object LivePlatformConnectors {
                 appendLine("${idx + 1}. [${item.appLabel} ${fmt.format(Date(item.timestampMs))}] ${item.senderOrTitle}: ${item.messageText}")
             }
         }.trim()
+    }
+
+    // -------------------------------------------------------------------------
+    // TikTok Control System (Open API v2 Verify + Direct Share / App Control)
+    // -------------------------------------------------------------------------
+
+    fun isTikTokInstalled(context: Context): Boolean {
+        val pm = context.applicationContext.packageManager
+        return listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill").any { pkg ->
+            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
+
+    private fun resolveTikTokPackage(context: Context): String? {
+        val pm = context.applicationContext.packageManager
+        return listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill").firstOrNull { pkg ->
+            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
+
+    suspend fun connectTikTok(
+        context: Context,
+        handleInput: String,
+        accessTokenInput: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val cleanHandle = handleInput.trim().removePrefix("@").trim()
+        val cleanToken = accessTokenInput.trim().removePrefix("Bearer ").trim()
+
+        if (cleanToken.isEmpty() && cleanHandle.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Enter your TikTok @handle (for Direct Share control) or paste a TikTok Open API v2 Access Token.")
+            )
+        }
+
+        _state.value = _state.value.copy(isVerifying = true, lastStatusNote = "Connecting TikTok control...")
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        // If user supplies an official TikTok Open API v2 token, verify live — never fake success!
+        if (cleanToken.isNotEmpty()) {
+            val req = Request.Builder()
+                .url("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username,follower_count")
+                .header("Authorization", "Bearer $cleanToken")
+                .get()
+                .build()
+            val verifyRes = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val err = runCatching {
+                            json.parseToJsonElement(body).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                        }.getOrNull() ?: "HTTP ${resp.code}"
+                        return@use Result.failure<Triple<String, String, String>>(IllegalStateException("TikTok API error: $err"))
+                    }
+                    val user = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject?.get("user")?.jsonObject
+                    val dName = user?.get("display_name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val uName = user?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { cleanHandle }
+                    val followers = user?.get("follower_count")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    Result.success(Triple(uName, dName, followers))
+                }
+            }.getOrElse { Result.failure(it) }
+
+            if (verifyRes.isFailure) {
+                val msg = verifyRes.exceptionOrNull()?.localizedMessage ?: "TikTok verification failed"
+                _state.value = _state.value.copy(isVerifying = false, lastStatusNote = msg)
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
+
+            val (uName, dName, followers) = verifyRes.getOrThrow()
+            prefs.edit()
+                .putString(KEY_TIKTOK_TOKEN, cleanToken)
+                .putString(KEY_TIKTOK_HANDLE, uName)
+                .putString(KEY_TIKTOK_DISPLAY_NAME, dName)
+                .putString(KEY_TIKTOK_FOLLOWERS, followers)
+                .putBoolean(KEY_TIKTOK_CONNECTED, true)
+                .apply()
+
+            val summary = "TikTok API LIVE (@${uName.ifBlank { dName }}" +
+                (if (followers.isNotBlank()) " • $followers followers" else "") + ")"
+            refreshStatus(appCtx)
+            _state.value = _state.value.copy(isVerifying = false, lastStatusNote = summary)
+            return@withContext Result.success(summary)
+        }
+
+        // Honest Direct-Share Handle mode (no OAuth token required for 1-tap TikTok Share Sheet control)
+        prefs.edit()
+            .remove(KEY_TIKTOK_TOKEN)
+            .putString(KEY_TIKTOK_HANDLE, cleanHandle)
+            .putString(KEY_TIKTOK_DISPLAY_NAME, "@$cleanHandle")
+            .putString(KEY_TIKTOK_FOLLOWERS, "")
+            .putBoolean(KEY_TIKTOK_CONNECTED, true)
+            .apply()
+
+        val summary = "TikTok Direct-Share linked (@$cleanHandle). Note: No API token provided — posts open in TikTok app for final tap."
+        refreshStatus(appCtx)
+        _state.value = _state.value.copy(isVerifying = false, lastStatusNote = summary)
+        Result.success(summary)
+    }
+
+    fun disconnectTikTok(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_TIKTOK_TOKEN)
+            .remove(KEY_TIKTOK_HANDLE)
+            .remove(KEY_TIKTOK_DISPLAY_NAME)
+            .remove(KEY_TIKTOK_FOLLOWERS)
+            .putBoolean(KEY_TIKTOK_CONNECTED, false)
+            .apply()
+        refreshStatus(context)
+        _state.value = _state.value.copy(lastStatusNote = "TikTok control disconnected.")
+    }
+
+    fun openTikTokToPost(
+        context: Context,
+        caption: String = "",
+        mediaPath: String? = null,
+        mimeType: String = "video/mp4"
+    ): String {
+        val appCtx = context.applicationContext
+        if (caption.isNotBlank()) {
+            runCatching {
+                val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("TikTok Caption", caption))
+            }
+        }
+        val ttPkg = resolveTikTokPackage(appCtx)
+        if (!mediaPath.isNullOrBlank() && File(mediaPath).exists()) {
+            val shared = ZoyaAgentModelEngine.shareMediaFile(
+                context = appCtx,
+                filePath = mediaPath,
+                mimeType = mimeType,
+                caption = caption,
+                targetPackage = ttPkg
+            )
+            if (shared) {
+                return if (ttPkg != null) "Opened in TikTok with media & copied caption." else "Opened Share Sheet with media & copied caption."
+            }
+        }
+        if (ttPkg != null) {
+            val launch = appCtx.packageManager.getLaunchIntentForPackage(ttPkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) {
+                runCatching {
+                    appCtx.startActivity(launch)
+                    return "TikTok opened" + if (caption.isNotBlank()) " (caption copied to clipboard)." else "."
+                }
+            }
+        }
+        return runCatching {
+            val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.tiktok.com/upload")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appCtx.startActivity(web)
+            "TikTok web upload opened" + if (caption.isNotBlank()) " (caption copied)." else "."
+        }.getOrDefault("TikTok app is not installed on this device.")
     }
 
     private fun extractGoogleApiError(body: String): String? = runCatching {

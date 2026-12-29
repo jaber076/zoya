@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -92,6 +93,9 @@ internal fun ZoyaLiveAppsSheet(
     var showMetaToken by remember { mutableStateOf(false) }
     var fbPageId by remember(connState.fbPageId) { mutableStateOf(connState.fbPageId) }
     var igUserId by remember(connState.igUserId) { mutableStateOf(connState.igUserId) }
+    var tiktokHandle by remember(connState.tiktokHandle) { mutableStateOf(connState.tiktokHandle) }
+    var tiktokToken by remember { mutableStateOf("") }
+    var showTiktokToken by remember { mutableStateOf(false) }
 
     var actionFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
@@ -137,7 +141,7 @@ internal fun ZoyaLiveAppsSheet(
                             color = PearlWhite
                         )
                         Text(
-                            text = "${connState.activePlatformCount} / 5 live channels verified",
+                            text = "${connState.activePlatformCount} / 6 live channels configured",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (connState.activePlatformCount > 0) EmeraldGlow else SilverMuted
                         )
@@ -179,6 +183,7 @@ internal fun ZoyaLiveAppsSheet(
                 LiveChannelBadge("WhatsApp / DM", connState.notificationAccessGranted && connState.autoReplyEnabled, Color(0xFF22C55E))
                 LiveChannelBadge("Instagram", connState.igConnected || (connState.notificationAccessGranted && connState.autoReplyEnabled), Color(0xFFFB7185))
                 LiveChannelBadge("Facebook", connState.fbConnected, Color(0xFF38BDF8))
+                LiveChannelBadge("TikTok", connState.tiktokConnected, Color(0xFF2DD4BF))
                 LiveChannelBadge("YouTube", connState.youtubeReady, Color(0xFFEF4444))
                 LiveChannelBadge("Gmail", connState.gmailReady, Color(0xFFA78BFA))
             }
@@ -668,6 +673,166 @@ internal fun ZoyaLiveAppsSheet(
                             ) {
                                 Text("Disconnect", color = Color(0xFFF87171))
                             }
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------
+            // 4. TikTok Control System (Direct-Share + Open API v2 Token)
+            // ---------------------------------------------------------------
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF171B2B),
+                border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.30f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("live_apps_tiktok_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VideoLibrary,
+                            contentDescription = null,
+                            tint = Color(0xFF2DD4BF),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "TikTok Control System",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                            val ttSub = when {
+                                connState.tiktokConnected && connState.tiktokHasToken ->
+                                    "API LIVE • @${connState.tiktokHandle}" + if (connState.tiktokFollowerCount.isNotBlank()) " (${connState.tiktokFollowerCount} followers)" else ""
+                                connState.tiktokConnected ->
+                                    "Direct-Share Mode • @${connState.tiktokHandle} (1-tap launch & caption copy)"
+                                else ->
+                                    "Link @handle for 1-tap TikTok posting or paste Open API v2 token"
+                            }
+                            Text(
+                                text = ttSub,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (connState.tiktokConnected) Color(0xFF5EEAD4) else SilverMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = tiktokHandle,
+                        onValueChange = { tiktokHandle = it },
+                        label = { Text("TikTok @handle (e.g. @zynextech)", color = SilverMuted) },
+                        singleLine = true,
+                        colors = liveFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("live_apps_tiktok_handle_input")
+                    )
+
+                    OutlinedTextField(
+                        value = tiktokToken,
+                        onValueChange = { tiktokToken = it },
+                        label = { Text("TikTok Open API v2 Token (optional)", color = SilverMuted) },
+                        placeholder = { Text("act.xxxxx (verified live against TikTok API)", color = SilverMuted.copy(alpha = 0.55f)) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showTiktokToken = !showTiktokToken },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = if (showTiktokToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showTiktokToken) "Hide TikTok token" else "Show TikTok token",
+                                    tint = SilverMuted
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        visualTransformation = if (showTiktokToken) VisualTransformation.None else PasswordVisualTransformation(),
+                        colors = liveFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("live_apps_tiktok_token_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val res = LivePlatformConnectors.connectTikTok(
+                                        context = context,
+                                        handleInput = tiktokHandle,
+                                        accessTokenInput = tiktokToken
+                                    )
+                                    res.onSuccess {
+                                        tiktokToken = ""
+                                        actionFeedback = true to it
+                                    }.onFailure {
+                                        actionFeedback = false to (it.localizedMessage ?: "TikTok connection failed")
+                                    }
+                                }
+                            },
+                            enabled = !connState.isVerifying,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("live_apps_tiktok_connect_btn")
+                        ) {
+                            Text(
+                                text = if (tiktokToken.isNotBlank()) "Verify API & Link" else "Link TikTok",
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val msg = LivePlatformConnectors.openTikTokToPost(context)
+                                actionFeedback = true to msg
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
+                            border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("live_apps_tiktok_open_btn")
+                        ) {
+                            Text("Open", color = Color(0xFF5EEAD4), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (connState.tiktokConnected) {
+                        OutlinedButton(
+                            onClick = {
+                                LivePlatformConnectors.disconnectTikTok(context)
+                                tiktokHandle = ""
+                                tiktokToken = ""
+                                actionFeedback = true to "TikTok disconnected."
+                            },
+                            border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("live_apps_tiktok_disconnect_btn")
+                        ) {
+                            Text("Disconnect TikTok", color = Color(0xFFF87171))
                         }
                     }
                 }

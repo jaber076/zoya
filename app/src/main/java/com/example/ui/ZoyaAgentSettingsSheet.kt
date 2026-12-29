@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,12 +25,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -62,8 +74,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.agents.LivePlatformConnectors
+import com.example.agents.StudioMediaAsset
+import com.example.agents.ZoyaAgentModelEngine
 import com.example.agents.ZoyaAgentRoster
 import com.example.agents.ZoyaAgentTeamManager
 import com.example.live.VoicePreviewPlayer
@@ -71,6 +86,10 @@ import com.example.live.ZoyaLanguage
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +109,7 @@ internal fun ZoyaAgentSettingsSheet(
     val lastAutoRunDate by ZoyaAgentTeamManager.lastAutoRunDate.collectAsStateWithLifecycle()
     val activeModelByAgent by ZoyaAgentTeamManager.activeModelByAgent.collectAsStateWithLifecycle()
     val modelNotesByAgent by ZoyaAgentTeamManager.modelNotesByAgent.collectAsStateWithLifecycle()
+    val mediaAssets by ZoyaAgentTeamManager.mediaAssets.collectAsStateWithLifecycle()
 
     var apiKeyInput by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
     var showApiKey by remember { mutableStateOf(false) }
@@ -98,6 +118,8 @@ internal fun ZoyaAgentSettingsSheet(
     var selectedLang by remember {
         mutableStateOf(ZoyaLanguage.fromKey(prefs.getString("preferred_language", null)))
     }
+    var mediaFilter by remember { mutableStateOf("ALL") } // "ALL" | "VIDEO" | "BANNER"
+
     val hasBundledKey = remember {
         VoicePreviewPlayer.isValidGeminiKey(BuildConfig.GEMINI_API_KEY)
     }
@@ -105,10 +127,24 @@ internal fun ZoyaAgentSettingsSheet(
         VoicePreviewPlayer.isValidGeminiKey(apiKeyInput) || hasBundledKey
     }
 
+    val realVideoCount = remember(mediaAssets) {
+        mediaAssets.count { it.mediaType == "VIDEO" && it.isRealAiGenerated && !it.filePath.isNullOrBlank() }
+    }
+    val bannerCount = remember(mediaAssets) {
+        mediaAssets.count { it.mediaType == "BANNER" }
+    }
+    val filteredAssets = remember(mediaAssets, mediaFilter) {
+        when (mediaFilter) {
+            "VIDEO" -> mediaAssets.filter { it.mediaType == "VIDEO" }
+            "BANNER" -> mediaAssets.filter { it.mediaType == "BANNER" }
+            else -> mediaAssets
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF121322),
+        containerColor = Color(0xFF0E1120),
         contentColor = PearlWhite
     ) {
         Column(
@@ -119,27 +155,59 @@ internal fun ZoyaAgentSettingsSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Executive Studio Header
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = Color(0xFFA78BFA),
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = "Agent Studio Settings",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = PearlWhite
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF6366F1).copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color(0xFFA78BFA),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Zynex Studio Control",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = PearlWhite
+                        )
+                        Text(
+                            text = "Media Gallery • Channels • AI Models • Automation",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = SilverMuted
+                        )
+                    }
+                }
             }
 
-            // Live Social & App Connectors quick card
+            // Executive KPI Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StudioKpiTile("Real Videos", "$realVideoCount", Color(0xFF10B981), Modifier.weight(1f))
+                StudioKpiTile("Banners", "$bannerCount", Color(0xFFA855F7), Modifier.weight(1f))
+                StudioKpiTile("Channels", "${connState.activePlatformCount}/6", Color(0xFF38BDF8), Modifier.weight(1f))
+            }
+
+            // Connected Live Apps & TikTok card
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = EmeraldGlow.copy(alpha = 0.12f),
+                color = EmeraldGlow.copy(alpha = 0.11f),
                 border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.42f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -164,28 +232,171 @@ internal fun ZoyaAgentSettingsSheet(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Connect Live Apps (${connState.activePlatformCount}/5 Active)",
+                            text = "Live Apps & TikTok Control (${connState.activePlatformCount}/6)",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = PearlWhite
                         )
                         Text(
-                            text = "WhatsApp • Instagram • Facebook • YouTube • Gmail",
+                            text = "WhatsApp • IG • FB • TikTok • YouTube • Gmail",
                             style = MaterialTheme.typography.labelSmall,
                             color = EmeraldGlow
                         )
                     }
                     Text(
-                        text = "Open",
+                        text = "Manage",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = EmeraldGlow
                     )
                 }
             }
 
+            // -----------------------------------------------------------------
+            // STUDIO MEDIA & VIDEO EDITING GALLERY (Who edited/created each!)
+            // -----------------------------------------------------------------
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF14182B),
+                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("agent_settings_media_gallery_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VideoLibrary,
+                            contentDescription = null,
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Studio Media & Video Edits",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                            Text(
+                                text = "Every generated video & banner with creator attribution",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = SilverMuted
+                            )
+                        }
+                    }
+
+                    // Filter tabs: All / Videos / Banners
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "ALL" to "All (${mediaAssets.size})",
+                            "VIDEO" to "Videos (${mediaAssets.count { it.mediaType == "VIDEO" }})",
+                            "BANNER" to "Banners ($bannerCount)"
+                        ).forEach { (key, label) ->
+                            val selected = mediaFilter == key
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) Color(0xFF38BDF8).copy(alpha = 0.24f) else Color(0xFF0E1120),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.10f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { mediaFilter = key }
+                                    .testTag("media_filter_$key")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = if (selected) PearlWhite else SilverMuted,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (filteredAssets.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0C0F1C))
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = when (mediaFilter) {
+                                    "VIDEO" -> "No video renders yet. Ask Kora to generate a reel/video or tap Run Now."
+                                    "BANNER" -> "No banners/thumbnails yet. Ask Mimi to design a banner or tap Run Now."
+                                    else -> "Your generated videos and banners will appear here with the exact agent who created or edited each."
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                                color = SilverMuted
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            filteredAssets.take(12).forEach { asset ->
+                                StudioMediaAssetRow(
+                                    asset = asset,
+                                    onOpen = {
+                                        val path = asset.filePath
+                                        if (path.isNullOrBlank() || !File(path).exists()) {
+                                            Toast.makeText(context, asset.statusNote.ifBlank { "No saved file for this entry." }, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val mime = if (asset.mediaType == "VIDEO") "video/mp4" else "image/*"
+                                            val ok = ZoyaAgentModelEngine.openMediaFile(context, path, mime)
+                                            if (!ok) Toast.makeText(context, "No viewer app found for this file.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onShare = {
+                                        val path = asset.filePath
+                                        if (path.isNullOrBlank() || !File(path).exists()) {
+                                            Toast.makeText(context, "No rendered file to share yet.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val mime = if (asset.mediaType == "VIDEO") "video/mp4" else "image/*"
+                                            ZoyaAgentModelEngine.shareMediaFile(context, path, mime, asset.caption.ifBlank { asset.title })
+                                        }
+                                    },
+                                    onTikTok = {
+                                        val mime = if (asset.mediaType == "VIDEO") "video/mp4" else "image/*"
+                                        val msg = LivePlatformConnectors.openTikTokToPost(
+                                            context = context,
+                                            caption = asset.caption.ifBlank { asset.title },
+                                            mediaPath = asset.filePath,
+                                            mimeType = mime
+                                        )
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    },
+                                    onDelete = {
+                                        ZoyaAgentTeamManager.deleteMediaAsset(context, asset.id)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Daily Auto-Pilot card
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF191B2E),
+                color = Color(0xFF14182B),
                 border = BorderStroke(1.dp, Color(0xFFA78BFA).copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -208,7 +419,7 @@ internal fun ZoyaAgentSettingsSheet(
                                 text = if (lastAutoRunDate.isNotBlank()) {
                                     "Last run: $lastAutoRunDate • Runs once daily on launch"
                                 } else {
-                                    "Auto-creates posts, PNG thumbnails & edit plans daily"
+                                    "Auto-creates posts, banners & Veo MP4 attempts daily"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SilverMuted
@@ -226,7 +437,7 @@ internal fun ZoyaAgentSettingsSheet(
                     }
 
                     Text(
-                        text = "Daily Posts Target (Instagram • Facebook • YouTube)",
+                        text = "Daily Posts Target (FB • IG • TikTok • YT)",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = SilverMuted
                     )
@@ -238,7 +449,7 @@ internal fun ZoyaAgentSettingsSheet(
                             val selected = dailyTargetCount == count
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (selected) Color(0xFF6D4AFF).copy(alpha = 0.28f) else Color(0xFF111220),
+                                color = if (selected) Color(0xFF6D4AFF).copy(alpha = 0.28f) else Color(0xFF0E1120),
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = if (selected) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.1f)
@@ -265,19 +476,13 @@ internal fun ZoyaAgentSettingsSheet(
                     OutlinedTextField(
                         value = nicheInput,
                         onValueChange = { nicheInput = it },
-                        label = { Text("Content Niche / Topic", color = SilverMuted) },
+                        label = { Text("Content Niche / Brand Focus", color = SilverMuted) },
                         singleLine = true,
                         colors = agentFieldColors(),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("agent_settings_niche_input")
-                    )
-
-                    Text(
-                        text = "Connect official tokens inside Live Apps for live FB Page posting, YouTube stats, Gmail, and WhatsApp/IG auto-reply — or use 1-tap Share Sheet posting anytime.",
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
-                        color = Color(0xFFFBBF24).copy(alpha = 0.90f)
                     )
                 }
             }
@@ -295,7 +500,7 @@ internal fun ZoyaAgentSettingsSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Voice & Banter Language",
+                        text = "Team Communication Language",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = PearlWhite
                     )
@@ -314,7 +519,7 @@ internal fun ZoyaAgentSettingsSheet(
                         }
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (selected) Color(0xFF38BDF8).copy(alpha = 0.24f) else Color(0xFF191B2E),
+                            color = if (selected) Color(0xFF38BDF8).copy(alpha = 0.24f) else Color(0xFF14182B),
                             border = BorderStroke(
                                 width = 1.dp,
                                 color = if (selected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.1f)
@@ -341,11 +546,11 @@ internal fun ZoyaAgentSettingsSheet(
                 }
             }
 
-            // Name & Gemini API Key
+            // Owner Profile & Gemini API Key
             OutlinedTextField(
                 value = userNameInput,
                 onValueChange = { userNameInput = it },
-                label = { Text("Your Name (for the team)", color = SilverMuted) },
+                label = { Text("Executive Name (how team addresses you)", color = SilverMuted) },
                 singleLine = true,
                 colors = agentFieldColors(),
                 shape = RoundedCornerShape(14.dp),
@@ -376,7 +581,7 @@ internal fun ZoyaAgentSettingsSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Preview Gemini API key is already active! Leave blank to test now, or enter your own key below to override.",
+                                text = "Built-in Gemini key active. Enter a Veo-enabled Google AI key below for direct MP4 video rendering.",
                                 style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
                                 color = EmeraldGlow
                             )
@@ -389,21 +594,9 @@ internal fun ZoyaAgentSettingsSheet(
                     onValueChange = { apiKeyInput = it },
                     label = {
                         Text(
-                            if (hasBundledKey && apiKeyInput.isBlank()) {
-                                "Custom Gemini API Key (optional)"
-                            } else {
-                                "Gemini API Key"
-                            },
+                            if (hasBundledKey && apiKeyInput.isBlank()) "Custom Gemini / Veo API Key (optional)" else "Gemini / Veo API Key",
                             color = if (hasActiveKey) EmeraldGlow else SilverMuted
                         )
-                    },
-                    placeholder = {
-                        if (hasBundledKey && apiKeyInput.isBlank()) {
-                            Text(
-                                "Built-in key active — no need to type",
-                                color = SilverMuted.copy(alpha = 0.65f)
-                            )
-                        }
                     },
                     leadingIcon = {
                         Icon(
@@ -437,8 +630,8 @@ internal fun ZoyaAgentSettingsSheet(
             // AI Model Architecture (Per Agent) honest status overview
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF0E111E),
-                border = BorderStroke(1.dp, Color(0xFF6366F1).copy(alpha = 0.32f)),
+                color = Color(0xFF0C0F1C),
+                border = BorderStroke(1.dp, Color(0xFF6366F1).copy(alpha = 0.30f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("agent_settings_model_architecture_card")
@@ -474,7 +667,7 @@ internal fun ZoyaAgentSettingsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF15192A))
+                                .background(Color(0xFF14182B))
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -516,10 +709,10 @@ internal fun ZoyaAgentSettingsSheet(
                                 )
                                 if (hasFallback) {
                                     Text(
-                                        text = "Active fallback: ${activeLabel ?: "Backup"} • ${fallbackNote ?: "endpoint unavailable"}",
+                                        text = "Active status: ${fallbackNote ?: activeLabel}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                         color = Color(0xFFFBBF24),
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -528,7 +721,7 @@ internal fun ZoyaAgentSettingsSheet(
                                 text = activeLabel?.takeIf { it.isNotBlank() } ?: agent.primaryModelLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.5.sp
+                                    fontSize = 10.sp
                                 ),
                                 color = if (hasFallback) Color(0xFFFDE68A) else PearlWhite,
                                 maxLines = 1,
@@ -612,11 +805,226 @@ internal fun ZoyaAgentSettingsSheet(
 }
 
 @Composable
+private fun StudioKpiTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF14182B),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = SilverMuted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioMediaAssetRow(
+    asset: StudioMediaAsset,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onTikTok: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isVideo = asset.mediaType == "VIDEO"
+    val fileObj = remember(asset.filePath) { asset.filePath?.let { File(it) }?.takeIf { it.exists() } }
+    val sizeKb = fileObj?.length()?.div(1024) ?: 0L
+    val timeLabel = remember(asset.createdAtMs) {
+        SimpleDateFormat("MMM d • hh:mm a", Locale.getDefault()).format(Date(asset.createdAtMs))
+    }
+    val accent = if (isVideo) Color(0xFF10B981) else Color(0xFFA855F7)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF0C0F1C),
+        border = BorderStroke(
+            1.dp,
+            if (isVideo && fileObj == null) Color(0xFFF59E0B).copy(alpha = 0.45f) else accent.copy(alpha = 0.25f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Visual preview box (real banner image or video icon)
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.14f))
+                        .clickable { onOpen() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!isVideo && fileObj != null) {
+                        AsyncImage(
+                            model = fileObj,
+                            contentDescription = asset.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                isVideo && fileObj != null -> Icons.Rounded.PlayArrow
+                                isVideo -> Icons.Rounded.WarningAmber
+                                else -> Icons.Rounded.Image
+                            },
+                            contentDescription = if (isVideo) "Video asset" else "Banner asset",
+                            tint = if (isVideo && fileObj == null) Color(0xFFFBBF24) else accent,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = asset.title,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = PearlWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${if (isVideo) "Edited by" else "Designed by"} ${asset.creatorAgentName} • ${asset.modelUsed}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = buildString {
+                            append(timeLabel)
+                            if (fileObj != null) append(" • ${sizeKb} KB")
+                            else if (asset.statusNote.isNotBlank()) append(" • ${asset.statusNote}")
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                        color = if (isVideo && fileObj == null) Color(0xFFFCD34D) else SilverMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete media item",
+                        tint = SilverMuted.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (fileObj != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MediaMiniAction(
+                        label = if (isVideo) "Play" else "Open",
+                        icon = if (isVideo) Icons.Rounded.PlayArrow else Icons.Rounded.OpenInNew,
+                        accent = accent,
+                        onClick = onOpen,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MediaMiniAction(
+                        label = "TikTok",
+                        icon = Icons.Rounded.MovieCreation,
+                        accent = Color(0xFF2DD4BF),
+                        onClick = onTikTok,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MediaMiniAction(
+                        label = "Share",
+                        icon = Icons.Rounded.Share,
+                        accent = Color(0xFF38BDF8),
+                        onClick = onShare,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaMiniAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.40f)),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp
+                ),
+                color = PearlWhite,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun agentFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = Color(0xFFA78BFA),
     unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
     focusedTextColor = PearlWhite,
     unfocusedTextColor = PearlWhite,
-    focusedContainerColor = Color(0xFF171828),
-    unfocusedContainerColor = Color(0xFF171828)
+    focusedContainerColor = Color(0xFF14182B),
+    unfocusedContainerColor = Color(0xFF14182B)
 )

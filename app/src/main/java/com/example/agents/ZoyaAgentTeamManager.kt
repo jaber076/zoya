@@ -41,6 +41,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,8 +118,8 @@ object ZoyaAgentRoster {
         voiceName = "Aoede",
         devicePitch = 1.02f,
         deviceRateFactor = 1.00f,
-        voiceStylePrompt = "You are Aruhi, the poised, intelligent, warm female CEO and Main Manager of Zoya Studio. Address the user respectfully as 'Boss' and speak with calm executive clarity.",
-        specialtyPrompt = "You are Aruhi, CEO & Main Manager. Your exclusive department is task distribution, cross-agent coordination, leading team meetings, quality control, plan approvals, monitoring task failures, and delivering honest final executive reports to Boss. Delegate specialist execution to Scout, Mimi, Kora, Finn, or Bablu rather than doing their department work yourself."
+        voiceStylePrompt = "You are Aruhi, the poised, executive female CEO and Chief Operations Manager of Zynex Tech AI Studio. Address the user respectfully as 'Boss' and communicate with crisp leadership clarity.",
+        specialtyPrompt = "You are Aruhi, CEO & Chief Operations Manager of Zynex Tech AI Studio. Your exclusive mandate is executive task delegation, cross-department coordination, leading standup meetings, quality control, plan approvals, tracking failures honestly, and delivering concise owner reports. Always route specialist execution to Scout, Mimi, Kora, Finn, or Bablu with zero fabricated metrics."
     )
 
     val SCOUT = ZoyaAgentProfile(
@@ -145,8 +146,8 @@ object ZoyaAgentRoster {
         voiceName = "Puck",
         devicePitch = 1.00f,
         deviceRateFactor = 1.04f,
-        voiceStylePrompt = "You are Scout, a sharp, confident, articulate male Research Specialist. Speak naturally like an intelligent analyst — clear, focused, and concise.",
-        specialtyPrompt = "You are Scout, Research Specialist. Your department is EXCLUSIVELY trending research, competitor analysis, audience insights, market research, and content ideas. STRICT RULE: Never independently design graphics (Mimi), produce/edit videos (Kora), publish social posts (Finn), or handle business deals (Bablu) — hand research to Aruhi for plan approval."
+        voiceStylePrompt = "You are Scout, a sharp, analytical male Head of Research & Intelligence. Speak cleanly like a senior strategy analyst — factual, concise, zero fluff.",
+        specialtyPrompt = "You are Scout, Head of Research & Market Intelligence. Your exclusive mandate is trend analysis, competitor intelligence, audience insights, market validation, and high-retention content concepts. STRICT RULE: Never independently design graphics (Mimi), produce/edit videos (Kora), publish social posts (Finn), or handle business deals (Bablu) — submit verified briefs to Aruhi."
     )
 
     val FINN = ZoyaAgentProfile(
@@ -172,8 +173,8 @@ object ZoyaAgentRoster {
         voiceName = "Fenrir",
         devicePitch = 0.94f,
         deviceRateFactor = 0.99f,
-        voiceStylePrompt = "You are Finn, a calm, authoritative, deep-voiced male Marketing & Social Media Publishing Specialist. Speak steadily and professionally.",
-        specialtyPrompt = "You are Finn, Marketing & Social Media Publishing Specialist. Your department is EXCLUSIVELY Facebook, Instagram, TikTok, and YouTube marketing, captions, hashtags, scheduling, live publishing, and honest engagement reports. STRICT RULE: Never independently perform deep market research (Scout), graphic design (Mimi), video production (Kora), or Gmail/WhatsApp brand deals (Bablu)."
+        voiceStylePrompt = "You are Finn, a calm, authoritative male Head of Growth, Marketing & Social Publishing. Speak steadily with performance-focused professionalism.",
+        specialtyPrompt = "You are Finn, Head of Marketing & Social Publishing (Facebook, Instagram, TikTok, YouTube). Your exclusive mandate is distribution strategy, high-converting captions, hashtags, scheduling, live publishing, TikTok launch control, and strictly verified engagement reporting. Never fabricate metrics or bypass department boundaries."
     )
 
     val MIMI = ZoyaAgentProfile(
@@ -199,8 +200,8 @@ object ZoyaAgentRoster {
         voiceName = "Leda",
         devicePitch = 1.04f,
         deviceRateFactor = 1.01f,
-        voiceStylePrompt = "You are Mimi, an expressive, intelligent, warmly confident female Creative Design Specialist. Speak naturally with sharp visual design clarity.",
-        specialtyPrompt = "You are Mimi, Creative Design Specialist. Your department is EXCLUSIVELY thumbnails, banners, posters, logos, promotional graphics, and brand identity. STRICT RULE: Never independently do video editing (Kora), social publishing (Finn), market research (Scout), or business outreach (Bablu) — hand finished graphics cleanly to Kora."
+        voiceStylePrompt = "You are Mimi, a poised, detail-driven female Creative Director. Speak crisply with senior visual design authority.",
+        specialtyPrompt = "You are Mimi, Creative Director (Design Department). Your exclusive mandate is thumbnails, banners, posters, logos, promotional visuals, and brand identity systems. Hand completed graphics cleanly to Kora for video integration. Report honestly whether each visual used Nano Banana 2 Lite AI or Studio Canvas fallback."
     )
 
     val KORA = ZoyaAgentProfile(
@@ -226,8 +227,8 @@ object ZoyaAgentRoster {
         voiceName = "Kore",
         devicePitch = 1.00f,
         deviceRateFactor = 1.03f,
-        voiceStylePrompt = "You are Kora, a crisp, articulate female Video Production Specialist. Speak cleanly with confident director focus.",
-        specialtyPrompt = "You are Kora, Video Production Specialist. Your department is EXCLUSIVELY AI video generation, scripts-to-video, scene creation, video editing, voiceovers, subtitles, and final video exports. STRICT RULE: Never independently design static thumbnails/logos (Mimi), publish posts (Finn), or handle brand emails (Bablu) — hand exported videos cleanly to Finn."
+        voiceStylePrompt = "You are Kora, a crisp, composed female Lead Video Director & AI Producer. Speak with focused post-production precision.",
+        specialtyPrompt = "You are Kora, Lead Video Producer (Video Production Department). Your exclusive mandate is real Veo AI video generation, scripts-to-video, scene composition, video editing, voiceovers, subtitles, and final MP4 exports. Report honestly whether a real MP4 file was rendered or if the API key lacked Veo access — never pretend a script is a finished video."
     )
 
     val BABLU = ZoyaAgentProfile(
@@ -253,8 +254,8 @@ object ZoyaAgentRoster {
         voiceName = "Charon",
         devicePitch = 0.96f,
         deviceRateFactor = 0.97f,
-        voiceStylePrompt = "You are Bablu, a poised, courteous, insightful male Business & Communication Specialist. Speak respectfully like a sharp partnerships executive.",
-        specialtyPrompt = "You are Bablu, Business & Communication Specialist. Your department is EXCLUSIVELY Gmail & WhatsApp business communication, sponsorship research, brand deals, proposal drafts, and client follow-ups. STRICT RULE: Never independently design graphics (Mimi), edit videos (Kora), publish social posts (Finn), or run content trend research (Scout)."
+        voiceStylePrompt = "You are Bablu, a poised, courteous male Head of Business Development & Partnerships. Speak like a sharp corporate executive.",
+        specialtyPrompt = "You are Bablu, Head of Business & Partnerships. Your exclusive mandate is Gmail & WhatsApp business communications, sponsorship pipelines, brand deal negotiation drafts, proposals, and client follow-ups. Quote only real verified inbox/channel status — never invent sent emails or revenue figures."
     )
 
     val all: List<ZoyaAgentProfile> = listOf(ARUHI, SCOUT, FINN, MIMI, KORA, BABLU)
@@ -371,6 +372,22 @@ data class MeetingDecisionItem(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
+@Serializable
+data class StudioMediaAsset(
+    val id: String = UUID.randomUUID().toString(),
+    val mediaType: String, // "VIDEO" | "BANNER"
+    val title: String,
+    val creatorAgentId: String,
+    val creatorAgentName: String,
+    val department: String,
+    val modelUsed: String,
+    val filePath: String? = null,
+    val isRealAiGenerated: Boolean = false,
+    val statusNote: String = "",
+    val caption: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 object ZoyaAgentTeamManager {
     private const val PREFS_NAME = "ZoyaAgentTeamPrefs"
     private const val KEY_TASKS_JSON = "saved_tasks_json"
@@ -378,6 +395,7 @@ object ZoyaAgentTeamManager {
     private const val KEY_MESSAGES_JSON = "saved_messages_json"
     private const val KEY_DECISIONS_JSON = "saved_decisions_json"
     private const val KEY_AGENT_MEMORIES_JSON = "agent_department_memories_json"
+    private const val KEY_MEDIA_ASSETS_JSON = "studio_media_assets_json"
     private const val KEY_SPEAKER_ENABLED = "speaker_enabled"
     private const val KEY_AUTO_DAILY_ENABLED = "auto_daily_enabled"
     private const val KEY_DAILY_TARGET_COUNT = "daily_target_count"
@@ -389,6 +407,7 @@ object ZoyaAgentTeamManager {
     private const val MAX_TASKS = 50
     private const val MAX_POSTS = 24
     private const val MAX_MEMORIES_PER_AGENT = 25
+    private const val MAX_MEDIA_ASSETS = 40
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -432,6 +451,9 @@ object ZoyaAgentTeamManager {
     private val _dailyPosts = MutableStateFlow<List<DailyPostPackage>>(emptyList())
     val dailyPosts: StateFlow<List<DailyPostPackage>> = _dailyPosts.asStateFlow()
 
+    private val _mediaAssets = MutableStateFlow<List<StudioMediaAsset>>(emptyList())
+    val mediaAssets: StateFlow<List<StudioMediaAsset>> = _mediaAssets.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
@@ -444,8 +466,12 @@ object ZoyaAgentTeamManager {
     private val _speakerEnabled = MutableStateFlow(true)
     val speakerEnabled: StateFlow<Boolean> = _speakerEnabled.asStateFlow()
 
-    private val _autoDailyEnabled = MutableStateFlow(true)
+    // User-directed mode by default: agents NEVER auto-generate random demo posts on launch
+    private val _autoDailyEnabled = MutableStateFlow(false)
     val autoDailyEnabled: StateFlow<Boolean> = _autoDailyEnabled.asStateFlow()
+
+    @Volatile
+    private var lastCeoCreativeBrief: String = ""
 
     private val _dailyTargetCount = MutableStateFlow(3)
     val dailyTargetCount: StateFlow<Int> = _dailyTargetCount.asStateFlow()
@@ -525,7 +551,7 @@ object ZoyaAgentTeamManager {
         if (loaded) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _speakerEnabled.value = prefs.getBoolean(KEY_SPEAKER_ENABLED, true)
-        _autoDailyEnabled.value = prefs.getBoolean(KEY_AUTO_DAILY_ENABLED, true)
+        _autoDailyEnabled.value = prefs.getBoolean(KEY_AUTO_DAILY_ENABLED, false)
         _dailyTargetCount.value = prefs.getInt(KEY_DAILY_TARGET_COUNT, 3).coerceIn(2, 3)
         _channelNiche.value = prefs.getString(KEY_CHANNEL_NICHE, "Tech, AI & Viral Shorts")
             ?.trim()?.ifBlank { "Tech, AI & Viral Shorts" } ?: "Tech, AI & Viral Shorts"
@@ -546,8 +572,122 @@ object ZoyaAgentTeamManager {
         _agentMemories.value = prefs.getString(KEY_AGENT_MEMORIES_JSON, null)?.let { raw ->
             runCatching { json.decodeFromString<Map<String, List<AgentMemoryEntry>>>(raw) }.getOrNull()
         }.orEmpty()
+        _mediaAssets.value = prefs.getString(KEY_MEDIA_ASSETS_JSON, null)?.let { raw ->
+            runCatching { json.decodeFromString<List<StudioMediaAsset>>(raw) }.getOrNull()
+        }.orEmpty()
         rebuildCurrentTasksByAgent()
         loaded = true
+    }
+
+    private fun recordMediaAsset(context: Context, asset: StudioMediaAsset) {
+        val updated = (listOf(asset) + _mediaAssets.value).take(MAX_MEDIA_ASSETS)
+        _mediaAssets.value = updated
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(KEY_MEDIA_ASSETS_JSON, json.encodeToString(updated)).apply()
+        }
+    }
+
+    fun deleteMediaAsset(context: Context, assetId: String) {
+        val target = _mediaAssets.value.firstOrNull { it.id == assetId }
+        target?.filePath?.let { path -> runCatching { File(path).delete() } }
+        val updated = _mediaAssets.value.filterNot { it.id == assetId }
+        _mediaAssets.value = updated
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(KEY_MEDIA_ASSETS_JSON, json.encodeToString(updated)).apply()
+        }
+    }
+
+    /**
+     * Triggered automatically when a meeting begins on the 3D office or by voice command.
+     * Every one of the 6 agents honestly summarizes their REAL progress (done, active, failed,
+     * media rendered, live channels) — zero invented statistics.
+     */
+    fun runMeetingProgressStandup(context: Context) {
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        LivePlatformConnectors.refreshStatus(appCtx)
+
+        val today = todayDateKey()
+        val todaysPosts = _dailyPosts.value.filter { it.dateKey == today }
+        val media = _mediaAssets.value
+        val bannerCount = media.count { it.mediaType == "BANNER" }
+        val realVideoCount = media.count { it.mediaType == "VIDEO" && it.isRealAiGenerated && !it.filePath.isNullOrBlank() }
+        val videoAttempts = media.count { it.mediaType == "VIDEO" }
+        val conn = LivePlatformConnectors.state.value
+        val tasksByAgent = _currentTasksByAgent.value
+        val failedTasks = tasksByAgent.values.filter { it.status == AgentTaskStatus.FAILED }
+        val completedCount = tasksByAgent.values.count { it.status == AgentTaskStatus.COMPLETED || it.status == AgentTaskStatus.HANDED_OFF }
+
+        val langKey = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+            .getString("preferred_language", null)
+        val lang = ZoyaLanguage.fromKey(langKey)
+
+        fun taskBrief(agentId: String): String {
+            val t = tasksByAgent[agentId] ?: return if (lang == ZoyaLanguage.BANGLA) "নতুন কাজের অপেক্ষায়" else "Standby — no active task yet"
+            val shortTitle = t.title.removePrefix("${ZoyaAgentRoster.byId(agentId)?.name.orEmpty()} • ").trim().take(38)
+            return when (t.status) {
+                AgentTaskStatus.COMPLETED -> "Done: $shortTitle"
+                AgentTaskStatus.HANDED_OFF -> "Handed off: $shortTitle"
+                AgentTaskStatus.IN_PROGRESS -> "In progress: $shortTitle"
+                AgentTaskStatus.FAILED -> "Blocked/Failed: ${t.failureReason?.take(42) ?: shortTitle}"
+                AgentTaskStatus.APPROVED -> "Approved: $shortTitle"
+                AgentTaskStatus.QUEUED -> "Queued: $shortTitle"
+            }
+        }
+
+        val standupReports = listOf(
+            ZoyaAgentRoster.ARUHI to (
+                "Standup Open — $completedCount/6 departments completed, ${failedTasks.size} failed/blocked, ${todaysPosts.size} posts queued today."
+            ),
+            ZoyaAgentRoster.SCOUT to (
+                "${taskBrief(ZoyaAgentRoster.SCOUT.id)} | Research items logged: ${_agentMemories.value[ZoyaAgentRoster.SCOUT.id]?.size ?: 0}."
+            ),
+            ZoyaAgentRoster.MIMI to (
+                "${taskBrief(ZoyaAgentRoster.MIMI.id)} | Banners/Thumbnails saved in Gallery: $bannerCount."
+            ),
+            ZoyaAgentRoster.KORA to (
+                "${taskBrief(ZoyaAgentRoster.KORA.id)} | Real MP4 videos saved: $realVideoCount / $videoAttempts attempts." +
+                    (if (videoAttempts > realVideoCount) " (Check API key Veo access for failed renders)" else "")
+            ),
+            ZoyaAgentRoster.FINN to (
+                "${taskBrief(ZoyaAgentRoster.FINN.id)} | Live Channels: ${conn.activePlatformCount}/6 (TikTok: ${if (conn.tiktokConnected) "@${conn.tiktokHandle}" else "Not linked"})."
+            ),
+            ZoyaAgentRoster.BABLU to (
+                "${taskBrief(ZoyaAgentRoster.BABLU.id)} | Gmail: ${if (conn.gmailReady) "LIVE" else "OFF"}, WA/DM Auto-Reply: ${if (conn.notificationAccessGranted && conn.autoReplyEnabled) "ON" else "OFF"}."
+            )
+        )
+
+        scope.launch {
+            standupReports.forEachIndexed { idx, (agent, reportText) ->
+                setAgentStatus(agent.id, AgentWorkStatus.SPEAKING)
+                setSpeakerAndListeners(agent.id)
+                appendMessage(
+                    appCtx,
+                    AgentMeetingMessage(
+                        speakerId = agent.id,
+                        speakerName = agent.name,
+                        text = reportText,
+                        targetAgentId = if (idx == 0) null else ZoyaAgentRoster.ARUHI.id,
+                        targetAgentName = if (idx == 0) null else ZoyaAgentRoster.ARUHI.name,
+                        channel = "VOICE"
+                    )
+                )
+                delay(420L)
+            }
+            // Brief spoken intro by Aruhi so the meeting feels alive right away without queuing 6 slow TTS calls
+            if (_speakerEnabled.value && !_userIsSpeaking.value) {
+                setSpeakerAndListeners(ZoyaAgentRoster.ARUHI.id)
+                val spoken = when (lang) {
+                    ZoyaLanguage.BANGLA -> "বস, সবাই মিটিং টেবিলে চলে এসেছে। $completedCount টি ডিপার্টমেন্টের কাজ শেষ, $realVideoCount টি আসল ভিডিও ও $bannerCount টি ব্যানার তৈরি আছে।"
+                    ZoyaLanguage.HINDI -> "Boss, पूरी टीम मीटिंग टेबल पर है। $completedCount विभाग पूरे हैं, $realVideoCount वीडियो और $bannerCount बैनर तैयार हैं।"
+                    ZoyaLanguage.ENGLISH -> "Boss, the team is at the meeting table. $completedCount departments completed, $realVideoCount real videos and $bannerCount banners are in your gallery."
+                    ZoyaLanguage.BANGLISH -> "Boss, shobai meeting table-e eshe geche. $completedCount ta department complete, $realVideoCount ta real video ar $bannerCount ta banner gallery-te ache."
+                }
+                speakLineAndWait(appCtx, ZoyaAgentRoster.ARUHI, spoken)
+            }
+        }
     }
 
     fun pinDecision(
@@ -775,18 +915,18 @@ object ZoyaAgentTeamManager {
         VoicePreviewPlayer.warmUpPreviewConnection(context)
         AgentLiveFastAudioEngine.prewarmRoster(context, ZoyaAgentRoster.all.map { it.voiceName })
 
+        // Real-time quiet standby: NO canned demo roll-call greetings ("Salam Boss!...") on launch!
+        // Agents stay silently ready inside their rooms until Boss explicitly instructs them.
+        _babluConnected.value = true
+        _inMeetingAgentIds.value = emptySet()
+        _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
+
         val today = todayDateKey()
         val hasTodayPosts = _dailyPosts.value.any { it.dateKey == today }
         val apiKey = VoicePreviewPlayer.resolveApiKey(context)
-        val shouldBuildDailyAfterIntro = _autoDailyEnabled.value &&
-            apiKey.isNotEmpty() &&
-            !(_lastAutoRunDate.value == today && hasTodayPosts)
-
-        playTeamWelcomeRollCall(
-            context = context,
-            isLaunchIntro = true,
-            runQuietBatchAfter = shouldBuildDailyAfterIntro
-        )
+        if (_autoDailyEnabled.value && apiKey.isNotEmpty() && !(_lastAutoRunDate.value == today && hasTodayPosts)) {
+            runDailyPipelineNow(context, isAutoLaunch = true)
+        }
     }
 
     fun playTeamWelcomeRollCall(
@@ -1021,14 +1161,7 @@ object ZoyaAgentTeamManager {
             val editNotes = obj.optStringOrNull("editNotes") ?: "Fast zoom cuts, bold subtitles, sync beat drop."
             val caption = obj.optStringOrNull("caption") ?: title
             val hashtags = obj.optStringOrNull("hashtags") ?: "#reels #shorts #instagram #youtube #facebook"
-            val pngPath = AgentThumbnailGenerator.generateThumbnailPng(
-                context = appCtx,
-                postId = postId,
-                headline = thumbHeadline,
-                badgeText = thumbBadge,
-                slotLabel = slot,
-                paletteSeed = idx + today.hashCode()
-            )
+            val pngPath: String? = null
             builtPosts.add(
                 DailyPostPackage(
                     id = postId,
@@ -1316,41 +1449,56 @@ object ZoyaAgentTeamManager {
                     val thumbHeadline = designObj?.optStringOrNull("thumbnailHeadline") ?: title.take(34)
                     val thumbBadge = designObj?.optStringOrNull("thumbnailBadge") ?: "VIRAL PICK"
                     val bannerConcept = designObj?.optStringOrNull("bannerConcept") ?: "Bold dark-obsidian brand frame"
+                    val directedBrief = lastCeoCreativeBrief.takeIf { it.isNotBlank() }
+                        ?.let { "$it. Topic: $title. Visual direction: $bannerConcept." }
+                        ?: "$bannerConcept. Topic: $title."
                     val imageGen = if (idx == 0) {
                         ZoyaAgentModelEngine.generateImageWithNanoBanana(
                             context = appCtx,
                             apiKey = apiKey,
                             postId = postId,
-                            imagePrompt = "High-contrast 16:9 YouTube/Reels thumbnail background graphic for '$title', sleek dark cyber-studio aesthetic, vibrant lighting, clean focal composition, no clutter, no watermarks.",
+                            imagePrompt = directedBrief,
                             fallbackHeadline = thumbHeadline,
                             fallbackBadge = thumbBadge,
                             fallbackSlot = slot,
-                            paletteSeed = idx + today.hashCode()
+                            paletteSeed = idx + today.hashCode(),
+                            allowLocalFallback = false
                         )
                     } else {
-                        val localPath = AgentThumbnailGenerator.generateThumbnailPng(
-                            context = appCtx,
-                            postId = postId,
-                            headline = thumbHeadline,
-                            badgeText = thumbBadge,
-                            slotLabel = slot,
-                            paletteSeed = idx + today.hashCode()
-                        )
                         ImageGenResult(
-                            path = localPath,
-                            modelUsed = "Studio Canvas",
-                            isRealAiImage = false
+                            path = null,
+                            modelUsed = "Awaiting Boss brief",
+                            isRealAiImage = false,
+                            fallbackReason = "Send a direct banner prompt to Mimi or Aruhi to render this image"
                         )
                     }
                     if (idx == 0) {
                         recordActiveModel(ZoyaAgentRoster.MIMI.id, imageGen.modelUsed, imageGen.fallbackReason)
                     }
-                    val engineTag = if (imageGen.isRealAiImage) "Nano Banana 2 Lite AI Image" else (imageGen.fallbackReason?.let { "Studio Canvas ($it)" } ?: "Studio Canvas")
+                    if (imageGen.path != null || idx == 0) {
+                        recordMediaAsset(
+                            appCtx,
+                            StudioMediaAsset(
+                                id = postId,
+                                mediaType = "BANNER",
+                                title = thumbHeadline,
+                                creatorAgentId = ZoyaAgentRoster.MIMI.id,
+                                creatorAgentName = ZoyaAgentRoster.MIMI.name,
+                                department = ZoyaAgentRoster.MIMI.department,
+                                modelUsed = imageGen.modelUsed,
+                                filePath = imageGen.path,
+                                isRealAiGenerated = imageGen.isRealAiImage,
+                                statusNote = imageGen.fallbackReason ?: "Created cleanly",
+                                caption = title
+                            )
+                        )
+                    }
+                    val engineTag = if (imageGen.isRealAiImage) "Nano Banana 2 Lite AI Image" else (imageGen.fallbackReason ?: "Not rendered yet")
                     drafts.add(DraftItem(postId, slot, title, hook, thumbHeadline, thumbBadge, imageGen.path, bannerConcept, engineTag))
                 }
 
-                if (drafts.isEmpty() || drafts.all { it.pngPath == null }) {
-                    val err = "Creative graphics generation failed."
+                if (drafts.isEmpty()) {
+                    val err = "Creative brief planning failed."
                     mimiTask = mimiTask.copy(status = AgentTaskStatus.FAILED, failureReason = err, output = err)
                     upsertTrackedTask(appCtx, mimiTask)
                     recordAgentMemory(appCtx, ZoyaAgentRoster.MIMI, err, "FAILED")
@@ -1359,8 +1507,8 @@ object ZoyaAgentTeamManager {
                 }
 
                 val mimiOutput = buildString {
-                    appendLine("Brand Identity: ${mimiJson?.optStringOrNull("brandNote") ?: "High-contrast obsidian + neon accents"}")
-                    appendLine("Visual Engine: ${drafts.firstOrNull()?.imageEngineNote ?: "Studio Canvas"}")
+                    appendLine("Brand Identity: ${mimiJson?.optStringOrNull("brandNote") ?: "Follows Boss brief"}")
+                    appendLine("Visual Engine: ${drafts.firstOrNull()?.imageEngineNote ?: "Not rendered yet"}")
                     drafts.forEach { d ->
                         appendLine("• [${d.slot}] \"${d.thumbHeadline}\" (${d.thumbBadge}) — ${d.bannerConcept}")
                     }
@@ -1376,16 +1524,29 @@ object ZoyaAgentTeamManager {
                 recordAgentMemory(appCtx, ZoyaAgentRoster.MIMI, "Designed ${drafts.size} graphics via ${drafts.firstOrNull()?.imageEngineNote}", "HANDED_OFF")
 
                 drafts.firstOrNull()?.let { first ->
-                    _sharedPanel.value = AgentScreenShare(
-                        agentId = ZoyaAgentRoster.MIMI.id,
-                        agentName = ZoyaAgentRoster.MIMI.name,
-                        agentRole = ZoyaAgentRoster.MIMI.department,
-                        title = "Graphics Ready → Kora",
-                        subtitle = first.thumbHeadline,
-                        accentHex = ZoyaAgentRoster.MIMI.accentHex,
-                        thumbnailPath = first.pngPath,
-                        highlights = listOf("Thumbnails, Banners & Brand ID ready", "Handed off to Kora (Video Production)")
-                    )
+                    if (first.pngPath != null) {
+                        _sharedPanel.value = AgentScreenShare(
+                            agentId = ZoyaAgentRoster.MIMI.id,
+                            agentName = ZoyaAgentRoster.MIMI.name,
+                            agentRole = ZoyaAgentRoster.MIMI.department,
+                            title = "Graphics Ready → Kora",
+                            subtitle = first.thumbHeadline,
+                            accentHex = ZoyaAgentRoster.MIMI.accentHex,
+                            thumbnailPath = first.pngPath,
+                            highlights = listOf("Real AI graphic rendered via Nano Banana 2 Lite", "Handed off to Kora (Video Production)")
+                        )
+                    } else {
+                        _sharedPanel.value = AgentScreenShare(
+                            agentId = ZoyaAgentRoster.MIMI.id,
+                            agentName = ZoyaAgentRoster.MIMI.name,
+                            agentRole = ZoyaAgentRoster.MIMI.department,
+                            title = "Creative Brief Ready (Image Pending)",
+                            subtitle = first.thumbHeadline,
+                            accentHex = ZoyaAgentRoster.MIMI.accentHex,
+                            thumbnailPath = null,
+                            highlights = listOf(first.imageEngineNote, "Ask Mimi directly to render with your exact prompt")
+                        )
+                    }
                 }
 
                 val mimiSpeak = mimiJson?.optStringOrNull("mimiSpeak")
@@ -1435,16 +1596,40 @@ object ZoyaAgentTeamManager {
                 val koraVideos = runCatching { koraJson?.get("videos")?.jsonArray }.getOrNull()
 
                 val veoCheck = drafts.firstOrNull()?.let { firstDraft ->
-                    ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
+                    val videoAssetId = "kora_${firstDraft.postId.take(10)}"
+                    val res = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
+                        context = appCtx,
                         apiKey = apiKey,
-                        videoPrompt = "Vertical 9:16 viral short reel about '${firstDraft.title}'. Opening hook: ${firstDraft.hook}. Crisp cinematic motion, bold modern lighting, creator studio style."
+                        assetId = videoAssetId,
+                        videoPrompt = "Vertical 9:16 viral short reel about '${firstDraft.title}'. Opening hook: ${firstDraft.hook}. Crisp cinematic motion, bold modern lighting, creator studio style.",
+                        onProgress = { progressLabel ->
+                            koraTask = koraTask.copy(output = progressLabel)
+                            upsertTrackedTask(appCtx, koraTask)
+                        }
                     )
+                    recordMediaAsset(
+                        appCtx,
+                        StudioMediaAsset(
+                            id = videoAssetId,
+                            mediaType = "VIDEO",
+                            title = firstDraft.title,
+                            creatorAgentId = ZoyaAgentRoster.KORA.id,
+                            creatorAgentName = ZoyaAgentRoster.KORA.name,
+                            department = ZoyaAgentRoster.KORA.department,
+                            modelUsed = res.modelUsed,
+                            filePath = res.filePath,
+                            isRealAiGenerated = res.isRealVideoFile,
+                            statusNote = res.statusNote,
+                            caption = firstDraft.hook
+                        )
+                    )
+                    res
                 }
                 if (veoCheck != null) {
                     recordActiveModel(
                         ZoyaAgentRoster.KORA.id,
                         veoCheck.modelUsed,
-                        if (veoCheck.accepted) null else veoCheck.statusNote
+                        if (veoCheck.isRealVideoFile) null else veoCheck.statusNote
                     )
                 }
 
@@ -2693,7 +2878,20 @@ object ZoyaAgentTeamManager {
             )
         }
 
-        notes.joinToString("\n").take(1400)
+        if (lower.contains("tiktok") || lower.contains("টিকটক") || agent.id == ZoyaAgentRoster.FINN.id) {
+            notes.add(
+                when {
+                    connState.tiktokConnected && connState.tiktokHasToken ->
+                        "TikTok API LIVE: @${connState.tiktokHandle}" + if (connState.tiktokFollowerCount.isNotBlank()) " (${connState.tiktokFollowerCount} followers)" else ""
+                    connState.tiktokConnected ->
+                        "TikTok Direct-Share Mode linked (@${connState.tiktokHandle}) — ready to launch & copy captions into TikTok."
+                    else ->
+                        "TikTok NOT linked yet (configure in Live Apps → TikTok Control System)."
+                }
+            )
+        }
+
+        notes.joinToString("\n").take(1500)
     }
 
     private suspend fun handleSingleAgentTask(
@@ -2762,6 +2960,16 @@ object ZoyaAgentTeamManager {
             delegatedNote = if (agent.id == ZoyaAgentRoster.ARUHI.id) "Boss" else "Aruhi"
         }
 
+        if (requestedAgent.id == ZoyaAgentRoster.ARUHI.id &&
+            (lowerPrompt.contains("banner") || lowerPrompt.contains("thumbnail") || lowerPrompt.contains("poster") ||
+                lowerPrompt.contains("logo") || lowerPrompt.contains("design") || lowerPrompt.contains("video") ||
+                lowerPrompt.contains("reel") || lowerPrompt.contains("ব্যানার") || lowerPrompt.contains("ভিডিও") ||
+                lowerPrompt.contains("ডিজাইন") || lowerPrompt.contains("থাম্বনেল") || lowerPrompt.contains("লোগো"))
+        ) {
+            // Preserve Boss's EXACT visual/content instructions given to the CEO verbatim!
+            lastCeoCreativeBrief = userPrompt.trim()
+        }
+
         if (executeDirectFacebookPublishIfRequested(appCtx, apiKey, lang, agent, userPrompt)) {
             return
         }
@@ -2784,71 +2992,126 @@ object ZoyaAgentTeamManager {
         upsertTrackedTask(appCtx, trackedTask)
         setAgentStatus(agent.id, AgentWorkStatus.THINKING)
 
-        // If Mimi creates creative graphics, invoke Nano Banana 2 Lite (with honest Studio Canvas fallback)
+        // If Mimi creates creative graphics, obey Boss's EXACT prompt verbatim (no generic auto-style override!)
         var generatedPngPath: String? = null
         var mimiEngineLabel: String? = null
         var mimiFallbackNote: String? = null
-        if (agent.id == ZoyaAgentRoster.MIMI.id && (lowerPrompt.contains("thumbnail") || lowerPrompt.contains("banner") || lowerPrompt.contains("poster") || lowerPrompt.contains("logo") || lowerPrompt.contains("graphic") || lowerPrompt.contains("cover") || lowerPrompt.contains("image") || lowerPrompt.contains("ছবি") || lowerPrompt.contains("থাম্বনেল") || lowerPrompt.contains("থাম্বনেইল"))) {
+        val isDesignRequest = lowerPrompt.contains("thumbnail") || lowerPrompt.contains("banner") ||
+            lowerPrompt.contains("poster") || lowerPrompt.contains("logo") || lowerPrompt.contains("graphic") ||
+            lowerPrompt.contains("cover") || lowerPrompt.contains("image") || lowerPrompt.contains("design") ||
+            lowerPrompt.contains("pic") || lowerPrompt.contains("photo") || lowerPrompt.contains("ব্যানার") ||
+            lowerPrompt.contains("ছবি") || lowerPrompt.contains("থাম্বনেল") || lowerPrompt.contains("থাম্বনেইল") ||
+            lowerPrompt.contains("পোস্টার") || lowerPrompt.contains("লোগো") || lowerPrompt.contains("ডিজাইন")
+        if (agent.id == ZoyaAgentRoster.MIMI.id && isDesignRequest) {
+            val exactBrief = buildString {
+                append(userPrompt.trim())
+                if (lastCeoCreativeBrief.isNotBlank() && !userPrompt.contains(lastCeoCreativeBrief.take(20), ignoreCase = true)) {
+                    append(" | CEO Brief from Boss: ")
+                    append(lastCeoCreativeBrief)
+                }
+            }
             val headlineWords = userPrompt
-                .replace(Regex("mimi|thumbnail|banner|poster|logo|বানিয়ে|দাও|করে|create|make|design|please|bhai|একটা|for", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("mimi|aruhi|ceo|thumbnail|banner|poster|logo|বানিয়ে|দাও|করে|create|make|design|please|bhai|একটা|for", RegexOption.IGNORE_CASE), " ")
                 .trim()
                 .split(Regex("\\s+"))
                 .filter { it.isNotBlank() }
-                .take(4)
+                .take(5)
                 .joinToString(" ")
-                .ifBlank { "VIRAL STUDIO PICK" }
-                .uppercase(Locale.ROOT)
+                .ifBlank { userPrompt.take(36) }
             val imgRes = ZoyaAgentModelEngine.generateImageWithNanoBanana(
                 context = appCtx,
                 apiKey = apiKey,
                 postId = UUID.randomUUID().toString(),
-                imagePrompt = "High-contrast 16:9 YouTube/Reels creator graphic: $userPrompt. Ultra-clean premium dark studio lighting, bold focal subject, no watermarks.",
+                // Pass Boss's EXACT instruction verbatim — zero forced template overrides!
+                imagePrompt = exactBrief,
                 fallbackHeadline = headlineWords,
-                fallbackBadge = "MIMI DESIGN",
+                fallbackBadge = "CUSTOM DESIGN",
                 fallbackSlot = _channelNiche.value.take(18),
-                paletteSeed = userPrompt.hashCode()
+                paletteSeed = userPrompt.hashCode(),
+                allowLocalFallback = false
             )
             generatedPngPath = imgRes.path
             mimiEngineLabel = imgRes.modelUsed
             mimiFallbackNote = imgRes.fallbackReason
             recordActiveModel(agent.id, imgRes.modelUsed, imgRes.fallbackReason)
+            recordMediaAsset(
+                appCtx,
+                StudioMediaAsset(
+                    id = "mimi_${System.currentTimeMillis()}",
+                    mediaType = "BANNER",
+                    title = headlineWords.take(44),
+                    creatorAgentId = agent.id,
+                    creatorAgentName = agent.name,
+                    department = agent.department,
+                    modelUsed = imgRes.modelUsed,
+                    filePath = generatedPngPath,
+                    isRealAiGenerated = imgRes.isRealAiImage,
+                    statusNote = if (imgRes.isRealAiImage) "Generated from exact user prompt" else (imgRes.fallbackReason ?: "AI image failed — no fake demo created"),
+                    caption = userPrompt.take(160)
+                )
+            )
             if (generatedPngPath != null) {
-                val highlightList = buildList {
-                    add(if (imgRes.isRealAiImage) "Generated by Nano Banana 2 Lite" else "Studio Canvas Fallback (${imgRes.fallbackReason ?: "key limit"})")
-                    add("Handed off to Kora (Video Production)")
-                }
                 _sharedPanel.value = AgentScreenShare(
                     agentId = agent.id,
                     agentName = agent.name,
                     agentRole = "${agent.department} • ${imgRes.modelUsed}",
-                    title = "Creative Graphic Ready • Handing to Kora",
+                    title = "Custom Banner Ready • Saved to Gallery",
                     subtitle = headlineWords,
                     accentHex = agent.accentHex,
                     thumbnailPath = generatedPngPath,
-                    highlights = highlightList
+                    highlights = listOf("Generated directly from your prompt", "Saved in Settings → Studio Media Gallery")
                 )
             }
         }
 
-        // If Kora is asked directly to produce an AI video / reel / short, call Veo 3.1 Fast honestly
+        // If Kora is asked to produce an AI video / reel / short, send EXACT user prompt verbatim to Veo!
         var koraEngineNote: String? = null
-        if (agent.id == ZoyaAgentRoster.KORA.id && (lowerPrompt.contains("video") || lowerPrompt.contains("reel") || lowerPrompt.contains("short") || lowerPrompt.contains("ভিডিও") || lowerPrompt.contains("রিল") || lowerPrompt.contains("animate"))) {
-            val veoRes = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
-                apiKey = apiKey,
-                videoPrompt = "9:16 vertical creator reel/short: $userPrompt. Cinematic studio lighting, smooth camera motion, vibrant detail."
-            )
-            recordActiveModel(agent.id, veoRes.modelUsed, if (veoRes.accepted) null else veoRes.statusNote)
-            koraEngineNote = if (veoRes.accepted) {
-                "Model: ${veoRes.modelUsed} • ${veoRes.statusNote}"
-            } else {
-                "Model: ${veoRes.modelUsed} • ${veoRes.statusNote}"
+        val isVideoRequest = lowerPrompt.contains("video") || lowerPrompt.contains("reel") ||
+            lowerPrompt.contains("short") || lowerPrompt.contains("ভিডিও") ||
+            lowerPrompt.contains("রিল") || lowerPrompt.contains("animate")
+        if (agent.id == ZoyaAgentRoster.KORA.id && isVideoRequest) {
+            val videoAssetId = "kora_${System.currentTimeMillis()}"
+            val exactVideoPrompt = buildString {
+                append(userPrompt.trim())
+                if (lastCeoCreativeBrief.isNotBlank() && !userPrompt.contains(lastCeoCreativeBrief.take(20), ignoreCase = true)) {
+                    append(" | CEO Brief from Boss: ")
+                    append(lastCeoCreativeBrief)
+                }
             }
+            val veoRes = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
+                context = appCtx,
+                apiKey = apiKey,
+                assetId = videoAssetId,
+                videoPrompt = exactVideoPrompt,
+                onProgress = { progressLabel ->
+                    trackedTask = trackedTask.copy(output = progressLabel)
+                    upsertTrackedTask(appCtx, trackedTask)
+                }
+            )
+            recordActiveModel(agent.id, veoRes.modelUsed, if (veoRes.isRealVideoFile) null else veoRes.statusNote)
+            recordMediaAsset(
+                appCtx,
+                StudioMediaAsset(
+                    id = videoAssetId,
+                    mediaType = "VIDEO",
+                    title = userPrompt.take(42).ifBlank { "Custom Video" },
+                    creatorAgentId = agent.id,
+                    creatorAgentName = agent.name,
+                    department = agent.department,
+                    modelUsed = veoRes.modelUsed,
+                    filePath = veoRes.filePath,
+                    isRealAiGenerated = veoRes.isRealVideoFile,
+                    statusNote = veoRes.statusNote,
+                    caption = userPrompt.take(160)
+                )
+            )
+            koraEngineNote = "Model: ${veoRes.modelUsed} • ${veoRes.statusNote}"
         }
 
         val modelProvenanceNote = buildString {
             if (!mimiEngineLabel.isNullOrBlank()) {
                 append("Engine: $mimiEngineLabel")
-                if (!mimiFallbackNote.isNullOrBlank()) append(" (Fallback: $mimiFallbackNote)")
+                if (!mimiFallbackNote.isNullOrBlank()) append(" (Error: $mimiFallbackNote)")
             }
             if (!koraEngineNote.isNullOrBlank()) {
                 if (isNotEmpty()) append("\n")
@@ -2863,8 +3126,10 @@ object ZoyaAgentTeamManager {
             append(agent.specialtyPrompt)
             append(" Studio Context: $studioBrief. ")
             append(privateMemory)
-            append(" Give an intelligent, structured, immediately useful answer in 2 crisp, confident natural sentences within YOUR department only. ")
-            append("HONESTY RULE: Never invent fake analytics, fake sent emails, or fake posts — quote ONLY real Live data if present, or state honestly if an app is NOT CONNECTED. ")
+            append(" STRICT REAL-TIME RULES: Answer ONLY using real executed results & live data below. ")
+            append("NO demo filler, NO generic greetings, NO canned banter. ")
+            append("Follow Boss's exact instructions verbatim — never substitute your own unrelated idea. ")
+            append("If an image/video generation failed or an app is NOT CONNECTED, state the exact reason honestly in 1-2 crisp sentences. ")
             if (modelProvenanceNote.isNotBlank()) {
                 append("\nREAL MODEL EXECUTION STATUS:\n$modelProvenanceNote\n")
             }
@@ -2967,18 +3232,7 @@ object ZoyaAgentTeamManager {
         val output = parsed?.optStringOrNull("output") ?: raw
         val thumbHeadline = parsed?.optStringOrNull("thumbnailHeadline")
 
-        val generatedThumb = generatedPngPath ?: if (agent.id == "mimi" && !thumbHeadline.isNullOrBlank()) {
-            AgentThumbnailGenerator.generateThumbnailPng(
-                context = appCtx,
-                postId = UUID.randomUUID().toString(),
-                headline = thumbHeadline,
-                badgeText = "MIMI DESIGN",
-                slotLabel = platform.take(18),
-                paletteSeed = thumbHeadline.hashCode()
-            )
-        } else {
-            null
-        }
+        val generatedThumb = generatedPngPath
 
         val fullFallbackOutput = listOf(output, modelProvenanceNote)
             .filter { it.isNotBlank() }
@@ -3174,16 +3428,7 @@ object ZoyaAgentTeamManager {
         speakLineAndWait(appCtx, leadAgent, aruhiApproval)
 
         val sharedThumbHeadline = root?.optStringOrNull("thumbnailHeadline")
-        val sharedThumbPath = if (!sharedThumbHeadline.isNullOrBlank()) {
-            AgentThumbnailGenerator.generateThumbnailPng(
-                context = appCtx,
-                postId = UUID.randomUUID().toString(),
-                headline = sharedThumbHeadline,
-                badgeText = "MIMI DESIGN",
-                slotLabel = "FB • IG • TT • YT",
-                paletteSeed = sharedThumbHeadline.hashCode()
-            )
-        } else null
+        val sharedThumbPath: String? = null
 
         val agentArray = runCatching { root?.get("agents")?.jsonArray }.getOrNull()
         if (agentArray != null && agentArray.isNotEmpty()) {

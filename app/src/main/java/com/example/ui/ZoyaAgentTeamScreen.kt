@@ -176,7 +176,6 @@ fun ZoyaAgentTeamScreen() {
     var mediaVolumePercent by remember { mutableIntStateOf(VoicePreviewPlayer.getMediaVolumePercent(context)) }
 
     var showBoardView by remember { mutableStateOf(false) }
-    var show3DOffice by remember { mutableStateOf(prefs.getBoolean("home_3d_office", true)) }
     var boardInitialTab by remember { mutableIntStateOf(0) }
     var selectedAgentId by remember { mutableStateOf<String?>(null) }
     var boardFilterAgentId by remember { mutableStateOf<String?>(null) }
@@ -213,6 +212,7 @@ fun ZoyaAgentTeamScreen() {
 
     LaunchedEffect(Unit) {
         ZoyaAgentTeamManager.ensureLoaded(context)
+        kotlinx.coroutines.delay(900L)
         ZoyaAgentTeamManager.checkAndRunDailyPipelineIfDue(context)
     }
 
@@ -558,7 +558,7 @@ fun ZoyaAgentTeamScreen() {
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "Live ${liveConnState.activePlatformCount}/5",
+                                text = "Live ${liveConnState.activePlatformCount}/6",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
@@ -694,37 +694,17 @@ fun ZoyaAgentTeamScreen() {
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Compact single-row Voice & Main AI Command Hub bar
-                        CompactIntelligenceStrip(
-                            hostName = hostDisplayName,
-                            hostInitial = hostInitial,
-                            statusLabel = when {
-                                isMicActive -> "Listening"
-                                isRunningPipeline -> "Running"
-                                isBusy -> "Interrupt"
-                                handsFreeEnabled -> "Auto ON"
-                                else -> "Speak"
-                            },
-                            isSpeaking = isMicActive,
-                            isBusy = isBusy || isRunningPipeline,
-                            activeModelCount = ZoyaAgentRoster.all.size,
-                            audioLevel = micRmsLevel,
-                            onClick = { startVoicePrompt() }
-                        )
-
-                        // Live Screen Share Card OR Interactive 3D Night AI Office OR Compact List Deck
+                        // Live Screen Share Card OR Clean Full-Height Animated CEO HUD
                         AnimatedContent(
-                            targetState = when {
-                                sharedPanel != null -> "share"
-                                show3DOffice -> "office3d"
-                                else -> "deck"
-                            },
+                            targetState = if (sharedPanel != null) "share" else "hud",
                             transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(160)) },
                             label = "home_mode_switch",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
                         ) { mode ->
+                            val isMeetingMode = inMeetingAgentIds.size >= 2
+
                             when (mode) {
                                 "share" -> {
                                     sharedPanel?.let { activeShare ->
@@ -735,114 +715,22 @@ fun ZoyaAgentTeamScreen() {
                                         )
                                     }
                                 }
-                                "office3d" -> {
-                                    val voiceMeetingActive = inMeetingAgentIds.size >= 2
-                                    var manualMeetingOverride by remember { mutableStateOf<Boolean?>(null) }
-                                    LaunchedEffect(voiceMeetingActive) {
-                                        if (voiceMeetingActive) manualMeetingOverride = true
-                                    }
-                                    val isMeetingMode = manualMeetingOverride ?: voiceMeetingActive
-
-                                    ZoyaNightOffice3DCard(
+                                else -> {
+                                    ZoyaHudCommandCard(
                                         statuses = statuses,
                                         activeSpeakerId = activeSpeakerId,
                                         selectedAgentId = selectedAgentId,
                                         isMicActive = isMicActive,
                                         isMeetingMode = isMeetingMode,
-                                        babluConnected = babluConnected,
+                                        micRmsLevel = micRmsLevel,
                                         activeModelByAgent = activeModelByAgent,
                                         modelNotesByAgent = modelNotesByAgent,
-                                        currentTasksByAgent = currentTasksByAgent,
+                                        currentTasksByAgent = currentTasksByAgent.mapValues { it.value.title },
                                         onAgentSelected = { clickedId ->
                                             selectedAgentId = if (selectedAgentId == clickedId) null else clickedId
                                         },
-                                        onToggleMeetingMode = {
-                                            manualMeetingOverride = !isMeetingMode
-                                        },
-                                        onSwitchToCompactDeck = {
-                                            show3DOffice = false
-                                            prefs.edit().putBoolean("home_3d_office", false).apply()
-                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                }
-                                else -> {
-                                    val orderedAgents = listOf(
-                                        ZoyaAgentRoster.ARUHI,
-                                        ZoyaAgentRoster.SCOUT,
-                                        ZoyaAgentRoster.FINN,
-                                        ZoyaAgentRoster.BABLU,
-                                        ZoyaAgentRoster.MIMI,
-                                        ZoyaAgentRoster.KORA
-                                    )
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .verticalScroll(rememberScrollState()),
-                                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "AI Model Command Deck",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = SilverMuted
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = Color(0xFF131A33),
-                                                border = BorderStroke(0.9.dp, Color(0xFF6366F1).copy(alpha = 0.45f)),
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .clip(RoundedCornerShape(50))
-                                                    .clickable {
-                                                        show3DOffice = true
-                                                        prefs.edit().putBoolean("home_3d_office", true).apply()
-                                                    }
-                                                    .testTag("toggle_home_3d_office_button")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Groups,
-                                                        contentDescription = "Switch to 3D Night AI Office",
-                                                        tint = Color(0xFF60A5FA),
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    Text(
-                                                        text = "3D Office",
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 10.5.sp
-                                                        ),
-                                                        color = PearlWhite
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        orderedAgents.forEach { agent ->
-                                            CompactAgentDeckRow(
-                                                agent = agent,
-                                                status = if (isMicActive) AgentWorkStatus.LISTENING else (statuses[agent.id] ?: AgentWorkStatus.IDLE),
-                                                isSelected = selectedAgentId == agent.id,
-                                                isSpeaking = !isMicActive && activeSpeakerId == agent.id,
-                                                inMeeting = inMeetingAgentIds.contains(agent.id),
-                                                isStandby = agent.id == ZoyaAgentRoster.BABLU.id && !babluConnected,
-                                                activeModelLabel = activeModelByAgent[agent.id],
-                                                modelNote = modelNotesByAgent[agent.id],
-                                                currentTask = currentTasksByAgent[agent.id],
-                                                onClick = {
-                                                    selectedAgentId = if (selectedAgentId == agent.id) null else agent.id
-                                                }
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -1230,7 +1118,7 @@ fun ZoyaAgentTeamScreen() {
                     )
                     QuickPresetRow(
                         icon = Icons.Rounded.Hub,
-                        label = "Connect Live Apps (${liveConnState.activePlatformCount}/5 • WA, IG, FB, YT, Gmail)",
+                        label = "Connect Live Apps (${liveConnState.activePlatformCount}/6 • WA, IG, FB, TikTok, YT, Gmail)",
                         accent = Color(0xFF22C55E),
                         onClick = {
                             showOptionsSheet = false
