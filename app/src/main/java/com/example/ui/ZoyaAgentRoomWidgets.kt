@@ -4,12 +4,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,8 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,11 +33,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PresentToAll
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +63,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -123,409 +128,531 @@ internal fun AnimatedSoundWaveBars(
     }
 }
 
+/**
+ * Slim single-row Command Hub bar for the top of the compact Home UI.
+ * Keeps Host voice orb, reactive equalizer, and tap-to-speak / interrupt control in ~62.dp height.
+ */
 @Composable
-internal fun HostMeetingCard(
+internal fun CompactIntelligenceStrip(
     hostName: String,
     hostInitial: String,
     statusLabel: String,
     isSpeaking: Boolean,
     isBusy: Boolean,
+    activeModelCount: Int = 6,
     audioLevel: Float = 0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pulseTransition = rememberInfiniteTransition(label = "host_ring")
+    val pulseTransition = rememberInfiniteTransition(label = "compact_hub_ring")
     val ringScale by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = if (isSpeaking) 1.16f else 1.05f,
+        targetValue = if (isSpeaking) 1.22f else 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
+            animation = tween(880, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "host_ring_scale"
+        label = "compact_hub_scale"
     )
     val dynamicRingScale = if (isSpeaking) {
-        ringScale + (audioLevel.coerceIn(0f, 1f) * 0.28f)
+        ringScale + (audioLevel.coerceIn(0f, 1f) * 0.20f)
     } else {
         ringScale
     }
 
+    val borderColor = when {
+        isSpeaking -> Color(0xFF34D399)
+        isBusy -> Color(0xFF818CF8)
+        else -> Color(0xFF6366F1).copy(alpha = 0.40f)
+    }
+
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
-        border = BorderStroke(
-            width = if (isSpeaking) 2.dp else 1.2.dp,
-            color = if (isSpeaking) Color(0xFF34D399) else Color(0xFF8B5CF6).copy(alpha = 0.45f)
-        ),
+        border = BorderStroke(width = if (isSpeaking) 1.6.dp else 1.dp, color = borderColor),
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .clip(RoundedCornerShape(18.dp))
             .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF2D1B4E), Color(0xFF18223C), Color(0xFF0F172A))
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xFF1E1B42),
+                        Color(0xFF11162C),
+                        Color(0xFF0B101E)
+                    )
                 )
             )
             .clickable(onClick = onClick)
             .testTag("agent_host_banner")
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(92.dp)
-                    .graphicsLayer {
-                        scaleX = dynamicRingScale
-                        scaleY = dynamicRingScale
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        if (isSpeaking) Color(0xFF34D399).copy(alpha = (0.24f + audioLevel.coerceIn(0f, 1f) * 0.25f))
-                        else Color(0xFFC084FC).copy(alpha = 0.16f)
-                    )
-            )
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(70.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF141824))
-                    .border(
-                        width = 2.2.dp,
-                        color = if (isSpeaking) Color(0xFF34D399) else Color(0xFFC084FC).copy(alpha = 0.85f),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Text(
-                    text = hostInitial,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 28.sp
-                    ),
-                    color = PearlWhite
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF0A0D16).copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
-                modifier = Modifier.align(Alignment.BottomStart)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(36.dp)
+                            .graphicsLayer {
+                                scaleX = dynamicRingScale
+                                scaleY = dynamicRingScale
+                            }
                             .clip(CircleShape)
-                            .background(if (isSpeaking) Color(0xFF34D399) else Color(0xFF38BDF8))
+                            .background(
+                                if (isSpeaking) Color(0xFF34D399).copy(alpha = 0.26f)
+                                else Color(0xFF818CF8).copy(alpha = 0.16f)
+                            )
                     )
-                    Text(
-                        text = "$hostName • Host",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        ),
-                        color = PearlWhite,
-                        maxLines = 1
-                    )
-                    AnimatedSoundWaveBars(
-                        color = if (isSpeaking) Color(0xFF34D399) else Color(0xFF38BDF8),
-                        isAnimating = isSpeaking,
-                        barCount = 4,
-                        maxHeightDp = 13,
-                        barWidthDp = 2.2f.toInt(),
-                        audioLevel = audioLevel
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0F1426))
+                            .border(
+                                width = 1.6.dp,
+                                color = if (isSpeaking) Color(0xFF34D399) else Color(0xFFA78BFA),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = hostInitial,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            ),
+                            color = PearlWhite
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "$hostName • Main AI",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp
+                            ),
+                            color = PearlWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF16A34A).copy(alpha = 0.22f),
+                            border = BorderStroke(0.7.dp, Color(0xFF22C55E).copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier.size(9.dp)
+                                )
+                                Text(
+                                    text = "$activeModelCount AI",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color(0xFF4ADE80)
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AnimatedSoundWaveBars(
+                            color = if (isSpeaking) Color(0xFF34D399) else Color(0xFF818CF8),
+                            isAnimating = isSpeaking || isBusy,
+                            barCount = 3,
+                            maxHeightDp = 9,
+                            barWidthDp = 2,
+                            audioLevel = audioLevel
+                        )
+                        Text(
+                            text = if (isSpeaking) "Agents paused • Listening" else "Central AI Model Architecture",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = SilverMuted.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF0F1420).copy(alpha = 0.82f),
-                modifier = Modifier.align(Alignment.BottomEnd)
-            ) {
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = when {
-                        isSpeaking -> Color(0xFF34D399)
-                        isBusy -> Color(0xFFFBBF24)
-                        else -> SilverMuted
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                shape = RoundedCornerShape(50),
+                color = if (isSpeaking) Color(0xFF34D399).copy(alpha = 0.20f) else Color(0xFF0A0E1B),
+                border = BorderStroke(
+                    1.dp,
+                    if (isSpeaking) Color(0xFF34D399).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.14f)
                 )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = null,
+                        tint = when {
+                            isSpeaking -> Color(0xFF34D399)
+                            isBusy -> Color(0xFFFBBF24)
+                            else -> Color(0xFF93C5FD)
+                        },
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = when {
+                            isSpeaking -> Color(0xFF6EE7B7)
+                            isBusy -> Color(0xFFFDE68A)
+                            else -> PearlWhite
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
 }
 
+/**
+ * Slim obsidian "Command Deck" row for a single specialized AI agent (~54.dp collapsed).
+ * Tapping smoothly expands its department capability summary and current task note.
+ */
 @Composable
-internal fun MeetingAgentTile(
+internal fun CompactAgentDeckRow(
     agent: ZoyaAgentProfile,
     status: AgentWorkStatus,
     isSelected: Boolean,
     isSpeaking: Boolean,
-    isCompactRow: Boolean,
     inMeeting: Boolean = false,
+    isStandby: Boolean = false,
+    activeModelLabel: String? = null,
+    modelNote: String? = null,
     currentTask: AgentTaskItem? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val badgeColor = Color(agent.badgeHex)
     val accent = Color(agent.accentHex)
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(agent.avatarRes)
     } else null
     val active = isSpeaking || status == AgentWorkStatus.THINKING || status == AgentWorkStatus.SPEAKING
     val isFailed = currentTask?.status == AgentTaskStatus.FAILED
+    val displayModel = activeModelLabel?.takeIf { it.isNotBlank() } ?: agent.primaryModelLabel
+    val isFallback = !modelNote.isNullOrBlank() ||
+        displayModel.contains("Fallback", ignoreCase = true) ||
+        displayModel.contains("Canvas", ignoreCase = true)
 
-    val pulseTransition = rememberInfiniteTransition(label = "tile_pulse_${agent.id}")
-    val pulse by pulseTransition.animateFloat(
+    val pulseTransition = rememberInfiniteTransition(label = "deck_pulse_${agent.id}")
+    val avatarScale by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = if (active) 1.08f else 1f,
+        targetValue = if (active) 1.09f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(650, easing = FastOutSlowInEasing),
+            animation = tween(640, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "tile_scale_${agent.id}"
+        label = "deck_scale_${agent.id}"
     )
 
+    val borderColor = when {
+        isFailed -> Color(0xFFF87171).copy(alpha = 0.85f)
+        active -> badgeColor
+        isSelected -> badgeColor.copy(alpha = 0.80f)
+        inMeeting -> badgeColor.copy(alpha = 0.34f)
+        else -> Color.White.copy(alpha = 0.09f)
+    }
+
+    val statusDotColor = when {
+        active -> badgeColor
+        isFailed -> Color(0xFFF87171)
+        currentTask?.status == AgentTaskStatus.IN_PROGRESS || currentTask?.status == AgentTaskStatus.QUEUED -> Color(0xFFFBBF24)
+        currentTask?.status == AgentTaskStatus.APPROVED -> Color(0xFFC084FC)
+        currentTask?.status == AgentTaskStatus.HANDED_OFF || currentTask?.status == AgentTaskStatus.COMPLETED -> Color(0xFF34D399)
+        isStandby -> Color(0xFFFBBF24).copy(alpha = 0.78f)
+        inMeeting -> Color(0xFF34D399).copy(alpha = 0.85f)
+        else -> SilverMuted.copy(alpha = 0.45f)
+    }
+
+    val shortStatus = when {
+        isSpeaking -> "Speaking"
+        status == AgentWorkStatus.THINKING -> "Working"
+        isFailed -> "Failed"
+        currentTask?.status == AgentTaskStatus.IN_PROGRESS -> "Active"
+        currentTask?.status == AgentTaskStatus.HANDED_OFF -> "Sent"
+        currentTask?.status == AgentTaskStatus.COMPLETED -> "Done"
+        currentTask?.status == AgentTaskStatus.APPROVED -> "Approved"
+        isStandby -> "Standby"
+        inMeeting -> "Live"
+        else -> "Ready"
+    }
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = when {
-            isFailed -> Color(0xFFEF4444).copy(alpha = 0.12f)
-            active -> accent.copy(alpha = 0.16f)
-            else -> Color(0xFF131722)
-        },
-        border = BorderStroke(
-            width = if (active || isSelected || isFailed) 2.dp else 1.2.dp,
-            color = when {
-                isFailed -> Color(0xFFF87171)
-                active -> accent
-                isSelected -> accent.copy(alpha = 0.85f)
-                inMeeting -> Color(0xFF34D399).copy(alpha = 0.55f)
-                else -> Color.White.copy(alpha = 0.10f)
-            }
-        ),
+        shape = RoundedCornerShape(15.dp),
+        color = Color.Transparent,
+        border = BorderStroke(width = if (active || isSelected || isFailed) 1.4.dp else 0.9.dp, color = borderColor),
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(
+                Brush.horizontalGradient(
+                    colors = when {
+                        isFailed -> listOf(Color(0xFF271116), Color(0xFF0E0A0E))
+                        active -> listOf(badgeColor.copy(alpha = 0.16f), Color(0xFF0A0D15))
+                        isSelected -> listOf(badgeColor.copy(alpha = 0.11f), Color(0xFF090C14))
+                        else -> listOf(Color(0xFF101420), Color(0xFF080B12))
+                    }
+                )
+            )
             .clickable(onClick = onClick)
             .testTag("agent_tile_${agent.id}")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-        ) {
-            if (active) {
-                AnimatedSoundWaveBars(
-                    color = accent,
-                    isAnimating = true,
-                    barCount = 4,
-                    maxHeightDp = 13,
-                    barWidthDp = 2,
-                    modifier = Modifier.align(Alignment.TopStart)
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.MicOff,
-                    contentDescription = "${agent.name} listening",
-                    tint = SilverMuted.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .size(13.dp)
-                )
-            }
-
-            val taskBadgeColor = when (currentTask?.status) {
-                AgentTaskStatus.FAILED -> Color(0xFFF87171)
-                AgentTaskStatus.IN_PROGRESS, AgentTaskStatus.QUEUED -> Color(0xFFFBBF24)
-                AgentTaskStatus.APPROVED -> Color(0xFFC084FC)
-                AgentTaskStatus.HANDED_OFF, AgentTaskStatus.COMPLETED -> Color(0xFF34D399)
-                null -> if (inMeeting) Color(0xFF34D399) else SilverMuted
-            }
-            if (agent.id == "aruhi") {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = accent.copy(alpha = 0.28f),
-                    modifier = Modifier.align(Alignment.TopEnd)
-                ) {
-                    Text(
-                        text = "CEO",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = accent,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            } else if (currentTask != null || inMeeting) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(taskBadgeColor)
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth()
-                    .padding(top = 5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(if (isCompactRow) 48.dp else 54.dp)
-                        .aspectRatio(1f)
-                        .graphicsLayer {
-                            scaleX = pulse
-                            scaleY = pulse
-                        }
-                        .shadow(
-                            elevation = if (active) 12.dp else 4.dp,
-                            shape = CircleShape,
-                            ambientColor = accent.copy(alpha = 0.5f),
-                            spotColor = accent.copy(alpha = 0.5f)
-                        )
-                        .clip(CircleShape)
-                        .border(
-                            width = if (active) 2.2.dp else 1.5.dp,
-                            color = accent.copy(alpha = if (active) 1f else 0.8f),
-                            shape = CircleShape
-                        )
-                ) {
-                    AsyncImage(
-                        model = agent.avatarRes,
-                        contentDescription = "${agent.name} 3D avatar",
-                        placeholder = previewPainter,
-                        error = previewPainter,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
-                ) {
-                    Text(
-                        text = agent.name,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (isCompactRow) 12.5.sp else 13.5.sp
-                        ),
-                        color = PearlWhite,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = agent.department,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = if (active) accent else SilverMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                    val taskStatusLine = when {
-                        isSpeaking -> "Speaking live"
-                        status == AgentWorkStatus.THINKING -> "Working..."
-                        currentTask != null -> {
-                            val shortTitle = currentTask.title
-                                .removePrefix("${agent.name} • ")
-                                .trim()
-                            "${currentTask.status.name.lowercase().replace('_', ' ')}: $shortTitle"
-                        }
-                        else -> "Ready • Idle"
-                    }
-                    Text(
-                        text = taskStatusLine,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.5.sp
-                        ),
-                        color = when {
-                            isFailed -> Color(0xFFFCA5A5)
-                            active -> accent
-                            currentTask != null -> taskBadgeColor.copy(alpha = 0.95f)
-                            else -> SilverMuted.copy(alpha = 0.75f)
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ConnectingAgentTile(
-    modifier: Modifier = Modifier
-) {
-    val transition = rememberInfiniteTransition(label = "connecting_pulse")
-    val alpha by transition.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(750, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "connecting_alpha"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF131620),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-        modifier = modifier
-    ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f * alpha))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "?",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = PearlWhite.copy(alpha = alpha)
+                // Luminous left status rail inside row
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active || isSelected || isFailed) borderColor else badgeColor.copy(alpha = 0.45f))
                 )
+
+                // Compact 3D Avatar Orb with subtle presence dot
+                Box(modifier = Modifier.size(36.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = avatarScale
+                                scaleY = avatarScale
+                            }
+                            .shadow(
+                                elevation = if (active) 8.dp else 2.dp,
+                                shape = CircleShape,
+                                ambientColor = badgeColor.copy(alpha = 0.55f),
+                                spotColor = badgeColor.copy(alpha = 0.55f)
+                            )
+                            .clip(CircleShape)
+                            .border(
+                                width = if (active) 1.8.dp else 1.2.dp,
+                                color = if (active) badgeColor else accent.copy(alpha = 0.72f),
+                                shape = CircleShape
+                            )
+                    ) {
+                        AsyncImage(
+                            model = agent.avatarRes,
+                            contentDescription = "${agent.name} 3D avatar",
+                            placeholder = previewPainter,
+                            error = previewPainter,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF070A12))
+                            .padding(1.5.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                }
+
+                // Name + Role Pill + Smart Model
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = agent.name,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp
+                            ),
+                            color = PearlWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = badgeColor.copy(alpha = 0.18f),
+                            border = BorderStroke(0.6.dp, badgeColor.copy(alpha = 0.36f))
+                        ) {
+                            Text(
+                                text = agent.capabilityTag,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = badgeColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                            )
+                        }
+                        if (isFallback) {
+                            Text(
+                                text = "Fallback",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color(0xFFFBBF24),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = displayModel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = SilverMuted.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Right live equalizer or sleek status chip
+                if (active) {
+                    AnimatedSoundWaveBars(
+                        color = badgeColor,
+                        isAnimating = true,
+                        barCount = 4,
+                        maxHeightDp = 14,
+                        barWidthDp = 2
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = statusDotColor.copy(alpha = 0.13f),
+                        border = BorderStroke(0.7.dp, statusDotColor.copy(alpha = 0.30f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (isFailed) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = "Task failed",
+                                    tint = Color(0xFFF87171),
+                                    modifier = Modifier.size(10.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(statusDotColor)
+                                )
+                            }
+                            Text(
+                                text = shortStatus,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = if (isFailed) Color(0xFFFCA5A5) else statusDotColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Connecting...",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = SilverMuted.copy(alpha = alpha)
-            )
+
+            // Expandable detail line on tap (keeps default UI ultra-slim!)
+            AnimatedVisibility(
+                visible = isSelected,
+                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 13.dp, top = 2.dp, bottom = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = agent.capabilitySummary,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp
+                        ),
+                        color = PearlWhite.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val detailLine = when {
+                        currentTask != null -> "Task: ${currentTask.title.removePrefix("${agent.name} • ").trim()}"
+                        isFallback -> "Fallback note: ${modelNote ?: "API limit"}"
+                        else -> "Engine: ${agent.primaryModelId}"
+                    }
+                    Text(
+                        text = detailLine,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = if (currentTask == null && !isFallback) FontFamily.Monospace else FontFamily.Default,
+                            fontSize = 9.5.sp
+                        ),
+                        color = if (isFallback) Color(0xFFFBBF24) else SilverMuted.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -543,11 +670,12 @@ internal fun LiveScreenShareCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF121521),
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF0E121D),
         border = BorderStroke(1.5.dp, accent.copy(alpha = 0.72f)),
         modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 250.dp)
             .testTag("agent_screen_share_card")
     ) {
         Column(
@@ -597,7 +725,7 @@ internal fun LiveScreenShareCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .height(160.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                 ) {
@@ -612,7 +740,7 @@ internal fun LiveScreenShareCard(
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF0A0C14),
+                color = Color(0xFF070A12),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(

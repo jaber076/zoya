@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>রাতের AI অফিস</title>
+<meta name="claude:search" content="রাতের আলোয় একটি আধুনিক AI অফিসের 3D আইসোমেট্রিক দৃশ্য। ছয়টি ডেস্কে কার্টুন কর্মীরা কাজ করছে, টেনে দৃশ্যটি ঘোরানো যায়। 3D isometric night office diorama.">
+<style>
+:root{box-sizing:border-box;--bg:#0c1230;color-scheme:dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg)}
+canvas{display:block;touch-action:none;cursor:grab}
+</style></head><body>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,R=new T.WebGLRenderer({antialias:true,alpha:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;
+document.body.appendChild(R.domElement);
+const S=new T.Scene(),C=new T.OrthographicCamera(-1,1,1,-1,.1,100);
+const M={},mat=c=>M[c]||(M[c]=new T.MeshLambertMaterial({color:c}));
+function add(g,m,x,y,z,p=S){const o=new T.Mesh(g,typeof m=='number'?mat(m):m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;p.add(o);return o}
+const box=(w,h,d,m,x,y,z,p)=>add(new T.BoxGeometry(w,h,d),m,x,y,z,p);
+const cyl=(a,b,h,m,x,y,z,p)=>add(new T.CylinderGeometry(a,b,h,20),m,x,y,z,p);
+const ball=(r,m,x,y,z,p)=>add(new T.SphereGeometry(r,20,16),m,x,y,z,p);
+
+// কাঠের মেঝে
+const woods=[0x9a643a,0xa97146,0x8b5832,0xb27c4e];
+for(let i=0;i<16;i++)for(let j=-1;j<4;j++){
+ const a=Math.max(-8,-8+j*4+(i%3)*1.3),b=Math.min(8,-8+(j+1)*4+(i%3)*1.3);
+ if(b>a)box(b-a-.03,.4,.82,woods[(i*3+j+5)%4],(a+b)/2,-.2,-6.58+i*.853)}
+// দেয়াল
+box(16.3,6,.3,0x28346a,-.15,2.6,-7.15);box(.3,6,13.9,0x222d5e,-8.15,2.6,-.2);
+
+// উজ্জ্বল স্ক্রিন (লেখা ছাড়া গ্রাফ)
+function tex(kind){const c=document.createElement('canvas');c.width=512;c.height=256;const g=c.getContext('2d');
+ const gr=g.createLinearGradient(0,0,512,256);gr.addColorStop(0,'#0b3a75');gr.addColorStop(1,'#35208a');g.fillStyle=gr;g.fillRect(0,0,512,256);
+ g.strokeStyle=g.fillStyle='#6ff3ff';g.lineWidth=3;
+ if(kind){const n=[[60,70],[60,190],[190,45],[190,130],[190,215],[330,80],[330,180],[450,128]];
+  [[0,2],[0,3],[1,3],[1,4],[2,5],[3,5],[3,6],[4,6],[5,7],[6,7]].forEach(([a,b])=>{g.beginPath();g.moveTo(...n[a]);g.lineTo(...n[b]);g.stroke()});
+  n.forEach(p=>{g.beginPath();g.arc(...p,15,0,7);g.fill()})}
+ else{for(let i=0;i<10;i++){g.fillStyle=i%3?'#6ff3ff':'#ff8ad1';const h=30+(i*47)%100;g.fillRect(30+i*46,230-h,28,h)}
+  g.beginPath();for(let i=0;i<12;i++)g.lineTo(25+i*42,95-Math.sin(i*1.1)*30-i*3);g.stroke()}
+ return new T.MeshBasicMaterial({map:new T.CanvasTexture(c)})}
+box(7.4,3.5,.15,0x0a0d1c,-.5,3.1,-6.95);add(new T.PlaneGeometry(7.1,3.2),tex(0),-.5,3.1,-6.86);
+box(.15,3.5,6.8,0x0a0d1c,-7.95,3.1,-.5);add(new T.PlaneGeometry(6.5,3.2),tex(1),-7.86,3.1,-.5).rotation.y=Math.PI/2;
+
+// ডেস্ক ও কর্মী
+const glow=[0x7de9ff,0xb59cff,0x7dffc4].map(c=>new T.MeshBasicMaterial({color:c}));
+const shirts=[0xff6b6b,0x4ecdc4,0xffc145,0x7c83ff,0xf78fd0,0x6fd66f],hairs=[0x2b1a10,0x14141c,0x7a3b1a,0xd9a441],skins=[0xf2c29b,0xc98d63,0xe8ae80];
+const arms=[],heads=[];
+[-1.9,2.9].forEach((z,r)=>[-4.6,0,4.6].forEach((x,k)=>{const i=r*3+k,d=new T.Group();d.position.set(x,0,z);S.add(d);
+ box(2.9,.14,1.4,0xf4f6fb,0,1.35,0,d);
+ [-1.32,1.32].forEach(a=>box(.1,1.3,1.2,0xdde2ee,a,.65,0,d));
+ [-.65,.65].forEach(a=>{const m=new T.Group();m.position.set(a,1.42,-.3);m.rotation.y=-a*.25;d.add(m);
+  box(.4,.05,.3,0x1b1e2b,0,0,0,m);box(.08,.3,.08,0x1b1e2b,0,.15,-.05,m);
+  box(1.12,.72,.08,0x1b1e2b,0,.62,-.03,m);
+  box(1.02,.62,.02,glow[i%3],0,.62,.02,m);
+  for(let l=0;l<4;l++)box(.25+(l*37+i*11)%45/100,.05,.01,0x1d2a55,-.15,.8-l*.12,.035,m)});
+ box(.9,.05,.3,0x2a2f42,0,1.45,.35,d);cyl(.09,.08,.22,shirts[(i+2)%6],1.15,1.53,.3,d);
+ // চেয়ার
+ const ch=0x30374f;box(.85,.14,.8,ch,0,.8,1.15,d);box(.85,.95,.13,ch,0,1.35,1.6,d);
+ cyl(.07,.07,.65,ch,0,.42,1.15,d);cyl(.45,.5,.08,ch,0,.08,1.15,d);
+ // কার্টুন কর্মী
+ const s=shirts[i],sk=skins[i%3];
+ cyl(.29,.37,.8,s,0,1.3,1.2,d);ball(.29,s,0,1.7,1.2,d);
+ [-.2,.2].forEach(a=>{box(.26,.22,.7,0x2f3b63,a,.96,.85,d);box(.24,.8,.24,0x2f3b63,a,.47,.55,d)});
+ [-.36,.36].forEach(a=>{const g=new T.Group();g.position.set(a,1.6,1.1);d.add(g);
+  box(.16,.16,.75,s,0,-.08,-.35,g);ball(.11,sk,0,-.08,-.74,g);arms.push(g)});
+ const h=new T.Group();h.position.set(0,2.2,1.15);d.add(h);heads.push(h);
+ ball(.4,sk,0,0,0,h);
+ add(new T.SphereGeometry(.43,20,16,0,6.3,0,1.9),hairs[i%4],0,.02,.03,h).rotation.x=.55;
+ [-.14,.14].forEach(a=>ball(.055,0x14141c,a,.02,-.37,h));
+ [-.42,.42].forEach(a=>ball(.11,0x222738,a,0,0,h));
+}));
+
+// গাছ
+[[-7,-6,1.3],[6.9,-6.1,1.1],[-7,5.4,1.2],[7.1,5.3,.8]].forEach(([x,z,k])=>{const g=new T.Group();g.position.set(x,0,z);g.scale.setScalar(k);S.add(g);
+ cyl(.45,.32,.7,0xe9e4da,0,.35,0,g);cyl(.06,.08,1,0x6b4423,0,1.1,0,g);
+ for(let i=0;i<9;i++){const a=i*2.4,l=ball(.34,i%2?0x2f9e5b:0x45bd6e,Math.cos(a)*.35,1.3+i*.14,Math.sin(a)*.35,g);l.scale.set(1,.65,1)}});
+
+// ঝুলন্ত বাতি
+const bulb=new T.MeshBasicMaterial({color:0xffe2a3});
+[-2.3,2.3].forEach(x=>[-1,3.6].forEach(z=>{
+ cyl(.015,.015,2.6,0x0a0d1c,x,6,z).castShadow=false;
+ add(new T.ConeGeometry(.5,.45,24,1,true),new T.MeshLambertMaterial({color:0x151a2e,side:T.DoubleSide}),x,4.55,z).castShadow=false;
+ ball(.19,bulb,x,4.34,z).castShadow=false;
+ const p=new T.PointLight(0xffb45c,.55,8,1.6);p.position.set(x,4,z);S.add(p)}));
+S.add(new T.HemisphereLight(0x8fa4ff,0x3a2418,.55));
+const moon=new T.DirectionalLight(0xaebcff,.4);moon.position.set(6,14,9);moon.castShadow=true;
+moon.shadow.mapSize.set(2048,2048);Object.assign(moon.shadow.camera,{left:-13,right:13,top:13,bottom:-13});S.add(moon);
+[[0,-5,0x49c8ff],[-6,0,0x9a6bff]].forEach(([x,z,c])=>{const p=new T.PointLight(c,.7,9);p.position.set(x,3,z);S.add(p)});
+
+// ক্যামেরা: টেনে ঘোরান, চিমটি বা স্ক্রলে জুম
+let az=.785,zoom=1;const P=new Map();
+function view(){C.position.set(Math.sin(az)*25,19,Math.cos(az)*25);C.lookAt(0,1.6,0)}
+function size(){const w=innerWidth,h=document.body.clientHeight,a=w/h;let x=11.4,y=x/a;if(y<8.4){y=8.4;x=y*a}
+ R.setSize(w,h);Object.assign(C,{left:-x,right:x,top:y,bottom:-y,zoom});C.updateProjectionMatrix()}
+const E=R.domElement,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),setZoom=v=>{zoom=clamp(v,.8,3);size()};
+E.onpointerdown=e=>{E.setPointerCapture(e.pointerId);P.set(e.pointerId,e)};
+E.onpointerup=E.onpointercancel=e=>P.delete(e.pointerId);
+E.onpointermove=e=>{const o=P.get(e.pointerId);if(!o)return;
+ if(P.size==2){const q=[...P.values()].find(v=>v.pointerId!=e.pointerId);
+  setZoom(zoom*Math.hypot(e.clientX-q.clientX,e.clientY-q.clientY)/(Math.hypot(o.clientX-q.clientX,o.clientY-q.clientY)||1))}
+ else{az=clamp(az-(e.clientX-o.clientX)*.006,.2,1.37);view()}
+ P.set(e.pointerId,e)};
+E.onwheel=e=>{e.preventDefault();setZoom(zoom*(e.deltaY<0?1.1:.9))};
+onresize=size;size();view();
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+(function loop(t){const s=still?0:(t||0)/1000;
+ arms.forEach((a,i)=>a.rotation.x=Math.sin(s*9+i*2.1)*.06);
+ heads.forEach((h,i)=>{h.rotation.y=Math.sin(s*.7+i*1.7)*.35;h.position.y=2.2+Math.sin(s*2+i)*.02});
+ R.render(S,C);requestAnimationFrame(loop)})();
+</script></body></html>

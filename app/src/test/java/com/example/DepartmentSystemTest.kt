@@ -86,4 +86,24 @@ class DepartmentSystemTest {
         assertEquals("scout", memDecoded.agentId)
         assertTrue(DailyPostPackage(id = "p1", dateKey = "2026-12-28", slotLabel = "Morning", title = "T", hook = "H", thumbnailHeadline = "TH", thumbnailBadge = "B", script = "S", editNotes = "E", caption = "C", hashtags = "#ai").platforms.contains("TikTok"))
     }
+
+    @Test
+    fun `each agent has its exact specialized smart model and distinct capability badge`() {
+        val agents = ZoyaAgentRoster.all
+        assertEquals(6, agents.map { it.capabilityTag }.distinct().size)
+        assertTrue(agents.all { it.primaryModelId.isNotBlank() && it.capabilitySummary.isNotBlank() })
+
+        assertEquals("Gemini Flash", ZoyaAgentRoster.ARUHI.primaryModelLabel)
+        assertEquals("CEO", ZoyaAgentRoster.ARUHI.capabilityTag)
+        assertEquals("Gemini Deep Research", ZoyaAgentRoster.SCOUT.primaryModelLabel)
+        assertEquals("Research", ZoyaAgentRoster.SCOUT.capabilityTag)
+        assertEquals("Gemini Flash", ZoyaAgentRoster.FINN.primaryModelLabel)
+        assertEquals("Marketing", ZoyaAgentRoster.FINN.capabilityTag)
+        assertEquals("Gemini Flash", ZoyaAgentRoster.BABLU.primaryModelLabel)
+        assertEquals("Business", ZoyaAgentRoster.BABLU.capabilityTag)
+        assertEquals("Nano Banana 2 Lite", ZoyaAgentRoster.MIMI.primaryModelLabel)
+        assertEquals("Designer", ZoyaAgentRoster.MIMI.capabilityTag)
+        assertEquals("Veo 3.1 Fast", ZoyaAgentRoster.KORA.primaryModelLabel)
+        assertEquals("Video", ZoyaAgentRoster.KORA.capabilityTag)
+    }
 }
