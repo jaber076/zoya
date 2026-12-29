@@ -624,7 +624,7 @@ object ZoyaAgentModelEngine {
         }
 
         val candidates = listOf(
-            ZoyaAgentRoster.KORA.primaryModelId to "Veo 3.1 Fast",
+            "veo-3.1-fast-generate-001" to "Veo 3.1 Fast",
             "veo-2.0-generate-001" to "Veo 2.0"
         )
 
@@ -747,11 +747,18 @@ object ZoyaAgentModelEngine {
             }
         }
 
-        val opName = submittedOpName ?: return@withContext VeoVideoResult(
-            accepted = false,
-            modelUsed = "Failed (No Video Created)",
-            statusNote = "$lastErr — real MP4 not created (check Agnes AI Key, Cloudflare, or Veo key in Settings)."
-        )
+        val opName = submittedOpName ?: run {
+            val friendlyNote = if (agnesKey == null && cfCreds == null) {
+                "Agnes AI key (`agnes-video-2.5-flash`) is not saved yet — add it in Studio Settings → Agnes AI Video Key (or AI Studio Secrets)."
+            } else {
+                "$lastErr — real MP4 not created (verify Agnes AI Key or Cloudflare credentials in Studio Settings)."
+            }
+            return@withContext VeoVideoResult(
+                accepted = false,
+                modelUsed = if (agnesKey == null && cfCreds == null) "Agnes Video 2.5 Flash (Key Needed)" else "Failed (No Video Created)",
+                statusNote = friendlyNote
+            )
+        }
 
         // Poll the long-running operation until completion
         var videoUri: String? = null

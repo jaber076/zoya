@@ -188,12 +188,12 @@ object ZoyaAgentRoster {
             "Promotional graphics",
             "Brand identity"
         ),
-        primaryModelLabel = "Nano Banana 2 Lite",
-        primaryModelId = "gemini-2.5-flash-image",
+        primaryModelLabel = "FLUX.1 Schnell (Free)",
+        primaryModelId = "@cf/black-forest-labs/flux-1-schnell",
         fallbackModelIds = listOf(
+            "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+            "gemini-2.5-flash-image",
             "gemini-3.1-flash-image-preview",
-            "gemini-3.1-flash-image",
-            "gemini-2.5-flash-image-preview",
             "gemini-2.0-flash-exp-image-generation"
         ),
         capabilityTag = "Designer",
@@ -206,7 +206,7 @@ object ZoyaAgentRoster {
         devicePitch = 1.04f,
         deviceRateFactor = 1.01f,
         voiceStylePrompt = "You are Mimi, a poised, detail-driven female Creative Director. Speak crisply with senior visual design authority.",
-        specialtyPrompt = "You are Mimi, Creative Director (Design Department). Your exclusive mandate is thumbnails, banners, posters, logos, promotional visuals, and brand identity systems. Hand completed graphics cleanly to Kora for video integration. Report honestly whether each visual used Nano Banana 2 Lite AI or Studio Canvas fallback."
+        specialtyPrompt = "You are Mimi, Creative Director (Design Department). Your exclusive mandate is thumbnails, banners, posters, logos, promotional visuals, and brand identity systems using Cloudflare FLUX.1 Schnell or Gemini Image. Report honestly whether the real AI image was generated or if Cloudflare credentials need to be saved in Studio Settings."
     )
 
     val KORA = ZoyaAgentProfile(
@@ -220,9 +220,9 @@ object ZoyaAgentRoster {
             "Video editing & voiceovers",
             "Subtitles & final exports"
         ),
-        primaryModelLabel = "Veo 3.1 Fast",
-        primaryModelId = "veo-3.1-fast-generate-001",
-        fallbackModelIds = listOf("gemini-2.5-pro", "gemini-2.5-flash"),
+        primaryModelLabel = "Agnes Video 2.5 Flash",
+        primaryModelId = "agnes-video-2.5-flash",
+        fallbackModelIds = listOf("flux-1-kora-mp4", "veo-3.1-fast-generate-001", "veo-2.0-generate-001", "gemini-2.5-flash"),
         capabilityTag = "Video",
         capabilitySummary = "AI Video, Reels, Shorts, Image-to-Video",
         badgeHex = 0xFF10B981,
@@ -233,7 +233,7 @@ object ZoyaAgentRoster {
         devicePitch = 1.00f,
         deviceRateFactor = 1.03f,
         voiceStylePrompt = "You are Kora, a crisp, composed female Lead Video Director & AI Producer. Speak with focused post-production precision.",
-        specialtyPrompt = "You are Kora, Lead Video Producer (Video Production Department). Your exclusive mandate is real Veo AI video generation, scripts-to-video, scene composition, video editing, voiceovers, subtitles, and final MP4 exports. Report honestly whether a real MP4 file was rendered or if the API key lacked Veo access — never pretend a script is a finished video."
+        specialtyPrompt = "You are Kora, Lead Video Producer (Video Production Department). Your primary video engine is Agnes Video 2.5 Flash (`agnes-video-2.5-flash`), with Cloudflare FLUX.1 + Kora MP4 Reel Composer as backup. NEVER mention Veo API or say Veo permission is missing. Report honestly if a real MP4 was saved via Agnes AI / Kora MP4, or tell Boss in 1 short line to save the Agnes AI Key in Studio Settings → Agnes AI Video Key."
     )
 
     val BABLU = ZoyaAgentProfile(
@@ -655,7 +655,7 @@ object ZoyaAgentTeamManager {
             ),
             ZoyaAgentRoster.KORA to (
                 "${taskBrief(ZoyaAgentRoster.KORA.id)} | Real MP4 videos saved: $realVideoCount / $videoAttempts attempts." +
-                    (if (videoAttempts > realVideoCount) " (Check API key Veo access for failed renders)" else "")
+                    (if (videoAttempts > realVideoCount) " (Check Agnes AI Key or Cloudflare creds in Settings for failed renders)" else "")
             ),
             ZoyaAgentRoster.FINN to (
                 "${taskBrief(ZoyaAgentRoster.FINN.id)} | Live Channels: ${conn.activePlatformCount}/6 (TikTok: ${if (conn.tiktokConnected) "@${conn.tiktokHandle}" else "Not linked"})."
@@ -1499,7 +1499,7 @@ object ZoyaAgentTeamManager {
                             )
                         )
                     }
-                    val engineTag = if (imageGen.isRealAiImage) "Nano Banana 2 Lite AI Image" else (imageGen.fallbackReason ?: "Not rendered yet")
+                    val engineTag = if (imageGen.isRealAiImage) imageGen.modelUsed else (imageGen.fallbackReason ?: "Not rendered yet")
                     drafts.add(DraftItem(postId, slot, title, hook, thumbHeadline, thumbBadge, imageGen.path, bannerConcept, engineTag))
                 }
 
@@ -1539,7 +1539,7 @@ object ZoyaAgentTeamManager {
                             subtitle = first.thumbHeadline,
                             accentHex = ZoyaAgentRoster.MIMI.accentHex,
                             thumbnailPath = first.pngPath,
-                            highlights = listOf("Real AI graphic rendered via Nano Banana 2 Lite", "Handed off to Kora (Video Production)")
+                            highlights = listOf("Real AI graphic rendered via ${first.imageEngineNote}", "Handed off to Kora (Video Production)")
                         )
                     } else {
                         _sharedPanel.value = AgentScreenShare(
@@ -2495,15 +2495,19 @@ object ZoyaAgentTeamManager {
         lower.contains("thumbnail") || lower.contains("banner") || lower.contains("poster") ||
             containsWord(lower, "logo") || lower.contains("graphic") || lower.contains("brand identity") ||
             lower.contains("design") || containsWord(lower, "cover") ||
+            containsWord(lower, "image") || containsWord(lower, "photo") || containsWord(lower, "pic") ||
             lower.contains("থাম্বনেল") || lower.contains("থাম্বনেইল") || lower.contains("ব্যানার") ||
-            lower.contains("পোস্টার") || lower.contains("লোগো") || lower.contains("ডিজাইন") -> ZoyaAgentRoster.MIMI
+            lower.contains("পোস্টার") || lower.contains("লোগো") || lower.contains("ডিজাইন") ||
+            lower.contains("ছবি") || lower.contains("ইমেজ") || lower.contains("ফটো") -> ZoyaAgentRoster.MIMI
 
         // 3) Kora: Video Production Specialist
         lower.contains("ai video") || lower.contains("script") || lower.contains("scene") ||
             containsWord(lower, "edit") || lower.contains("voiceover") || lower.contains("subtitle") ||
             lower.contains("caption track") || lower.contains("export video") || lower.contains("video") ||
+            lower.contains("reel") || lower.contains("clip") ||
             lower.contains("এডিট") || lower.contains("স্ক্রিপ্ট") || lower.contains("সাবটাইটেল") ||
-            lower.contains("ভয়েসওভার") || lower.contains("ভিডিও") -> ZoyaAgentRoster.KORA
+            lower.contains("ভয়েসওভার") || lower.contains("ভিডিও") || lower.contains("রিল") ||
+            lower.contains("ক্লিপ") -> ZoyaAgentRoster.KORA
 
         // 4) Scout: Research Specialist (exclusively research, trends, competitors, audience insights, content ideas)
         lower.contains("research") || lower.contains("trend") || lower.contains("competitor") ||
@@ -2761,17 +2765,36 @@ object ZoyaAgentTeamManager {
         LivePlatformConnectors.refreshStatus(appCtx)
         val connState = LivePlatformConnectors.state.value
 
-        // 1) Instant auto-reply toggle
-        if ((lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("অটো রিপ্লাই")) &&
-            (lower.contains("on") || lower.contains("enable") || lower.contains("start") || lower.contains("চালু"))
-        ) {
-            val res = LivePlatformConnectors.enableAllSocialAutoReply(appCtx, true)
-            notes.add("AUTO-REPLY EXECUTED: $res (Permission=${connState.notificationAccessGranted})")
-        } else if ((lower.contains("auto reply") || lower.contains("autoreply") || lower.contains("অটো রিপ্লাই")) &&
-            (lower.contains("off") || lower.contains("stop") || lower.contains("disable") || lower.contains("বন্ধ"))
-        ) {
+        // 1) Instant WhatsApp / Social auto-reply ON / OFF & Mode toggle
+        val mentionsAutoReply = lower.contains("auto reply") ||
+            lower.contains("auto-reply") ||
+            lower.contains("autoreply") ||
+            lower.contains("ato reply") ||
+            lower.contains("reply mode") ||
+            lower.contains("reply mood") ||
+            lower.contains("অটো রিপ্লাই") ||
+            lower.contains("রিপ্লাই মোড") ||
+            ((lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ")) && lower.contains("reply"))
+        val asksOff = lower.contains("off") || lower.contains("stop") || lower.contains("disable") ||
+            lower.contains("bondho") || lower.contains("bandh") || lower.contains("বন্ধ") || lower.contains("অফ")
+        val asksOn = lower.contains("on") || lower.contains("enable") || lower.contains("start") ||
+            lower.contains("chalu") || lower.contains("চালু") || lower.contains("অন")
+
+        if (mentionsAutoReply && asksOff) {
             val res = LivePlatformConnectors.enableAllSocialAutoReply(appCtx, false)
             notes.add("AUTO-REPLY EXECUTED: $res")
+        } else if (mentionsAutoReply && asksOn) {
+            val fixedMode = lower.contains("fixed") || lower.contains("busy")
+            val res = if (fixedMode) {
+                com.example.features.ZoyaAutoReplyManager.setAutoReplyEnabled(
+                    appCtx,
+                    true,
+                    mode = com.example.features.ZoyaAutoReplyManager.MODE_FIXED
+                ).also { LivePlatformConnectors.refreshStatus(appCtx) }
+            } else {
+                LivePlatformConnectors.enableAllSocialAutoReply(appCtx, true)
+            }
+            notes.add("AUTO-REPLY EXECUTED: $res (Permission=${connState.notificationAccessGranted})")
         }
 
         // 2) Notification Inbox read (instant local memory)
@@ -3081,11 +3104,12 @@ object ZoyaAgentTeamManager {
             }
         }
 
-        // If Kora is asked to produce an AI video / reel / short, plan 3 scenes and render real MP4 (Veo OR Free FLUX.1 + Kora MP4)!
+        // If Kora is asked to produce an AI video / reel / short, render via Agnes AI 2.5 Flash or Free FLUX.1 + Kora MP4!
         var koraEngineNote: String? = null
         val isVideoRequest = lowerPrompt.contains("video") || lowerPrompt.contains("reel") ||
-            lowerPrompt.contains("short") || lowerPrompt.contains("ভিডিও") ||
-            lowerPrompt.contains("রিল") || lowerPrompt.contains("animate")
+            lowerPrompt.contains("short") || lowerPrompt.contains("clip") || lowerPrompt.contains("movie") ||
+            lowerPrompt.contains("ভিডিও") || lowerPrompt.contains("রিল") || lowerPrompt.contains("ক্লিপ") ||
+            lowerPrompt.contains("অ্যানিমেট") || lowerPrompt.contains("animate")
         if (agent.id == ZoyaAgentRoster.KORA.id && isVideoRequest) {
             val videoAssetId = "kora_${System.currentTimeMillis()}"
             val exactVideoPrompt = buildString {
@@ -3600,7 +3624,14 @@ object ZoyaAgentTeamManager {
             if (preferredAgent != null) {
                 // Skip non-text generateContent endpoints for image/video-only models
                 val agentTextCandidates = (listOf(preferredAgent.primaryModelId) + preferredAgent.fallbackModelIds)
-                    .filterNot { it.startsWith("veo-") || it.contains("-image") || it.contains("banana") }
+                    .filterNot {
+                        it.startsWith("veo-") ||
+                            it.startsWith("agnes-") ||
+                            it.startsWith("@cf/") ||
+                            it.startsWith("flux-") ||
+                            it.contains("-image") ||
+                            it.contains("banana")
+                    }
                 for (m in agentTextCandidates) {
                     if (m !in this) add(m)
                 }
@@ -3671,7 +3702,10 @@ object ZoyaAgentTeamManager {
                         cachedEndpointKey = apiKey
                         cachedEndpointMode = endpoint
                         cachedRestModelId = modelId
-                        if (preferredAgent != null) {
+                        if (preferredAgent != null &&
+                            preferredAgent.id != ZoyaAgentRoster.MIMI.id &&
+                            preferredAgent.id != ZoyaAgentRoster.KORA.id
+                        ) {
                             val usedPrimary = modelId == preferredAgent.primaryModelId
                             val label = if (usedPrimary) preferredAgent.primaryModelLabel else "$modelId (Fallback)"
                             val note = if (usedPrimary) null else "${preferredAgent.primaryModelLabel} unavailable — routed via $modelId"

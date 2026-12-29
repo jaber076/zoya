@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.agents.LivePlatformConnectors
+import com.example.features.ZoyaAutoReplyManager
 import com.example.features.ZoyaSmartFeaturesManager
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.PearlWhite
@@ -85,6 +86,8 @@ internal fun ZoyaLiveAppsSheet(
     val scope = rememberCoroutineScope()
     val connState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
     val recentNotifications by ZoyaSmartFeaturesManager.recentNotificationsFlow.collectAsStateWithLifecycle()
+    val autoReplyMode by ZoyaAutoReplyManager.replyModeFlow.collectAsStateWithLifecycle()
+    val allowedReplyApps by ZoyaAutoReplyManager.allowedAppsFlow.collectAsStateWithLifecycle()
 
     var googleClientId by remember(connState.googleClientId) { mutableStateOf(connState.googleClientId) }
     var googleClientSecret by remember(connState.googleClientSecret) { mutableStateOf(connState.googleClientSecret) }
@@ -304,7 +307,8 @@ internal fun ZoyaLiveAppsSheet(
                         Switch(
                             checked = connState.autoReplyEnabled,
                             onCheckedChange = { checked ->
-                                val msg = LivePlatformConnectors.enableAllSocialAutoReply(context, checked)
+                                val msg = ZoyaAutoReplyManager.setAutoReplyEnabled(context, checked, mode = autoReplyMode)
+                                LivePlatformConnectors.refreshStatus(context)
                                 actionFeedback = true to msg
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             },
@@ -314,6 +318,100 @@ internal fun ZoyaLiveAppsSheet(
                             ),
                             modifier = Modifier.testTag("live_apps_autoreply_switch")
                         )
+                    }
+
+                    // Mode Pills: OFF / AI Smart / Fixed Busy
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val modes = listOf(
+                            Triple("OFF", "OFF", !connState.autoReplyEnabled),
+                            Triple(
+                                ZoyaAutoReplyManager.MODE_AI_SMART,
+                                "AI Smart",
+                                connState.autoReplyEnabled && autoReplyMode == ZoyaAutoReplyManager.MODE_AI_SMART
+                            ),
+                            Triple(
+                                ZoyaAutoReplyManager.MODE_FIXED,
+                                "Fixed Busy",
+                                connState.autoReplyEnabled && autoReplyMode == ZoyaAutoReplyManager.MODE_FIXED
+                            )
+                        )
+                        modes.forEach { (key, label, selected) ->
+                            val accent = if (key == "OFF") Color(0xFFF87171) else Color(0xFF22C55E)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) accent.copy(alpha = 0.22f) else Color(0xFF0D101B),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) accent else Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        val msg = if (key == "OFF") {
+                                            ZoyaAutoReplyManager.setAutoReplyEnabled(context, false)
+                                        } else {
+                                            ZoyaAutoReplyManager.setAutoReplyEnabled(context, true, mode = key)
+                                        }
+                                        LivePlatformConnectors.refreshStatus(context)
+                                        actionFeedback = true to msg
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("live_apps_autoreply_mode_$key")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) PearlWhite else SilverMuted,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Per-App Target Filter (WhatsApp, Instagram, Messenger, Gmail)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ZoyaAutoReplyManager.SUPPORTED_APPS.forEach { appName ->
+                            val active = allowedReplyApps.contains(appName)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (active) Color(0xFF22C55E).copy(alpha = 0.18f) else Color(0xFF0D101B),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (active) Color(0xFF22C55E).copy(alpha = 0.7f) else Color.White.copy(alpha = 0.10f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        ZoyaAutoReplyManager.toggleAllowedApp(context, appName)
+                                        LivePlatformConnectors.refreshStatus(context)
+                                    }
+                                    .testTag("live_apps_autoreply_app_$appName")
+                            ) {
+                                Text(
+                                    text = if (active) "✓ $appName" else appName,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = if (active) Color(0xFF4ADE80) else SilverMuted,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
 
                     if (recentNotifications.isNotEmpty()) {

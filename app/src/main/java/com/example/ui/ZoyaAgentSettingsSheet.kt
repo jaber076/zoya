@@ -81,6 +81,7 @@ import com.example.agents.StudioMediaAsset
 import com.example.agents.ZoyaAgentModelEngine
 import com.example.agents.ZoyaAgentRoster
 import com.example.agents.ZoyaAgentTeamManager
+import com.example.features.ZoyaAutoReplyManager
 import com.example.live.VoicePreviewPlayer
 import com.example.live.ZoyaLanguage
 import com.example.ui.theme.EmeraldGlow
@@ -110,6 +111,8 @@ internal fun ZoyaAgentSettingsSheet(
     val activeModelByAgent by ZoyaAgentTeamManager.activeModelByAgent.collectAsStateWithLifecycle()
     val modelNotesByAgent by ZoyaAgentTeamManager.modelNotesByAgent.collectAsStateWithLifecycle()
     val mediaAssets by ZoyaAgentTeamManager.mediaAssets.collectAsStateWithLifecycle()
+    val autoReplyEnabled by ZoyaAutoReplyManager.isEnabledFlow.collectAsStateWithLifecycle()
+    val autoReplyMode by ZoyaAutoReplyManager.replyModeFlow.collectAsStateWithLifecycle()
 
     var apiKeyInput by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
     var showApiKey by remember { mutableStateOf(false) }
@@ -268,6 +271,142 @@ internal fun ZoyaAgentSettingsSheet(
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = EmeraldGlow
                     )
+                }
+            }
+
+            // WhatsApp & Social Auto-Reply Quick ON / OFF & Mode Control
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF101926),
+                border = BorderStroke(
+                    1.dp,
+                    if (autoReplyEnabled) Color(0xFF22C55E).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("agent_settings_whatsapp_autoreply_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "WhatsApp Auto-Reply Mode",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                            Text(
+                                text = when {
+                                    !autoReplyEnabled -> "OFF • Auto-reply is turned off"
+                                    autoReplyMode == ZoyaAutoReplyManager.MODE_FIXED -> "ON • Fixed Busy Message"
+                                    else -> "ON • AI Smart Reply (WA / IG / FB)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (autoReplyEnabled) Color(0xFF4ADE80) else SilverMuted
+                            )
+                        }
+                        Switch(
+                            checked = autoReplyEnabled,
+                            onCheckedChange = { checked ->
+                                val msg = ZoyaAutoReplyManager.setAutoReplyEnabled(
+                                    context = context,
+                                    enabled = checked,
+                                    mode = autoReplyMode
+                                )
+                                LivePlatformConnectors.refreshStatus(context)
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Color(0xFF22C55E)
+                            ),
+                            modifier = Modifier.testTag("settings_whatsapp_autoreply_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val modeOptions = listOf(
+                            Triple("OFF", "OFF", !autoReplyEnabled),
+                            Triple(
+                                ZoyaAutoReplyManager.MODE_AI_SMART,
+                                "AI Smart",
+                                autoReplyEnabled && autoReplyMode == ZoyaAutoReplyManager.MODE_AI_SMART
+                            ),
+                            Triple(
+                                ZoyaAutoReplyManager.MODE_FIXED,
+                                "Fixed Busy",
+                                autoReplyEnabled && autoReplyMode == ZoyaAutoReplyManager.MODE_FIXED
+                            )
+                        )
+                        modeOptions.forEach { (key, label, selected) ->
+                            val accent = if (key == "OFF") Color(0xFFF87171) else Color(0xFF22C55E)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) accent.copy(alpha = 0.22f) else Color(0xFF0C101C),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) accent else Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        val msg = if (key == "OFF") {
+                                            ZoyaAutoReplyManager.setAutoReplyEnabled(context, false)
+                                        } else {
+                                            LivePlatformConnectors.enableAllSocialAutoReply(context, true)
+                                            ZoyaAutoReplyManager.setAutoReplyEnabled(context, true, mode = key)
+                                        }
+                                        LivePlatformConnectors.refreshStatus(context)
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("settings_autoreply_mode_$key")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = if (selected) PearlWhite else SilverMuted,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (autoReplyEnabled && !connState.notificationAccessGranted) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFFBBF24).copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { LivePlatformConnectors.openNotificationAccessSettings(context) }
+                        ) {
+                            Text(
+                                text = "Notification Access needed for WhatsApp auto-reply — Tap to enable",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFFFDE68A),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -440,7 +579,7 @@ internal fun ZoyaAgentSettingsSheet(
                                 text = if (lastAutoRunDate.isNotBlank()) {
                                     "Last run: $lastAutoRunDate • Runs once daily on launch"
                                 } else {
-                                    "Auto-creates posts, banners & Veo MP4 attempts daily"
+                                    "Auto-creates posts, FLUX.1 banners & Agnes MP4 Reels daily"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SilverMuted
@@ -602,7 +741,7 @@ internal fun ZoyaAgentSettingsSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Built-in Gemini key active. Enter a Veo-enabled Google AI key below for direct MP4 video rendering.",
+                                text = "Built-in Gemini voice/chat key active. Set Agnes AI below for MP4 videos & Cloudflare FLUX.1 for free banners.",
                                 style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
                                 color = EmeraldGlow
                             )
@@ -615,7 +754,7 @@ internal fun ZoyaAgentSettingsSheet(
                     onValueChange = { apiKeyInput = it },
                     label = {
                         Text(
-                            if (hasBundledKey && apiKeyInput.isBlank()) "Custom Gemini / Veo API Key (optional)" else "Gemini / Veo API Key",
+                            if (hasBundledKey && apiKeyInput.isBlank()) "Custom Gemini API Key (optional)" else "Gemini API Key (Voice & Chat)",
                             color = if (hasActiveKey) EmeraldGlow else SilverMuted
                         )
                     },
@@ -840,9 +979,39 @@ internal fun ZoyaAgentSettingsSheet(
                     }
                     ZoyaAgentRoster.all.forEach { agent ->
                         val badgeColor = Color(agent.badgeHex)
-                        val activeLabel = activeModelByAgent[agent.id]
+                        val recordedLabel = activeModelByAgent[agent.id]
                         val fallbackNote = modelNotesByAgent[agent.id]
-                        val hasFallback = !fallbackNote.isNullOrBlank() || (activeLabel?.contains("Fallback", ignoreCase = true) == true)
+
+                        val (displayModelId, defaultLiveLabel, missingSetup) = when (agent.id) {
+                            ZoyaAgentRoster.MIMI.id -> when {
+                                hasActiveCloudflare -> Triple("@cf/black-forest-labs/flux-1-schnell", "FLUX.1 Schnell (Free)", false)
+                                else -> Triple("@cf/black-forest-labs/flux-1-schnell", "FLUX Key Needed", true)
+                            }
+                            ZoyaAgentRoster.KORA.id -> when {
+                                hasActiveAgnes -> Triple("agnes-video-2.5-flash", "Agnes Video 2.5 Flash", false)
+                                hasActiveCloudflare -> Triple("@cf/flux-1 + kora-mp4", "FLUX.1 + Kora MP4 (Free)", false)
+                                else -> Triple("agnes-video-2.5-flash", "Agnes Key Needed", true)
+                            }
+                            else -> Triple(agent.primaryModelId, agent.primaryModelLabel, false)
+                        }
+
+                        val shownLabel = when {
+                            !recordedLabel.isNullOrBlank() &&
+                                (agent.id == ZoyaAgentRoster.MIMI.id || agent.id == ZoyaAgentRoster.KORA.id) &&
+                                !recordedLabel.contains("Veo", ignoreCase = true) &&
+                                !recordedLabel.contains("Nano Banana", ignoreCase = true) &&
+                                !recordedLabel.contains("Fallback", ignoreCase = true) -> recordedLabel
+                            !recordedLabel.isNullOrBlank() &&
+                                agent.id != ZoyaAgentRoster.MIMI.id &&
+                                agent.id != ZoyaAgentRoster.KORA.id -> recordedLabel
+                            else -> defaultLiveLabel
+                        }
+
+                        val hasWarning = missingSetup || !fallbackNote.isNullOrBlank() ||
+                            shownLabel.contains("Needed", ignoreCase = true) ||
+                            shownLabel.contains("Failed", ignoreCase = true) ||
+                            shownLabel.contains("Fallback", ignoreCase = true)
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -856,7 +1025,7 @@ internal fun ZoyaAgentSettingsSheet(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (hasFallback) Color(0xFFFBBF24) else badgeColor)
+                                    .background(if (hasWarning) Color(0xFFFBBF24) else badgeColor)
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Row(
@@ -878,7 +1047,7 @@ internal fun ZoyaAgentSettingsSheet(
                                     )
                                 }
                                 Text(
-                                    text = agent.primaryModelId,
+                                    text = displayModelId,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.5.sp
@@ -887,9 +1056,13 @@ internal fun ZoyaAgentSettingsSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (hasFallback) {
+                                if (hasWarning) {
                                     Text(
-                                        text = "Active status: ${fallbackNote ?: activeLabel}",
+                                        text = fallbackNote ?: if (agent.id == ZoyaAgentRoster.KORA.id) {
+                                            "Paste Agnes AI Key above (or Cloudflare) & Save Settings"
+                                        } else {
+                                            "Paste Cloudflare Account ID + Token above & Save Settings"
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                         color = Color(0xFFFBBF24),
                                         maxLines = 2,
@@ -898,12 +1071,12 @@ internal fun ZoyaAgentSettingsSheet(
                                 }
                             }
                             Text(
-                                text = activeLabel?.takeIf { it.isNotBlank() } ?: agent.primaryModelLabel,
+                                text = shownLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
                                 ),
-                                color = if (hasFallback) Color(0xFFFDE68A) else PearlWhite,
+                                color = if (hasWarning) Color(0xFFFDE68A) else PearlWhite,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

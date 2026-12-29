@@ -101,9 +101,9 @@ class DepartmentSystemTest {
         assertEquals("Marketing", ZoyaAgentRoster.FINN.capabilityTag)
         assertEquals("Gemini Flash", ZoyaAgentRoster.BABLU.primaryModelLabel)
         assertEquals("Business", ZoyaAgentRoster.BABLU.capabilityTag)
-        assertEquals("Nano Banana 2 Lite", ZoyaAgentRoster.MIMI.primaryModelLabel)
+        assertEquals("FLUX.1 Schnell (Free)", ZoyaAgentRoster.MIMI.primaryModelLabel)
         assertEquals("Designer", ZoyaAgentRoster.MIMI.capabilityTag)
-        assertEquals("Veo 3.1 Fast", ZoyaAgentRoster.KORA.primaryModelLabel)
+        assertEquals("Agnes Video 2.5 Flash", ZoyaAgentRoster.KORA.primaryModelLabel)
         assertEquals("Video", ZoyaAgentRoster.KORA.capabilityTag)
     }
 }
