@@ -125,6 +125,13 @@ object LivePlatformConnectors {
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
+    private val videoUploadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .writeTimeout(180, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val _state = MutableStateFlow(LiveConnectionsState())
     val state: StateFlow<LiveConnectionsState> = _state.asStateFlow()
@@ -1171,7 +1178,9 @@ object LivePlatformConnectors {
     suspend fun publishToFacebookPage(
         context: Context,
         message: String,
-        imagePath: String? = null
+        imagePath: String? = null,
+        videoPath: String? = null,
+        videoTitle: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1220,47 +1229,89 @@ object LivePlatformConnectors {
         }
 
         val cleanMsg = message.trim()
+        val videoFile = videoPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 1024L }
         val imageFile = imagePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
 
-        val req = if (imageFile != null) {
-            val multipart = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
-                .addFormDataPart("caption", cleanMsg)
-                .addFormDataPart("access_token", activeToken)
-                .addFormDataPart(
-                    "source",
-                    imageFile.name,
-                    imageFile.asRequestBody("image/png".toMediaType())
+        val (req, activeClient, isVideoUpload) = when {
+            videoFile != null -> {
+                val multipart = MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart("description", cleanMsg)
+                    .apply {
+                        if (videoTitle.isNotBlank()) addFormDataPart("title", videoTitle.take(120))
+                    }
+                    .addFormDataPart("access_token", activeToken)
+                    .addFormDataPart(
+                        "source",
+                        videoFile.name.ifBlank { "zynex_video.mp4" },
+                        videoFile.asRequestBody("video/mp4".toMediaType())
+                    )
+                    .build()
+                Triple(
+                    Request.Builder()
+                        .url("https://graph-video.facebook.com/v21.0/$pageId/videos")
+                        .post(multipart)
+                        .build(),
+                    videoUploadClient,
+                    true
                 )
-                .build()
-            Request.Builder()
-                .url("https://graph.facebook.com/v21.0/$pageId/photos")
-                .post(multipart)
-                .build()
-        } else {
-            val form = FormBody.Builder()
-                .add("message", cleanMsg)
-                .add("access_token", activeToken)
-                .build()
-            Request.Builder()
-                .url("https://graph.facebook.com/v21.0/$pageId/feed")
-                .post(form)
-                .build()
+            }
+            imageFile != null -> {
+                val imgMime = if (imageFile.extension.equals("jpg", true) || imageFile.extension.equals("jpeg", true)) {
+                    "image/jpeg"
+                } else {
+                    "image/png"
+                }
+                val multipart = MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart("caption", cleanMsg)
+                    .addFormDataPart("access_token", activeToken)
+                    .addFormDataPart(
+                        "source",
+                        imageFile.name,
+                        imageFile.asRequestBody(imgMime.toMediaType())
+                    )
+                    .build()
+                Triple(
+                    Request.Builder()
+                        .url("https://graph.facebook.com/v21.0/$pageId/photos")
+                        .post(multipart)
+                        .build(),
+                    httpClient,
+                    false
+                )
+            }
+            else -> {
+                val form = FormBody.Builder()
+                    .add("message", cleanMsg)
+                    .add("access_token", activeToken)
+                    .build()
+                Triple(
+                    Request.Builder()
+                        .url("https://graph.facebook.com/v21.0/$pageId/feed")
+                        .post(form)
+                        .build(),
+                    httpClient,
+                    false
+                )
+            }
         }
 
         runCatching {
-            httpClient.newCall(req).execute().use { resp ->
+            activeClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val err = extractMetaError(body) ?: "HTTP ${resp.code}"
                     val diagHint = buildMetaPublishDiagnosticHint(err, rawToken, activeToken, pageId)
-                    Result.failure<String>(IllegalStateException("FB Publish failed: $err$diagHint"))
+                    Result.failure<String>(IllegalStateException("FB ${if (isVideoUpload) "Video Upload" else "Publish"} failed: $err$diagHint"))
                 } else {
                     val obj = json.parseToJsonElement(body).jsonObject
                     val postId = obj["post_id"]?.jsonPrimitive?.contentOrNull
                         ?: obj["id"]?.jsonPrimitive?.contentOrNull
                         ?: "ok"
-                    Result.success("Published LIVE to Facebook Page ($pageName)! Post ID: $postId")
+                    val label = if (isVideoUpload) "Uploaded LIVE Video" else "Published LIVE"
+                    val idKind = if (isVideoUpload) "Video ID" else "Post ID"
+                    Result.success("$label to Facebook Page ($pageName)! $idKind: $postId")
                 }
             }
         }.getOrElse { Result.failure(it) }

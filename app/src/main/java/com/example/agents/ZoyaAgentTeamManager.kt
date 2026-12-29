@@ -1341,7 +1341,7 @@ object ZoyaAgentTeamManager {
                         channel = "VOICE"
                     )
                 )
-                speakLineAndWait(appCtx, ZoyaAgentRoster.SCOUT, scoutSpeak)
+                // Log silently for Team Board; only Aruhi CEO speaks the final report to Boss
                 if (_userIsSpeaking.value) return@launch
 
                 // =========================================================================
@@ -1402,7 +1402,7 @@ object ZoyaAgentTeamManager {
                         isDecision = true
                     )
                 )
-                speakLineAndWait(appCtx, ZoyaAgentRoster.ARUHI, aruhiApprovalSpeak)
+                // Intermediate delegation logged silently; Aruhi CEO speaks final consolidated report
                 if (_userIsSpeaking.value) return@launch
 
                 // =========================================================================
@@ -1569,7 +1569,6 @@ object ZoyaAgentTeamManager {
                         channel = "VOICE"
                     )
                 )
-                speakLineAndWait(appCtx, ZoyaAgentRoster.MIMI, mimiSpeak)
                 if (_userIsSpeaking.value) return@launch
 
                 // =========================================================================
@@ -1682,7 +1681,6 @@ object ZoyaAgentTeamManager {
                             channel = "VOICE"
                         )
                     )
-                    speakLineAndWait(appCtx, ZoyaAgentRoster.KORA, koraSpeak)
                     if (_userIsSpeaking.value) return@launch
                 }
 
@@ -1771,7 +1769,6 @@ object ZoyaAgentTeamManager {
                         channel = "VOICE"
                     )
                 )
-                speakLineAndWait(appCtx, ZoyaAgentRoster.FINN, finnSpeak)
                 if (_userIsSpeaking.value) return@launch
 
                 // =========================================================================
@@ -1834,7 +1831,6 @@ object ZoyaAgentTeamManager {
                         channel = "VOICE"
                     )
                 )
-                speakLineAndWait(appCtx, ZoyaAgentRoster.BABLU, babluSpeak)
                 if (_userIsSpeaking.value) return@launch
 
                 // =========================================================================
@@ -2118,7 +2114,9 @@ object ZoyaAgentTeamManager {
                 }
                 lower.contains("queue") || lower.contains("screen share") || lower.contains("আজকের পোস্ট") -> {
                     showTodayQueueShare()
-                    appendMessage(appCtx, AgentMeetingMessage(speakerId = "finn", speakerName = "Finn", text = "Screen share kore dilam Boss — ajker real post queue dekho!"))
+                    val queueMsg = "স্ক্রিন শেয়ার করে দিলাম Boss — আজকের রিয়েল পোস্ট কিউ দেখে নিন!"
+                    appendMessage(appCtx, AgentMeetingMessage(speakerId = "aruhi", speakerName = "Aruhi", text = queueMsg))
+                    scope.launch { speakLineAndWait(appCtx, ZoyaAgentRoster.ARUHI, queueMsg) }
                     return
                 }
             }
@@ -2205,23 +2203,32 @@ object ZoyaAgentTeamManager {
         }
 
         val isFbPostCommand = isFacebookIntent(lower) && isPostActionIntent(lower)
+        val tappedAgent = ZoyaAgentRoster.byId(targetAgentId)
+        val calledSpecialistExplicitly = (explicitlyNamedAgent != null && explicitlyNamedAgent.id != ZoyaAgentRoster.ARUHI.id) ||
+            (tappedAgent != null && tappedAgent.id != ZoyaAgentRoster.ARUHI.id)
+        val replyAsCeo = !calledSpecialistExplicitly
+
         val resolvedAgent = explicitlyNamedAgent
             ?: (if (isFbPostCommand) ZoyaAgentRoster.FINN else null)
-            ?: ZoyaAgentRoster.byId(targetAgentId)
+            ?: tappedAgent
             ?: detectSpecialistForTopic(lower)
 
         _isBusy.value = true
         _agentStatuses.value = ZoyaAgentRoster.all.associate { agent ->
-            val shouldWork = resolvedAgent == null || resolvedAgent.id == agent.id
+            val shouldWork = if (replyAsCeo) {
+                agent.id == ZoyaAgentRoster.ARUHI.id || agent.id == resolvedAgent?.id
+            } else {
+                resolvedAgent == null || resolvedAgent.id == agent.id
+            }
             agent.id to if (shouldWork) AgentWorkStatus.THINKING else AgentWorkStatus.LISTENING
         }
-        _activeSpeakerId.value = resolvedAgent?.id ?: ZoyaAgentRoster.ARUHI.id
+        _activeSpeakerId.value = if (replyAsCeo) ZoyaAgentRoster.ARUHI.id else (resolvedAgent?.id ?: ZoyaAgentRoster.ARUHI.id)
 
         activeMeetingJob?.cancel()
         activeMeetingJob = scope.launch {
             try {
                 if (resolvedAgent != null) {
-                    handleSingleAgentTask(appCtx, apiKey, lang, resolvedAgent, cleanPrompt)
+                    handleSingleAgentTask(appCtx, apiKey, lang, resolvedAgent, cleanPrompt, replyAsCeo = replyAsCeo)
                 } else {
                     handleManagerDelegation(appCtx, apiKey, lang, cleanPrompt)
                 }
@@ -2549,108 +2556,249 @@ object ZoyaAgentTeamManager {
         return lower.contains("post") || lower.contains("publish") || lower.contains("upload") ||
             lower.contains("share") || lower.contains("পোস্ট") || lower.contains("পাবলিশ") ||
             lower.contains("আপলোড") || lower.contains("শেয়ার") || lower.contains("ছাড়") ||
-            lower.contains("ছাড়") || lower.contains("দাও") || lower.contains("কর") ||
+            lower.contains("ছাড়") || lower.contains("দাও") || lower.contains("দেও") ||
+            lower.contains("দেন") || lower.contains("কর") ||
             lower.contains("पोस्ट") || lower.contains("पब्लिश")
     }
 
     /**
-     * Handles real Facebook Page publishing deterministically so an agent NEVER claims
-     * "korchi / posted" when Facebook isn't connected or when Meta Graph API returns an error.
+     * Handles real Facebook Page publishing (Posts, Images, AND real MP4 Videos!) deterministically
+     * so an agent NEVER claims "posted/uploaded" unless Meta Graph API succeeds.
      */
     private suspend fun executeDirectFacebookPublishIfRequested(
         appCtx: Context,
         apiKey: String,
         lang: ZoyaLanguage,
-        speakingAgent: ZoyaAgentProfile,
+        workerAgent: ZoyaAgentProfile,
+        spokenByAgent: ZoyaAgentProfile,
         userPrompt: String
     ): Boolean {
         val lower = userPrompt.lowercase(Locale.ROOT)
         if (!isFacebookIntent(lower) || !isPostActionIntent(lower)) return false
+
+        val wantsVideoUpload = lower.contains("video") || lower.contains("reel") ||
+            lower.contains("ভিডিও") || lower.contains("রিল") ||
+            lower.contains("clip") || lower.contains("ক্লিপ") ||
+            lower.contains("movie")
 
         LivePlatformConnectors.refreshStatus(appCtx)
         val connState = LivePlatformConnectors.state.value
 
         if (!connState.fbConnected) {
             val honestMsg = when (lang) {
-                ZoyaLanguage.BANGLA -> "ভাই, ফেসবুক পেজ এখনো কানেক্ট করা হয়নি! উপরের Live বাটন থেকে Meta Page Token দিয়ে কানেক্ট করো, তারপর আমি সরাসরি ফেসবুকে পোস্ট করে দেব।"
-                ZoyaLanguage.HINDI -> "भाई, फेसबुक पेज अभी कनेक्ट नहीं हुआ है! ऊपर Live बटन में Meta Page Token जोड़ो, फिर मैं सीधे पोस्ट कर दूँगा।"
-                ZoyaLanguage.ENGLISH -> "Facebook Page isn't connected yet! Tap Live at the top to connect your Meta Page Token first, then I can publish directly."
-                ZoyaLanguage.BANGLISH -> "Bhai, Facebook Page ekhono connect kora hoyni! Upore 'Live' button theke Meta Page Token add koro, tarpor ami direct FB-te post kore debo."
+                ZoyaLanguage.BANGLA -> if (wantsVideoUpload) {
+                    "Boss, ফেসবুক পেজ এখনো কানেক্ট করা হয়নি! Live Apps-এ Meta Page Token কানেক্ট করলে আমি সরাসরি ফেসবুকে ভিডিও আপলোড করে দেব।"
+                } else {
+                    "Boss, ফেসবুক পেজ এখনো কানেক্ট করা হয়নি! Live Apps থেকে Meta Page Token কানেক্ট করলে আমি সরাসরি ফেসবুকে পোস্ট করে দেব।"
+                }
+                ZoyaLanguage.HINDI -> "Boss, फेसबुक पेज अभी कनेक्ट नहीं हुआ है! Live Apps में Meta Page Token जोड़ो, फिर मैं सीधे अपलोड कर দूँगी।"
+                ZoyaLanguage.ENGLISH -> "Boss, Facebook Page isn't connected yet! Connect your Meta Page Token in Live Apps first so I can upload directly."
+                ZoyaLanguage.BANGLISH -> if (wantsVideoUpload) {
+                    "Boss, Facebook Page ekhono connect hoyni! Live Apps theke Meta Page Token add korlei ami direct FB-te video upload kore debo."
+                } else {
+                    "Boss, Facebook Page ekhono connect hoyni! Live Apps theke Meta Page Token add korlei ami direct FB-te post kore debo."
+                }
             }
-            setSpeakerAndListeners(speakingAgent.id)
-            appendMessage(appCtx, AgentMeetingMessage(speakerId = speakingAgent.id, speakerName = speakingAgent.name, text = honestMsg))
+            setSpeakerAndListeners(spokenByAgent.id)
+            appendMessage(appCtx, AgentMeetingMessage(speakerId = spokenByAgent.id, speakerName = spokenByAgent.name, text = honestMsg))
             val blockedTask = createTrackedTask(
-                agent = speakingAgent,
+                agent = workerAgent,
                 delegatedBy = "Aruhi",
                 status = AgentTaskStatus.FAILED,
-                title = "FB Post Blocked • Not Connected",
-                platform = speakingAgent.department,
+                title = if (wantsVideoUpload) "FB Video Blocked • Not Connected" else "FB Post Blocked • Not Connected",
+                platform = workerAgent.department,
                 output = honestMsg,
                 failureReason = "Facebook Page Graph Token not connected"
             )
             upsertTrackedTask(appCtx, blockedTask)
-            recordAgentMemory(appCtx, speakingAgent, "FB post blocked: Page not connected", "FAILED")
-            recordAgentMemory(appCtx, ZoyaAgentRoster.ARUHI, "Failure monitor: ${speakingAgent.name} FB post blocked (not connected)", "FAILED")
-            speakLineAndWait(appCtx, speakingAgent, honestMsg)
+            recordAgentMemory(appCtx, workerAgent, "FB upload blocked: Page not connected", "FAILED")
+            recordAgentMemory(appCtx, ZoyaAgentRoster.ARUHI, "Failure monitor: ${workerAgent.name} FB upload blocked (not connected)", "FAILED")
+            speakLineAndWait(appCtx, spokenByAgent, honestMsg)
             _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
-                other.id to if (other.id == speakingAgent.id) AgentWorkStatus.IDLE else AgentWorkStatus.LISTENING
+                other.id to if (other.id == spokenByAgent.id) AgentWorkStatus.IDLE else AgentWorkStatus.LISTENING
             }
             _activeSpeakerId.value = null
             if (!_userIsSpeaking.value) _lastReplyCompletedMs.value = System.currentTimeMillis()
             return true
         }
 
-        // Connected LIVE! Either publish the next unposted DailyPostPackage OR draft a real post first.
+        // If user asked to upload a VIDEO to Facebook, resolve or generate a real MP4 first!
+        var readyVideoPath: String? = null
+        var readyVideoTitle: String = userPrompt.take(56).ifBlank { "Studio Video" }
+        if (wantsVideoUpload) {
+            val latestSavedVideo = _mediaAssets.value.firstOrNull { asset ->
+                asset.mediaType == "VIDEO" &&
+                    asset.isRealAiGenerated &&
+                    !asset.filePath.isNullOrBlank() &&
+                    File(asset.filePath).let { it.exists() && it.length() > 2048L }
+            }
+            val asksFreshTopicVideo = lower.contains("বানিয়ে") || lower.contains("তৈরি") ||
+                lower.contains("বানাও") || lower.contains("make") || lower.contains("create") ||
+                lower.contains("generate") || lower.contains("নতুন") || lower.contains("new") ||
+                lower.contains("নিয়ে") || lower.contains("about")
+
+            if (latestSavedVideo != null && !asksFreshTopicVideo) {
+                readyVideoPath = latestSavedVideo.filePath
+                readyVideoTitle = latestSavedVideo.title.ifBlank { readyVideoTitle }
+            } else {
+                // Have Kora generate a real MP4 right now before Finn uploads it to Facebook!
+                val videoAssetId = "kora_fb_${System.currentTimeMillis()}"
+                var koraGenTask = createTrackedTask(
+                    agent = ZoyaAgentRoster.KORA,
+                    delegatedBy = "Aruhi",
+                    status = AgentTaskStatus.IN_PROGRESS,
+                    title = "Rendering MP4 for Facebook",
+                    platform = "Agnes / FLUX.1 → Facebook Video",
+                    output = "Generating real MP4 video for Facebook upload...",
+                    handoffFrom = "Aruhi",
+                    handoffTo = "Finn"
+                )
+                upsertTrackedTask(appCtx, koraGenTask)
+                val resolvedVideoPrompt = buildString {
+                    append(userPrompt.trim())
+                    if (lastCeoCreativeBrief.isNotBlank() && !userPrompt.contains(lastCeoCreativeBrief.take(20), ignoreCase = true)) {
+                        append(" | Studio Brief: ")
+                        append(lastCeoCreativeBrief)
+                    } else if (_channelNiche.value.isNotBlank()) {
+                        append(" | Channel Niche: ")
+                        append(_channelNiche.value)
+                    }
+                }
+                val genRes = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
+                    context = appCtx,
+                    apiKey = apiKey,
+                    assetId = videoAssetId,
+                    videoPrompt = resolvedVideoPrompt,
+                    onProgress = { prog ->
+                        koraGenTask = koraGenTask.copy(output = prog)
+                        upsertTrackedTask(appCtx, koraGenTask)
+                    }
+                )
+                recordActiveModel(ZoyaAgentRoster.KORA.id, genRes.modelUsed, if (genRes.isRealVideoFile) null else genRes.statusNote)
+                recordMediaAsset(
+                    appCtx,
+                    StudioMediaAsset(
+                        id = videoAssetId,
+                        mediaType = "VIDEO",
+                        title = readyVideoTitle,
+                        creatorAgentId = ZoyaAgentRoster.KORA.id,
+                        creatorAgentName = ZoyaAgentRoster.KORA.name,
+                        department = ZoyaAgentRoster.KORA.department,
+                        modelUsed = genRes.modelUsed,
+                        filePath = genRes.filePath,
+                        isRealAiGenerated = genRes.isRealVideoFile,
+                        statusNote = genRes.statusNote,
+                        caption = userPrompt.take(160)
+                    )
+                )
+
+                if (genRes.isRealVideoFile && !genRes.filePath.isNullOrBlank()) {
+                    readyVideoPath = genRes.filePath
+                    upsertTrackedTask(
+                        appCtx,
+                        koraGenTask.copy(
+                            status = AgentTaskStatus.HANDED_OFF,
+                            completed = true,
+                            output = genRes.statusNote
+                        )
+                    )
+                } else if (latestSavedVideo != null) {
+                    // Use existing verified MP4 from Gallery if fresh generation couldn't complete
+                    readyVideoPath = latestSavedVideo.filePath
+                    readyVideoTitle = latestSavedVideo.title.ifBlank { readyVideoTitle }
+                    upsertTrackedTask(
+                        appCtx,
+                        koraGenTask.copy(
+                            status = AgentTaskStatus.FAILED,
+                            failureReason = genRes.statusNote,
+                            output = "${genRes.statusNote}\nUsing latest saved MP4 from Studio Gallery."
+                        )
+                    )
+                } else {
+                    upsertTrackedTask(
+                        appCtx,
+                        koraGenTask.copy(
+                            status = AgentTaskStatus.FAILED,
+                            failureReason = genRes.statusNote,
+                            output = genRes.statusNote
+                        )
+                    )
+                    val noVideoMsg = when (lang) {
+                        ZoyaLanguage.BANGLA -> "Boss, ফেসবুকে আপলোড করার মতো কোনো রিয়েল MP4 ভিডিও তৈরি করা যায়নি (${genRes.statusNote}) — তাই খালি টেক্সট পোস্ট করিনি।"
+                        ZoyaLanguage.HINDI -> "Boss, फेसबुक पर अपलोड के लिए असली MP4 वीडियो नहीं बन पाया (${genRes.statusNote}), इसलिए मैंने टेक्स्ट पोस्ट नहीं किया।"
+                        ZoyaLanguage.ENGLISH -> "Boss, no real MP4 video could be rendered for Facebook upload (${genRes.statusNote}), so I did not post plain text instead."
+                        ZoyaLanguage.BANGLISH -> "Boss, Facebook-e upload korar moto real MP4 video toiri hoyni (${genRes.statusNote}) — tai shudhu text post korini."
+                    }
+                    setSpeakerAndListeners(spokenByAgent.id)
+                    appendMessage(appCtx, AgentMeetingMessage(speakerId = spokenByAgent.id, speakerName = spokenByAgent.name, text = noVideoMsg))
+                    speakLineAndWait(appCtx, spokenByAgent, noVideoMsg)
+                    _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
+                    _activeSpeakerId.value = null
+                    if (!_userIsSpeaking.value) _lastReplyCompletedMs.value = System.currentTimeMillis()
+                    return true
+                }
+            }
+        }
+
+        // Connected LIVE! Prepare caption/description & publish Video or Post
         val queuedPost = _dailyPosts.value.firstOrNull { !it.posted }
         val captionToPublish: String
         val thumbPath: String?
-        if (queuedPost != null) {
+        if (queuedPost != null && !wantsVideoUpload) {
             captionToPublish = queuedPost.fullShareText()
             thumbPath = queuedPost.thumbnailPath
         } else {
             val draftSys = buildString {
-                appendLine("Write ONE ready-to-publish engaging Facebook Page post matching the user's request for niche: ${_channelNiche.value}.")
+                appendLine(
+                    if (wantsVideoUpload) {
+                        "Write ONE engaging short Facebook video description with 3-5 hashtags matching the user's request for niche: ${_channelNiche.value}."
+                    } else {
+                        "Write ONE ready-to-publish engaging Facebook Page post matching the user's request for niche: ${_channelNiche.value}."
+                    }
+                )
                 appendLine("Language rule: ${lang.promptInstruction}")
-                appendLine("Return ONLY the post text with 3-4 relevant hashtags. No intro, no markdown, no quotes.")
+                appendLine("Return ONLY the caption text with hashtags. No intro, no markdown, no quotes.")
             }
             val generated = callGemini(apiKey, draftSys, userPrompt, maxTokens = 450)?.trim()
-            if (generated.isNullOrBlank()) {
+            if (generated.isNullOrBlank() && !wantsVideoUpload) {
                 val failMsg = when (lang) {
-                    ZoyaLanguage.BANGLA -> "পোস্টের লেখা তৈরি করতে পারিনি — একটু পরে আবার বলো ভাই!"
+                    ZoyaLanguage.BANGLA -> "পোস্টের লেখা তৈরি করতে পারিনি — একটু পরে আবার বলুন Boss!"
                     ZoyaLanguage.ENGLISH -> "Couldn't generate the Facebook post text right now — please try again."
                     ZoyaLanguage.HINDI -> "अभी फेसबुक पोस्ट का टेक्स्ट नहीं बन पाया — कृपया फिर से कहें।"
-                    ZoyaLanguage.BANGLISH -> "Post-er lekha ready korte parini bhai — ektu por abar bolo!"
+                    ZoyaLanguage.BANGLISH -> "Post-er lekha ready korte parini Boss — ektu por abar bolun!"
                 }
                 val draftFailTask = createTrackedTask(
-                    agent = speakingAgent,
+                    agent = workerAgent,
                     delegatedBy = "Aruhi",
                     status = AgentTaskStatus.FAILED,
                     title = "FB Caption Generation Failed",
-                    platform = speakingAgent.department,
+                    platform = workerAgent.department,
                     output = failMsg,
                     failureReason = lastGeminiError?.take(100) ?: "Caption generation returned empty"
                 )
                 upsertTrackedTask(appCtx, draftFailTask)
-                recordAgentMemory(appCtx, speakingAgent, "FB caption generation failed", "FAILED")
-                setSpeakerAndListeners(speakingAgent.id)
-                appendMessage(appCtx, AgentMeetingMessage(speakerId = speakingAgent.id, speakerName = speakingAgent.name, text = failMsg))
-                speakLineAndWait(appCtx, speakingAgent, failMsg)
+                recordAgentMemory(appCtx, workerAgent, "FB caption generation failed", "FAILED")
+                setSpeakerAndListeners(spokenByAgent.id)
+                appendMessage(appCtx, AgentMeetingMessage(speakerId = spokenByAgent.id, speakerName = spokenByAgent.name, text = failMsg))
+                speakLineAndWait(appCtx, spokenByAgent, failMsg)
                 _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.IDLE }
                 _activeSpeakerId.value = null
                 return true
             }
-            captionToPublish = generated
+            captionToPublish = generated ?: "${readyVideoTitle} #video #reels"
             thumbPath = null
         }
 
         val pubRes = LivePlatformConnectors.publishToFacebookPage(
             context = appCtx,
             message = captionToPublish,
-            imagePath = thumbPath
+            imagePath = if (readyVideoPath == null) thumbPath else null,
+            videoPath = readyVideoPath,
+            videoTitle = readyVideoTitle
         )
 
         if (pubRes.isSuccess) {
-            if (queuedPost != null) {
+            if (queuedPost != null && !wantsVideoUpload) {
                 val updated = _dailyPosts.value.map { item ->
                     if (item.id == queuedPost.id) item.copy(posted = true) else item
                 }
@@ -2659,74 +2807,95 @@ object ZoyaAgentTeamManager {
             }
             val realSummary = pubRes.getOrNull().orEmpty()
             val spokenConfirm = when (lang) {
-                ZoyaLanguage.BANGLA -> "কাজ হয়ে গেছে ভাই! ${connState.fbPageName} ফেসবুক পেজে আসল পোস্ট লাইভ করে দিয়েছি!"
-                ZoyaLanguage.HINDI -> "हो गया भाई! ${connState.fbPageName} फेसबुक पेज पर असली पोस्ट लाइव कर दी है!"
-                ZoyaLanguage.ENGLISH -> "Done! Published live to your Facebook Page (${connState.fbPageName})!"
-                ZoyaLanguage.BANGLISH -> "Done bhai! ${connState.fbPageName} Facebook Page-e real post LIVE kore diyechi!"
+                ZoyaLanguage.BANGLA -> if (readyVideoPath != null) {
+                    "কাজ হয়ে গেছে Boss! ${connState.fbPageName} ফেসবুক পেজে আসল MP4 ভিডিও লাইভ আপলোড করে দিয়েছি!"
+                } else {
+                    "কাজ হয়ে গেছে Boss! ${connState.fbPageName} ফেসবুক পেজে আসল পোস্ট লাইভ করে দিয়েছি!"
+                }
+                ZoyaLanguage.HINDI -> if (readyVideoPath != null) {
+                    "हो गया Boss! ${connState.fbPageName} फेसबुक पेज पर असली MP4 वीडियो लाइव अपलोड कर दिया है!"
+                } else {
+                    "हो गया Boss! ${connState.fbPageName} फेसबुक पेज पर असली पोस्ट लाइव कर दी है!"
+                }
+                ZoyaLanguage.ENGLISH -> if (readyVideoPath != null) {
+                    "Done Boss! Uploaded the MP4 video live to your Facebook Page (${connState.fbPageName})!"
+                } else {
+                    "Done Boss! Published live to your Facebook Page (${connState.fbPageName})!"
+                }
+                ZoyaLanguage.BANGLISH -> if (readyVideoPath != null) {
+                    "Done Boss! ${connState.fbPageName} Facebook Page-e real MP4 video LIVE upload kore diyechi!"
+                } else {
+                    "Done Boss! ${connState.fbPageName} Facebook Page-e real post LIVE kore diyechi!"
+                }
             }
-            setSpeakerAndListeners(speakingAgent.id)
+            setSpeakerAndListeners(spokenByAgent.id)
             appendMessage(
                 appCtx,
                 AgentMeetingMessage(
-                    speakerId = speakingAgent.id,
-                    speakerName = speakingAgent.name,
+                    speakerId = spokenByAgent.id,
+                    speakerName = spokenByAgent.name,
                     text = "$spokenConfirm\n$realSummary"
                 )
             )
             val liveFbTask = createTrackedTask(
-                agent = speakingAgent,
+                agent = workerAgent,
                 delegatedBy = "Aruhi",
                 status = AgentTaskStatus.COMPLETED,
-                title = "FB LIVE • ${connState.fbPageName}",
-                platform = speakingAgent.department,
+                title = if (readyVideoPath != null) "FB VIDEO LIVE • ${connState.fbPageName}" else "FB LIVE • ${connState.fbPageName}",
+                platform = workerAgent.department,
                 output = "$realSummary\n\n$captionToPublish",
                 thumbnailPath = thumbPath
             )
             upsertTrackedTask(appCtx, liveFbTask)
-            recordAgentMemory(appCtx, speakingAgent, "Published live post to ${connState.fbPageName}", "COMPLETED")
+            recordAgentMemory(
+                appCtx,
+                workerAgent,
+                if (readyVideoPath != null) "Uploaded live MP4 video to ${connState.fbPageName}" else "Published live post to ${connState.fbPageName}",
+                "COMPLETED"
+            )
             pinDecision(
                 context = appCtx,
-                title = "Published Live on Facebook (${connState.fbPageName})",
+                title = if (readyVideoPath != null) "Uploaded Live Video on Facebook (${connState.fbPageName})" else "Published Live on Facebook (${connState.fbPageName})",
                 details = realSummary,
-                decidedBy = speakingAgent.name,
+                decidedBy = spokenByAgent.name,
                 assignedTo = "Facebook Page"
             )
-            speakLineAndWait(appCtx, speakingAgent, spokenConfirm)
+            speakLineAndWait(appCtx, spokenByAgent, spokenConfirm)
             _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
-                other.id to if (other.id == speakingAgent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
+                other.id to if (other.id == spokenByAgent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
             }
         } else {
             val errReason = pubRes.exceptionOrNull()?.localizedMessage ?: "Meta Graph API error"
             val honestFail = when (lang) {
-                ZoyaLanguage.BANGLA -> "ফেসবুকে পোস্ট করা যায়নি ভাই: $errReason"
-                ZoyaLanguage.HINDI -> "फेसबुक पर पोस्ट नहीं हो पाया भाई: $errReason"
-                ZoyaLanguage.ENGLISH -> "Facebook publish failed: $errReason"
-                ZoyaLanguage.BANGLISH -> "Facebook-e post hoyni bhai — error ashche: $errReason"
+                ZoyaLanguage.BANGLA -> if (readyVideoPath != null) "ফেসবুকে ভিডিও আপলোড করা যায়নি Boss: $errReason" else "ফেসবুকে পোস্ট করা যায়নি Boss: $errReason"
+                ZoyaLanguage.HINDI -> if (readyVideoPath != null) "फेसबुक पर वीडियो अपलोड नहीं हो पाया Boss: $errReason" else "फेसबुक पर पोस्ट नहीं हो पाया Boss: $errReason"
+                ZoyaLanguage.ENGLISH -> if (readyVideoPath != null) "Facebook video upload failed: $errReason" else "Facebook publish failed: $errReason"
+                ZoyaLanguage.BANGLISH -> if (readyVideoPath != null) "Facebook-e video upload hoyni Boss — error: $errReason" else "Facebook-e post hoyni Boss — error: $errReason"
             }
-            setSpeakerAndListeners(speakingAgent.id)
-            appendMessage(appCtx, AgentMeetingMessage(speakerId = speakingAgent.id, speakerName = speakingAgent.name, text = honestFail))
+            setSpeakerAndListeners(spokenByAgent.id)
+            appendMessage(appCtx, AgentMeetingMessage(speakerId = spokenByAgent.id, speakerName = spokenByAgent.name, text = honestFail))
             val failedFbTask = createTrackedTask(
-                agent = speakingAgent,
+                agent = workerAgent,
                 delegatedBy = "Aruhi",
                 status = AgentTaskStatus.FAILED,
-                title = "FB Publish Failed",
-                platform = speakingAgent.department,
+                title = if (readyVideoPath != null) "FB Video Upload Failed" else "FB Publish Failed",
+                platform = workerAgent.department,
                 output = honestFail,
                 failureReason = errReason
             )
             upsertTrackedTask(appCtx, failedFbTask)
-            recordAgentMemory(appCtx, speakingAgent, "FB publish failed: $errReason", "FAILED")
-            recordAgentMemory(appCtx, ZoyaAgentRoster.ARUHI, "Monitored failure in ${speakingAgent.department}: $errReason", "FAILED")
+            recordAgentMemory(appCtx, workerAgent, "FB upload failed: $errReason", "FAILED")
+            recordAgentMemory(appCtx, ZoyaAgentRoster.ARUHI, "Monitored failure in ${workerAgent.department}: $errReason", "FAILED")
             pinDecision(
                 context = appCtx,
                 title = "FB Publish Failure Logged",
-                details = "${speakingAgent.name} failed to post to Facebook: $errReason",
+                details = "${workerAgent.name} failed on Facebook: $errReason",
                 decidedBy = "Aruhi (CEO)",
-                assignedTo = speakingAgent.name
+                assignedTo = workerAgent.name
             )
-            speakLineAndWait(appCtx, speakingAgent, honestFail)
+            speakLineAndWait(appCtx, spokenByAgent, honestFail)
             _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
-                other.id to if (other.id == speakingAgent.id) AgentWorkStatus.IDLE else AgentWorkStatus.LISTENING
+                other.id to if (other.id == spokenByAgent.id) AgentWorkStatus.IDLE else AgentWorkStatus.LISTENING
             }
         }
         _activeSpeakerId.value = null
@@ -2928,66 +3097,73 @@ object ZoyaAgentTeamManager {
         apiKey: String,
         lang: ZoyaLanguage,
         requestedAgent: ZoyaAgentProfile,
-        userPrompt: String
+        userPrompt: String,
+        replyAsCeo: Boolean = false
     ) {
         val lowerPrompt = userPrompt.lowercase(Locale.ROOT)
-        // Strict departmental rule: No agent may independently take over another agent's department.
-        // Cross-department requests are routed through Aruhi (CEO) to the rightful owner!
+        // Strict departmental rule: Specialists handle only their domain; Aruhi (CEO) talks to Boss
+        // unless Boss explicitly called a specialist by name or selected them.
         val domainOwner = detectSpecialistForTopic(lowerPrompt)
         val agent: ZoyaAgentProfile
         val delegatedNote: String?
 
         if (domainOwner != null && domainOwner.id != requestedAgent.id && requestedAgent.id != ZoyaAgentRoster.ARUHI.id) {
-            val boundaryLine = when (lang) {
-                ZoyaLanguage.BANGLA -> "Boss, এটি ${domainOwner.department} ডিপার্টমেন্টের কাজ — আমি (${requestedAgent.name}) রুল অনুযায়ী আরুহির মাধ্যমে ${domainOwner.name}-কে ডেলিগেট করছি!"
-                ZoyaLanguage.HINDI -> "Boss, यह ${domainOwner.department} डिपार्टमेंट का काम है — मैं (${requestedAgent.name}) आरुही के जरिए ${domainOwner.name} को सौंप रही हूँ!"
-                ZoyaLanguage.ENGLISH -> "Boss, this belongs to ${domainOwner.department} — routing through Aruhi so ${domainOwner.name} owns it directly."
-                ZoyaLanguage.BANGLISH -> "Boss, eta ${domainOwner.department} department-er kaj — ami (${requestedAgent.name}) Aruhi-r madhyome ${domainOwner.name}-ke delegate korchi!"
-            }
-            setSpeakerAndListeners(requestedAgent.id)
-            appendMessage(
-                appCtx,
-                AgentMeetingMessage(
-                    speakerId = requestedAgent.id,
-                    speakerName = requestedAgent.name,
-                    text = boundaryLine,
-                    targetAgentId = ZoyaAgentRoster.ARUHI.id,
-                    targetAgentName = ZoyaAgentRoster.ARUHI.name,
-                    channel = "VOICE"
+            if (!replyAsCeo) {
+                val boundaryLine = when (lang) {
+                    ZoyaLanguage.BANGLA -> "Boss, এটি ${domainOwner.department} ডিপার্টমেন্টের কাজ — আমি (${requestedAgent.name}) রুল অনুযায়ী আরুহির মাধ্যমে ${domainOwner.name}-কে ডেলিগেট করছি!"
+                    ZoyaLanguage.HINDI -> "Boss, यह ${domainOwner.department} डिपार्टमेंट का काम है — मैं (${requestedAgent.name}) आरुही के जरिए ${domainOwner.name} को सौंप रही हूँ!"
+                    ZoyaLanguage.ENGLISH -> "Boss, this belongs to ${domainOwner.department} — routing through Aruhi so ${domainOwner.name} owns it directly."
+                    ZoyaLanguage.BANGLISH -> "Boss, eta ${domainOwner.department} department-er kaj — ami (${requestedAgent.name}) Aruhi-r madhyome ${domainOwner.name}-ke delegate korchi!"
+                }
+                setSpeakerAndListeners(requestedAgent.id)
+                appendMessage(
+                    appCtx,
+                    AgentMeetingMessage(
+                        speakerId = requestedAgent.id,
+                        speakerName = requestedAgent.name,
+                        text = boundaryLine,
+                        targetAgentId = ZoyaAgentRoster.ARUHI.id,
+                        targetAgentName = ZoyaAgentRoster.ARUHI.name,
+                        channel = "VOICE"
+                    )
                 )
-            )
-            speakLineAndWait(appCtx, requestedAgent, boundaryLine)
-            if (_userIsSpeaking.value) return
+                speakLineAndWait(appCtx, requestedAgent, boundaryLine)
+                if (_userIsSpeaking.value) return
+            }
             agent = domainOwner
             delegatedNote = "${requestedAgent.name} → Aruhi"
         } else if (requestedAgent.id == ZoyaAgentRoster.ARUHI.id && domainOwner != null && domainOwner.id != ZoyaAgentRoster.ARUHI.id) {
-            // Aruhi distributes department-specific work to the rightful specialist owner!
-            val aruhiDistributeLine = when (lang) {
-                ZoyaLanguage.BANGLA -> "জি Boss, এই ${domainOwner.department} কাজটি আমি ${domainOwner.name}-কে অ্যাসাইন করছি।"
-                ZoyaLanguage.HINDI -> "जी Boss, यह ${domainOwner.department} का काम मैं ${domainOwner.name} को दे रही हूँ।"
-                ZoyaLanguage.ENGLISH -> "On it, Boss — delegating this ${domainOwner.department} task directly to ${domainOwner.name}."
-                ZoyaLanguage.BANGLISH -> "Ji Boss, ei ${domainOwner.department} kaj-ta ami ${domainOwner.name}-ke assign korchi."
-            }
-            setSpeakerAndListeners(ZoyaAgentRoster.ARUHI.id)
-            appendMessage(
-                appCtx,
-                AgentMeetingMessage(
-                    speakerId = ZoyaAgentRoster.ARUHI.id,
-                    speakerName = ZoyaAgentRoster.ARUHI.name,
-                    text = aruhiDistributeLine,
-                    targetAgentId = domainOwner.id,
-                    targetAgentName = domainOwner.name,
-                    channel = "VOICE"
+            if (!replyAsCeo) {
+                // Only announce delegation aloud if Aruhi was explicitly asked as CEO; otherwise handle silently & report once!
+                val aruhiDistributeLine = when (lang) {
+                    ZoyaLanguage.BANGLA -> "জি Boss, এই ${domainOwner.department} কাজটি আমি ${domainOwner.name}-কে অ্যাসাইন করছি।"
+                    ZoyaLanguage.HINDI -> "जी Boss, यह ${domainOwner.department} का काम मैं ${domainOwner.name} को दे रही हूँ।"
+                    ZoyaLanguage.ENGLISH -> "On it, Boss — delegating this ${domainOwner.department} task directly to ${domainOwner.name}."
+                    ZoyaLanguage.BANGLISH -> "Ji Boss, ei ${domainOwner.department} kaj-ta ami ${domainOwner.name}-ke assign korchi."
+                }
+                setSpeakerAndListeners(ZoyaAgentRoster.ARUHI.id)
+                appendMessage(
+                    appCtx,
+                    AgentMeetingMessage(
+                        speakerId = ZoyaAgentRoster.ARUHI.id,
+                        speakerName = ZoyaAgentRoster.ARUHI.name,
+                        text = aruhiDistributeLine,
+                        targetAgentId = domainOwner.id,
+                        targetAgentName = domainOwner.name,
+                        channel = "VOICE"
+                    )
                 )
-            )
-            speakLineAndWait(appCtx, ZoyaAgentRoster.ARUHI, aruhiDistributeLine)
-            if (_userIsSpeaking.value) return
+                speakLineAndWait(appCtx, ZoyaAgentRoster.ARUHI, aruhiDistributeLine)
+                if (_userIsSpeaking.value) return
+            }
             agent = domainOwner
             delegatedNote = "Aruhi (CEO)"
         } else {
             agent = requestedAgent
             delegatedNote = if (agent.id == ZoyaAgentRoster.ARUHI.id) "Boss" else "Aruhi"
         }
+
+        val responderAgent = if (replyAsCeo) ZoyaAgentRoster.ARUHI else agent
 
         if (requestedAgent.id == ZoyaAgentRoster.ARUHI.id &&
             (lowerPrompt.contains("banner") || lowerPrompt.contains("thumbnail") || lowerPrompt.contains("poster") ||
@@ -2999,7 +3175,7 @@ object ZoyaAgentTeamManager {
             lastCeoCreativeBrief = userPrompt.trim()
         }
 
-        if (executeDirectFacebookPublishIfRequested(appCtx, apiKey, lang, agent, userPrompt)) {
+        if (executeDirectFacebookPublishIfRequested(appCtx, apiKey, lang, workerAgent = agent, spokenByAgent = responderAgent, userPrompt = userPrompt)) {
             return
         }
 
@@ -3196,10 +3372,17 @@ object ZoyaAgentTeamManager {
         }
 
         // Fast path: stream audio directly from pre-warmed Gemini Live API (zero text -> TTS delay!)
+        // CEO-first rule: if Boss did not call a specialist by name, Aruhi (CEO) speaks and reports the specialist's work!
         val directMsgId = UUID.randomUUID().toString()
         val liveInstruction = buildString {
-            append("You are ${agent.name} (${agent.department}). ")
-            append(agent.specialtyPrompt)
+            if (replyAsCeo && agent.id != ZoyaAgentRoster.ARUHI.id) {
+                append("You are Aruhi (আরুহি), CEO & Main Manager speaking directly to Boss. ")
+                append("Your specialist ${agent.name} (${agent.department}) just executed this task silently in the background. ")
+                append("Report the exact real outcome to Boss in 1-2 crisp executive sentences as Aruhi. ")
+            } else {
+                append("You are ${agent.name} (${agent.department}). ")
+                append(agent.specialtyPrompt)
+            }
             append(" Studio Context: $studioBrief. ")
             append(privateMemory)
             append(" STRICT REAL-TIME RULES: Answer ONLY using real executed results & live data below. ")
@@ -3217,25 +3400,31 @@ object ZoyaAgentTeamManager {
         val liveTurn = AgentLiveFastAudioEngine.streamReplyDirectly(
             context = appCtx,
             apiKey = apiKey,
-            agent = agent,
+            agent = responderAgent,
             lang = lang,
             systemInstruction = liveInstruction,
             userPrompt = userPrompt,
             recentContext = recentHistory,
             speakAudio = _speakerEnabled.value,
             onStarted = {
-                if (!_userIsSpeaking.value) setSpeakerAndListeners(agent.id)
+                if (!_userIsSpeaking.value) setSpeakerAndListeners(responderAgent.id)
             },
             onTranscriptUpdate = { partial ->
                 if (!_userIsSpeaking.value && partial.isNotBlank()) {
-                    upsertStreamingMessage(appCtx, directMsgId, agent, partial)
+                    upsertStreamingMessage(appCtx, directMsgId, responderAgent, partial)
                 }
             }
         )
         if (_userIsSpeaking.value) return
         if (liveTurn != null && (liveTurn.playedAudio || liveTurn.transcript.isNotBlank())) {
-            val spokenText = liveTurn.transcript.ifBlank { "Done Boss — ${agent.name} completed the update." }
-            upsertStreamingMessage(appCtx, directMsgId, agent, spokenText)
+            val spokenText = liveTurn.transcript.ifBlank {
+                if (replyAsCeo && agent.id != ZoyaAgentRoster.ARUHI.id) {
+                    "Done Boss — ${agent.name} (${agent.department}) কাজটি কমপ্লিট করেছে।"
+                } else {
+                    "Done Boss — ${agent.name} completed the update."
+                }
+            }
+            upsertStreamingMessage(appCtx, directMsgId, responderAgent, spokenText)
             val fullOutput = listOf(spokenText, modelProvenanceNote, liveContext)
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n")
@@ -3248,19 +3437,19 @@ object ZoyaAgentTeamManager {
             upsertTrackedTask(appCtx, trackedTask)
             recordAgentMemory(appCtx, agent, "${userPrompt.take(45)} -> ${spokenText.take(90)}", "COMPLETED")
 
-            if (agent.id == ZoyaAgentRoster.ARUHI.id && (lowerPrompt.contains("plan") || lowerPrompt.contains("প্ল্যান") || lowerPrompt.contains("সিদ্ধান্ত") || lowerPrompt.contains("অবস্থা") || lowerPrompt.contains("status") || lowerPrompt.contains("report"))) {
+            if (responderAgent.id == ZoyaAgentRoster.ARUHI.id && (lowerPrompt.contains("plan") || lowerPrompt.contains("প্ল্যান") || lowerPrompt.contains("সিদ্ধান্ত") || lowerPrompt.contains("অবস্থা") || lowerPrompt.contains("status") || lowerPrompt.contains("report"))) {
                 pinDecision(
                     context = appCtx,
                     title = "Aruhi Report • ${userPrompt.take(40)}",
                     details = spokenText,
                     decidedBy = "Aruhi (CEO)",
-                    assignedTo = "Team"
+                    assignedTo = if (agent.id == ZoyaAgentRoster.ARUHI.id) "Team" else agent.name
                 )
             }
             if (agent.id == ZoyaAgentRoster.BABLU.id) _babluConnected.value = true
-            _inMeetingAgentIds.value = _inMeetingAgentIds.value + agent.id
+            _inMeetingAgentIds.value = _inMeetingAgentIds.value + setOf(agent.id, responderAgent.id)
             _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
-                other.id to if (other.id == agent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
+                other.id to if (other.id == agent.id || other.id == responderAgent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
             }
             _activeSpeakerId.value = null
             _lastReplyCompletedMs.value = System.currentTimeMillis()
@@ -3269,9 +3458,14 @@ object ZoyaAgentTeamManager {
 
         // Fallback path only if direct Live API WebSocket is unreachable
         val sysPrompt = buildString {
-            appendLine(agent.specialtyPrompt)
+            if (replyAsCeo && agent.id != ZoyaAgentRoster.ARUHI.id) {
+                appendLine("You are Aruhi (CEO & Main Manager) reporting ${agent.name}'s (${agent.department}) completed work directly to Boss.")
+                appendLine("Specialist context: ${agent.specialtyPrompt}")
+            } else {
+                appendLine(agent.specialtyPrompt)
+            }
             appendLine(privateMemory)
-            appendLine("Be sharp, respectful, and stay strictly inside your department (${agent.department}). Never invent fake metrics, fake counts, or fake sent emails.")
+            appendLine("Be sharp, respectful, and stay strictly inside ${agent.department}. Never invent fake metrics, fake counts, or fake sent emails.")
             if (modelProvenanceNote.isNotBlank()) {
                 appendLine("REAL MODEL EXECUTION STATUS:")
                 appendLine(modelProvenanceNote)
@@ -3285,7 +3479,7 @@ object ZoyaAgentTeamManager {
             appendLine("""{"title":"short task title","platform":"${agent.department}","thumbnailHeadline":"optional 3-5 bold words if graphic needed","summary":"1-2 natural executive spoken sentences","output":"full actionable deliverable"}""")
         }
 
-        val raw = callGemini(apiKey, sysPrompt, userPrompt, maxTokens = 900, preferredAgent = agent)
+        val raw = callGemini(apiKey, sysPrompt, userPrompt, maxTokens = 900, preferredAgent = responderAgent)
         if (_userIsSpeaking.value) return
         if (raw.isNullOrBlank()) {
             val detail = (AgentLiveFastAudioEngine.lastError ?: lastGeminiError)?.take(110) ?: "Gemini API unreachable"
@@ -3351,11 +3545,11 @@ object ZoyaAgentTeamManager {
                 shareText = output
             )
         }
-        setSpeakerAndListeners(agent.id)
-        appendMessage(appCtx, AgentMeetingMessage(speakerId = agent.id, speakerName = agent.name, text = summary))
-        speakLineAndWait(appCtx, agent, summary)
+        setSpeakerAndListeners(responderAgent.id)
+        appendMessage(appCtx, AgentMeetingMessage(speakerId = responderAgent.id, speakerName = responderAgent.name, text = summary))
+        speakLineAndWait(appCtx, responderAgent, summary)
         _agentStatuses.value = ZoyaAgentRoster.all.associate { other ->
-            other.id to if (other.id == agent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
+            other.id to if (other.id == agent.id || other.id == responderAgent.id) AgentWorkStatus.DONE else AgentWorkStatus.LISTENING
         }
         _activeSpeakerId.value = null
         if (!_userIsSpeaking.value) _lastReplyCompletedMs.value = System.currentTimeMillis()
@@ -3368,7 +3562,7 @@ object ZoyaAgentTeamManager {
         userPrompt: String
     ) {
         val leadAgent = ZoyaAgentRoster.ARUHI
-        if (executeDirectFacebookPublishIfRequested(appCtx, apiKey, lang, ZoyaAgentRoster.FINN, userPrompt)) {
+        if (executeDirectFacebookPublishIfRequested(appCtx, apiKey, lang, workerAgent = ZoyaAgentRoster.FINN, spokenByAgent = leadAgent, userPrompt = userPrompt)) {
             return
         }
         val liveContext = gatherLivePlatformContext(appCtx, leadAgent, userPrompt)
@@ -3555,11 +3749,8 @@ object ZoyaAgentTeamManager {
                     _babluConnected.value = true
                 }
 
-                setSpeakerAndListeners(profile.id)
-                appendMessage(appCtx, AgentMeetingMessage(speakerId = profile.id, speakerName = profile.name, text = summary))
-                speakLineAndWait(appCtx, profile, summary)
+                // Quiet background execution by specialists — only CEO Aruhi speaks directly to Boss
                 setAgentStatus(profile.id, AgentWorkStatus.DONE)
-                delay(180L)
             }
             _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.DONE }
         } else {
@@ -3576,9 +3767,9 @@ object ZoyaAgentTeamManager {
             )
             upsertTrackedTask(appCtx, fallbackTask)
             recordAgentMemory(appCtx, ZoyaAgentRoster.SCOUT, cleanReply.take(90), "COMPLETED")
-            setSpeakerAndListeners(ZoyaAgentRoster.SCOUT.id)
-            appendMessage(appCtx, AgentMeetingMessage(speakerId = "scout", speakerName = "Scout", text = cleanReply))
-            speakLineAndWait(appCtx, ZoyaAgentRoster.SCOUT, cleanReply)
+            setSpeakerAndListeners(leadAgent.id)
+            appendMessage(appCtx, AgentMeetingMessage(speakerId = leadAgent.id, speakerName = leadAgent.name, text = cleanReply))
+            speakLineAndWait(appCtx, leadAgent, cleanReply)
             _agentStatuses.value = ZoyaAgentRoster.all.associate { it.id to AgentWorkStatus.DONE }
         }
 
