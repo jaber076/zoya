@@ -113,13 +113,6 @@ private fun iconForAgent(agentId: String): ImageVector = when (agentId) {
     else -> Icons.Rounded.Language
 }
 
-private fun shortModelLabel(full: String): String = when {
-    full.contains("Deep Research", ignoreCase = true) -> "Deep Research"
-    full.contains("Nano Banana", ignoreCase = true) -> "Nano Banana 2"
-    full.contains("Veo", ignoreCase = true) -> "Veo 3.1 Fast"
-    else -> full
-}
-
 @Composable
 internal fun ZoyaHudCommandCard(
     statuses: Map<String, AgentWorkStatus>,
@@ -419,52 +412,28 @@ internal fun ZoyaHudCommandCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0xD8041524),
+                    color = Color(0x88041524),
                     border = BorderStroke(
-                        1.1.dp,
-                        ceoAccent.copy(alpha = if (ceoSpeaking || ceoSelected) 0.95f else 0.65f)
+                        0.75.dp,
+                        ceoAccent.copy(alpha = if (ceoSpeaking || ceoSelected) 0.78f else 0.34f)
                     ),
-                    modifier = Modifier.padding(bottom = 2.dp)
+                    modifier = Modifier.padding(bottom = 3.dp)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(ceoAccent)
-                            )
-                            Text(
-                                text = "ARUHI • CEO",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.5.sp,
-                                    letterSpacing = 0.6.sp
-                                )
-                            )
-                        }
-                        Text(
-                            text = when {
-                                isMicActive -> "Listening..."
-                                ceoSpeaking -> "Speaking live"
-                                ceoWorking -> "Directing..."
-                                else -> shortModelLabel(activeModelByAgent[ceo.id] ?: ceo.primaryModelLabel)
-                            },
-                            color = HudCyanSoft,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            maxLines = 1
-                        )
-                    }
+                    Text(
+                        text = when {
+                            isMicActive -> "Listening..."
+                            ceoSpeaking -> "CEO • Live"
+                            else -> "CEO"
+                        },
+                        color = if (ceoSpeaking || isMicActive) Color.White else HudCyanSoft.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 8.8.sp,
+                            letterSpacing = 1.2.sp
+                        ),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.5.dp),
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -549,7 +518,6 @@ internal fun ZoyaHudCommandCard(
                 HexAgentHudCard(
                     indexLabel = "0${i + 1}",
                     agent = agent,
-                    modelLabel = shortModelLabel(activeModelByAgent[agent.id] ?: agent.primaryModelLabel),
                     statusText = liveStatus,
                     accent = accent,
                     isActive = isSpeak || isWork || isSel,
@@ -561,31 +529,6 @@ internal fun ZoyaHudCommandCard(
                         .width(cardWidthDp)
                         .height(cardHeightLocalDp)
                         .testTag("hud_card_${agent.id}")
-                )
-            }
-
-            // Subtle top-left live core caption (clean edge-to-edge HUD with no clutter)
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 12.dp, top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (isMicActive || ceoSpeaking) HudEmerald else HudCyan)
-                )
-                Text(
-                    text = if (isMeetingMode) "CEO SYNC • MEETING" else "CEO COMMAND HUB",
-                    color = HudCyan.copy(alpha = 0.85f),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp,
-                        letterSpacing = 1.0.sp
-                    )
                 )
             }
         }
@@ -734,7 +677,6 @@ private fun DrawScope.drawHolographicGlobe(
 private fun HexAgentHudCard(
     indexLabel: String,
     agent: ZoyaAgentProfile,
-    modelLabel: String,
     statusText: String,
     accent: Color,
     isActive: Boolean,
@@ -875,16 +817,6 @@ private fun HexAgentHudCard(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Medium
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = modelLabel,
-                    color = Color(agent.accentHex).copy(alpha = 0.82f),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.SemiBold
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import androidx.core.content.FileProvider
+import com.example.BuildConfig
 import com.example.live.VoicePreviewPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,6 +27,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 data class ImageGenResult(
@@ -81,10 +83,37 @@ object ZoyaAgentModelEngine {
     ): ImageGenResult = withContext(Dispatchers.IO) {
         val cleanedKey = VoicePreviewPlayer.sanitizeApiKey(apiKey)
         val candidates = ZoyaAgentRoster.MIMI.let { listOf(it.primaryModelId) + it.fallbackModelIds }
-            .filter { it.contains("image", ignoreCase = true) || it.contains("banana", ignoreCase = true) }
-            .ifEmpty { listOf("gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1") }
+            .filter { it.contains("image", ignoreCase = true) }
+            .distinct()
+            .ifEmpty {
+                listOf(
+                    "gemini-2.5-flash-image",
+                    "gemini-3.1-flash-image-preview",
+                    "gemini-3.1-flash-image",
+                    "gemini-2.0-flash-exp-image-generation"
+                )
+            }
 
+        val cfCreds = resolveCloudflareCredentials(context)
         var lastErr: String? = null
+
+        // 1. Free-tier Cloudflare Workers AI (FLUX.1 Schnell — 10,000 neurons/day free, no billing)
+        if (cfCreds != null) {
+            val cfResult = generateImageWithCloudflareFlux(
+                context = context,
+                accountId = cfCreds.first,
+                apiToken = cfCreds.second,
+                postId = postId,
+                imagePrompt = imagePrompt,
+                steps = 6
+            )
+            if (cfResult.path != null) {
+                return@withContext cfResult
+            }
+            lastErr = cfResult.fallbackReason
+        }
+
+        // 2. Gemini Image Models (Nano Banana / Gemini 2.5 Flash Image — works on billing-enabled keys)
         if (cleanedKey.isNotEmpty()) {
             for (modelId in candidates) {
                 val url = buildGeminiUrl("models/$modelId:generateContent", cleanedKey)
@@ -140,16 +169,31 @@ object ZoyaAgentModelEngine {
                 }.onFailure { lastErr = it.localizedMessage ?: "Network error" }.getOrNull()
 
                 if (savedPath != null) {
+                    val friendlyModel = when {
+                        modelId.contains("3.1-flash-image") -> "Nano Banana 2 ($modelId)"
+                        modelId.contains("2.5-flash-image") -> "Nano Banana ($modelId)"
+                        else -> modelId
+                    }
                     return@withContext ImageGenResult(
                         path = savedPath,
-                        modelUsed = "Nano Banana 2 Lite",
+                        modelUsed = friendlyModel,
                         isRealAiImage = true,
                         fallbackReason = null
                     )
                 }
             }
-        } else {
-            lastErr = "API key missing"
+        } else if (lastErr == null) {
+            lastErr = "API key missing (configure Cloudflare or Billing Gemini key in Settings)"
+        }
+
+        val friendlyErr = when {
+            lastErr == null -> "Image model unavailable on this API key"
+            lastErr!!.contains("limit: 0", ignoreCase = true) ||
+                lastErr!!.contains("quota", ignoreCase = true) ||
+                lastErr!!.contains("429", ignoreCase = true) ||
+                lastErr!!.contains("billing", ignoreCase = true) ->
+                "Free-tier Gemini quota is 0 — add Cloudflare Free Credentials in Studio Settings for unlimited free FLUX images."
+            else -> lastErr!!.take(145)
         }
 
         if (!allowLocalFallback) {
@@ -157,7 +201,7 @@ object ZoyaAgentModelEngine {
                 path = null,
                 modelUsed = "Failed (No AI Image)",
                 isRealAiImage = false,
-                fallbackReason = lastErr?.take(120) ?: "Image model unavailable on this API key"
+                fallbackReason = friendlyErr.take(150)
             )
         }
 
@@ -177,11 +221,367 @@ object ZoyaAgentModelEngine {
         )
     }
 
+    fun resolveCloudflareCredentials(context: Context): Pair<String, String>? {
+        val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val savedId = prefs.getString("cf_account_id", "").orEmpty().trim()
+        val savedToken = prefs.getString("cf_api_token", "").orEmpty().trim()
+        val builtId = BuildConfig.CLOUDFLARE_ACCOUNT_ID.trim()
+        val builtToken = BuildConfig.CLOUDFLARE_API_TOKEN.trim()
+
+        val id = savedId.takeIf { isValidCfValue(it) } ?: builtId.takeIf { isValidCfValue(it) }
+        val token = savedToken.takeIf { isValidCfValue(it) } ?: builtToken.takeIf { isValidCfValue(it) }
+        return if (!id.isNullOrBlank() && !token.isNullOrBlank()) id to token else null
+    }
+
+    private fun isValidCfValue(v: String): Boolean {
+        if (v.length < 12) return false
+        val upper = v.uppercase()
+        return !upper.contains("MY_CLOUDFLARE") && !upper.contains("PLACEHOLDER")
+    }
+
+    suspend fun generateImageWithCloudflareFlux(
+        context: Context,
+        accountId: String,
+        apiToken: String,
+        postId: String,
+        imagePrompt: String,
+        steps: Int = 6
+    ): ImageGenResult = withContext(Dispatchers.IO) {
+        val models = listOf(
+            "@cf/black-forest-labs/flux-1-schnell" to "Cloudflare FLUX.1 Schnell (Free)",
+            "@cf/stabilityai/stable-diffusion-xl-base-1.0" to "Cloudflare SDXL Base (Free)"
+        )
+        var lastCfErr: String? = null
+
+        for ((modelSlug, label) in models) {
+            val endpoint = "https://api.cloudflare.com/client/v4/accounts/$accountId/ai/run/$modelSlug"
+            val payload = buildJsonObject {
+                put("prompt", imagePrompt.take(1200))
+                if (modelSlug.contains("flux-1")) {
+                    put("steps", steps.coerceIn(1, 8))
+                }
+            }.toString()
+
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $apiToken")
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            val savedPath = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    if (!resp.isSuccessful) {
+                        val errBody = resp.body?.string().orEmpty()
+                        lastCfErr = parseCloudflareError(errBody) ?: "Cloudflare HTTP ${resp.code}"
+                        return@use null
+                    }
+                    if (contentType.contains("image/", ignoreCase = true)) {
+                        val bytes = resp.body?.bytes() ?: return@use null
+                        if (bytes.size < 256) return@use null
+                        val ext = if (contentType.contains("png")) "png" else "jpg"
+                        saveBytes(context, THUMB_FOLDER, "$postId.$ext", bytes, maxFiles = 30)
+                    } else {
+                        val body = resp.body?.string().orEmpty()
+                        val root = json.parseToJsonElement(body).jsonObject
+                        val ok = root["success"]?.jsonPrimitive?.booleanOrNull ?: true
+                        if (!ok) {
+                            lastCfErr = parseCloudflareError(body) ?: "Cloudflare generation failed"
+                            return@use null
+                        }
+                        val b64 = root["result"]?.jsonObject?.get("image")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                            ?: run {
+                                lastCfErr = "Cloudflare returned empty image"
+                                return@use null
+                            }
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        saveBytes(context, THUMB_FOLDER, "$postId.jpg", bytes, maxFiles = 30)
+                    }
+                }
+            }.onFailure { lastCfErr = "Cloudflare error: ${it.localizedMessage?.take(90) ?: "network"}" }.getOrNull()
+
+            if (savedPath != null) {
+                return@withContext ImageGenResult(
+                    path = savedPath,
+                    modelUsed = label,
+                    isRealAiImage = true,
+                    fallbackReason = null
+                )
+            }
+        }
+
+        ImageGenResult(
+            path = null,
+            modelUsed = "Failed (Cloudflare AI)",
+            isRealAiImage = false,
+            fallbackReason = lastCfErr ?: "Cloudflare image generation failed"
+        )
+    }
+
+    private fun parseCloudflareError(body: String): String? = runCatching {
+        val obj = json.parseToJsonElement(body).jsonObject
+        val firstErr = obj["errors"]?.jsonArray?.firstOrNull()?.jsonObject
+        firstErr?.get("message")?.jsonPrimitive?.contentOrNull
+            ?: obj["error"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull()
+
+    fun resolveAgnesApiKey(context: Context): String? {
+        val prefs = context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+        val savedKey = prefs.getString("agnes_api_key", "").orEmpty().trim()
+        val builtKey = BuildConfig.AGNES_API_KEY.trim()
+        return savedKey.takeIf { isValidThirdPartyKey(it, "MY_AGNES") }
+            ?: builtKey.takeIf { isValidThirdPartyKey(it, "MY_AGNES") }
+    }
+
+    private fun isValidThirdPartyKey(value: String, placeholderMarker: String): Boolean {
+        if (value.length < 12) return false
+        val upper = value.uppercase()
+        return !upper.contains(placeholderMarker.uppercase()) && !upper.contains("PLACEHOLDER")
+    }
+
     /**
-     * End-to-end real portrait 9:16 AI video generation via Veo:
-     * 1. Submits :predictLongRunning to Veo 3.1 Fast (with veo-2.0 fallback if 404).
-     * 2. Polls the returned long-running operation until done or timeout.
-     * 3. Downloads real MP4 bytes to internal storage (filesDir/agent_videos/{assetId}.mp4).
+     * Generates a real MP4 video using Agnes AI (`agnes-video-2.5-flash`):
+     * 1. POST https://apihub.agnes-ai.com/v1/videos
+     * 2. Poll GET https://apihub.agnes-ai.com/agnesapi?video_id=...&model_name=agnes-video-2.5-flash
+     * 3. Download the completed MP4 into internal app storage.
+     */
+    suspend fun generateVideoWithAgnesAi(
+        context: Context,
+        agnesKey: String,
+        videoPrompt: String,
+        assetId: String = "agnes_${System.currentTimeMillis()}",
+        maxPollAttempts: Int = 28,
+        pollDelayMs: Long = 4500L,
+        onProgress: (String) -> Unit = {}
+    ): VeoVideoResult = withContext(Dispatchers.IO) {
+        val modelName = "agnes-video-2.5-flash"
+        onProgress("Submitting to Agnes Video 2.5 Flash...")
+
+        val createPayload = buildJsonObject {
+            put("model", modelName)
+            put("prompt", videoPrompt.take(1000))
+            put("seconds", 5)
+        }.toString()
+
+        val createReq = Request.Builder()
+            .url("https://apihub.agnes-ai.com/v1/videos")
+            .header("Authorization", "Bearer $agnesKey")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .post(createPayload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        var videoId: String? = null
+        var immediateUrl: String? = null
+        var submitErr: String? = null
+
+        runCatching {
+            client.newCall(createReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    submitErr = parseGenericError(body) ?: "Agnes HTTP ${resp.code}"
+                } else {
+                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    val dataObj = root?.get("data")?.let { runCatching { it.jsonObject }.getOrNull() }
+                    videoId = root?.get("video_id")?.jsonPrimitive?.contentOrNull
+                        ?: dataObj?.get("video_id")?.jsonPrimitive?.contentOrNull
+                        ?: root?.get("task_id")?.jsonPrimitive?.contentOrNull
+                        ?: dataObj?.get("task_id")?.jsonPrimitive?.contentOrNull
+                        ?: root?.get("id")?.jsonPrimitive?.contentOrNull
+                        ?: dataObj?.get("id")?.jsonPrimitive?.contentOrNull
+                    immediateUrl = extractAgnesVideoUrl(root)
+                    if (videoId.isNullOrBlank() && immediateUrl.isNullOrBlank()) {
+                        submitErr = parseGenericError(body) ?: "Agnes did not return a video_id."
+                    }
+                }
+            }
+        }.onFailure { ex ->
+            submitErr = "Agnes submit failed: ${ex.localizedMessage?.take(85) ?: "network"}"
+        }
+
+        if (!submitErr.isNullOrBlank()) {
+            return@withContext VeoVideoResult(
+                accepted = false,
+                modelUsed = "Agnes Video 2.5 Flash",
+                isRealVideoFile = false,
+                statusNote = submitErr!!.take(140)
+            )
+        }
+
+        var completedUrl = immediateUrl
+        var renderErr: String? = null
+        val encodedId = URLEncoder.encode(videoId.orEmpty(), "UTF-8")
+        val encodedModel = URLEncoder.encode(modelName, "UTF-8")
+
+        if (completedUrl.isNullOrBlank() && !videoId.isNullOrBlank()) {
+            for (attempt in 1..maxPollAttempts) {
+                onProgress("Rendering Agnes 2.5 Flash MP4 ($attempt/$maxPollAttempts)...")
+                delay(pollDelayMs)
+
+                val pollReq = Request.Builder()
+                    .url("https://apihub.agnes-ai.com/agnesapi?video_id=$encodedId&model_name=$encodedModel")
+                    .header("Authorization", "Bearer $agnesKey")
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+
+                val stopPolling = runCatching {
+                    client.newCall(pollReq).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            // Keep polling on transient 5xx, stop on 401/403/400
+                            val err = parseGenericError(body) ?: "Agnes poll HTTP ${resp.code}"
+                            if (resp.code in 400..499 && resp.code != 404 && resp.code != 429) {
+                                renderErr = err
+                                return@use true
+                            }
+                            return@use false
+                        }
+                        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                            ?: return@use false
+                        val dataObj = root["data"]?.let { runCatching { it.jsonObject }.getOrNull() }
+                        val status = (root["status"]?.jsonPrimitive?.contentOrNull
+                            ?: dataObj?.get("status")?.jsonPrimitive?.contentOrNull
+                            ?: "").lowercase()
+
+                        val foundUrl = extractAgnesVideoUrl(root)
+                        if (!foundUrl.isNullOrBlank()) {
+                            completedUrl = foundUrl
+                            return@use true
+                        }
+                        if (status == "failed" || status == "error" || status == "cancelled") {
+                            renderErr = parseGenericError(body) ?: "Agnes video generation $status"
+                            return@use true
+                        }
+                        false
+                    }
+                }.getOrElse { ex ->
+                    renderErr = "Agnes poll error: ${ex.localizedMessage?.take(70) ?: "network"}"
+                    false
+                }
+
+                if (stopPolling) break
+            }
+        }
+
+        if (!renderErr.isNullOrBlank()) {
+            return@withContext VeoVideoResult(
+                accepted = true,
+                modelUsed = "Agnes Video 2.5 Flash",
+                operationName = videoId,
+                isRealVideoFile = false,
+                statusNote = "Agnes render error: ${renderErr!!.take(120)}"
+            )
+        }
+
+        val finalVideoUrl = completedUrl
+        if (finalVideoUrl.isNullOrBlank()) {
+            return@withContext VeoVideoResult(
+                accepted = true,
+                modelUsed = "Agnes Video 2.5 Flash",
+                operationName = videoId,
+                isRealVideoFile = false,
+                statusNote = "Agnes task queued (ID: ${videoId?.takeLast(12)}), timed out waiting for MP4 URL."
+            )
+        }
+
+        onProgress("Downloading Agnes 2.5 Flash MP4...")
+        val savedPath = downloadExternalVideoUri(context, finalVideoUrl, agnesKey, assetId)
+        if (savedPath != null) {
+            VeoVideoResult(
+                accepted = true,
+                modelUsed = "Agnes Video 2.5 Flash",
+                operationName = videoId,
+                filePath = savedPath,
+                isRealVideoFile = true,
+                statusNote = "Agnes Video 2.5 Flash MP4 rendered & saved (${File(savedPath).length() / 1024} KB)."
+            )
+        } else {
+            VeoVideoResult(
+                accepted = true,
+                modelUsed = "Agnes Video 2.5 Flash",
+                operationName = videoId,
+                isRealVideoFile = false,
+                statusNote = "Agnes returned video URL, but MP4 download failed."
+            )
+        }
+    }
+
+    private fun extractAgnesVideoUrl(root: kotlinx.serialization.json.JsonObject?): String? {
+        if (root == null) return null
+        val dataObj = root["data"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val resultObj = root["result"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val outputObj = root["output"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val candidates = listOfNotNull(
+            root["url"]?.jsonPrimitive?.contentOrNull,
+            root["video_url"]?.jsonPrimitive?.contentOrNull,
+            root["output_url"]?.jsonPrimitive?.contentOrNull,
+            dataObj?.get("url")?.jsonPrimitive?.contentOrNull,
+            dataObj?.get("video_url")?.jsonPrimitive?.contentOrNull,
+            resultObj?.get("url")?.jsonPrimitive?.contentOrNull,
+            resultObj?.get("video_url")?.jsonPrimitive?.contentOrNull,
+            outputObj?.get("url")?.jsonPrimitive?.contentOrNull
+        )
+        return candidates.firstOrNull { it.startsWith("http", ignoreCase = true) }
+    }
+
+    private fun parseGenericError(body: String): String? = runCatching {
+        val obj = json.parseToJsonElement(body).jsonObject
+        val errEl = obj["error"]
+        val errMsg = when {
+            errEl == null -> null
+            runCatching { errEl.jsonObject }.isSuccess ->
+                errEl.jsonObject["message"]?.jsonPrimitive?.contentOrNull
+                    ?: errEl.jsonObject["error"]?.jsonPrimitive?.contentOrNull
+            else -> runCatching { errEl.jsonPrimitive.contentOrNull }.getOrNull()
+        }
+        errMsg
+            ?: obj["message"]?.jsonPrimitive?.contentOrNull
+            ?: obj["detail"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull()
+
+    private fun downloadExternalVideoUri(
+        context: Context,
+        rawUri: String,
+        bearerToken: String,
+        assetId: String
+    ): String? {
+        // First try clean GET (standard for pre-signed S3 / CDN MP4 URLs)
+        val firstTry = runCatching {
+            val req = Request.Builder().url(rawUri).get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val bytes = resp.body?.bytes() ?: return@use null
+                if (bytes.size < 2048) return@use null
+                saveBytes(context, VIDEO_FOLDER, "$assetId.mp4", bytes, maxFiles = 20)
+            }
+        }.getOrNull()
+        if (firstTry != null) return firstTry
+
+        // Fallback with Bearer token if Agnes endpoint gates download behind auth
+        return runCatching {
+            val req = Request.Builder()
+                .url(rawUri)
+                .header("Authorization", "Bearer $bearerToken")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val bytes = resp.body?.bytes() ?: return@use null
+                if (bytes.size < 2048) return@use null
+                saveBytes(context, VIDEO_FOLDER, "$assetId.mp4", bytes, maxFiles = 20)
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * End-to-end real portrait 9:16 AI video generation:
+     * 1. Priority 1: Agnes AI (`agnes-video-2.5-flash`) when an Agnes API key is configured.
+     * 2. Priority 2: Veo 3.1 Fast (`:predictLongRunning`) when a billing-enabled Gemini key is active.
+     * 3. Priority 3: 3 vivid AI scenes via Cloudflare Workers AI (FLUX.1 Schnell free) compiled into
+     *    a genuine playable H.264 9:16 MP4 Reel using MediaCodec + MediaMuxer.
      * Reports failures honestly — never pretends a script is a generated video!
      */
     suspend fun requestVeoFastVideoGeneration(
@@ -191,15 +591,36 @@ object ZoyaAgentModelEngine {
         assetId: String = "vid_${System.currentTimeMillis()}",
         maxPollAttempts: Int = 22,
         pollDelayMs: Long = 4500L,
+        sceneSpecs: List<Pair<String, String>> = emptyList(),
         onProgress: (String) -> Unit = {}
     ): VeoVideoResult = withContext(Dispatchers.IO) {
         val cleanedKey = VoicePreviewPlayer.sanitizeApiKey(apiKey)
-        if (cleanedKey.isEmpty()) {
+        val cfCreds = resolveCloudflareCredentials(context)
+        val agnesKey = resolveAgnesApiKey(context)
+
+        if (cleanedKey.isEmpty() && cfCreds == null && agnesKey == null) {
             return@withContext VeoVideoResult(
                 accepted = false,
                 modelUsed = "Not Generated (No API Key)",
-                statusNote = "Gemini API key missing — real Veo MP4 generation skipped."
+                statusNote = "Add Agnes AI Key, Cloudflare credentials, or Veo Gemini key in Studio Settings."
             )
+        }
+
+        var lastErr = "Video generation endpoint rejected the request."
+
+        // Priority 1: Agnes AI (`agnes-video-2.5-flash`)
+        if (!agnesKey.isNullOrBlank()) {
+            val agnesRes = generateVideoWithAgnesAi(
+                context = context,
+                agnesKey = agnesKey,
+                videoPrompt = videoPrompt,
+                assetId = assetId,
+                onProgress = onProgress
+            )
+            if (agnesRes.isRealVideoFile) {
+                return@withContext agnesRes
+            }
+            lastErr = agnesRes.statusNote
         }
 
         val candidates = listOf(
@@ -220,56 +641,116 @@ object ZoyaAgentModelEngine {
 
         var submittedOpName: String? = null
         var submittedLabel: String = "Veo 3.1 Fast"
-        var lastErr = "Veo endpoint rejected the request."
 
-        for ((modelId, modelLabel) in candidates) {
-            onProgress("Submitting to $modelLabel...")
-            val req = Request.Builder()
-                .url(buildGeminiUrl("models/$modelId:predictLongRunning", cleanedKey))
-                .header("x-goog-api-key", cleanedKey)
-                .header("Accept", "application/json")
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
+        if (cleanedKey.isNotEmpty()) {
+            for ((modelId, modelLabel) in candidates) {
+                onProgress("Checking $modelLabel...")
+                val req = Request.Builder()
+                    .url(buildGeminiUrl("models/$modelId:predictLongRunning", cleanedKey))
+                    .header("x-goog-api-key", cleanedKey)
+                    .header("Accept", "application/json")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
 
-            val submitPair = runCatching {
-                client.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val errMsg = extractApiError(body) ?: "HTTP ${resp.code}"
-                        Pair(null, "$modelLabel: ${errMsg.take(100)}")
-                    } else {
-                        val opName = runCatching {
-                            json.parseToJsonElement(body).jsonObject["name"]?.jsonPrimitive?.contentOrNull
-                        }.getOrNull()
-                        if (!opName.isNullOrBlank()) {
-                            Pair(opName, null)
+                val submitPair = runCatching {
+                    client.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val errMsg = extractApiError(body) ?: "HTTP ${resp.code}"
+                            Pair(null, "$modelLabel: ${errMsg.take(100)}")
                         } else {
-                            Pair(null, "$modelLabel did not return an operation ID.")
+                            val opName = runCatching {
+                                json.parseToJsonElement(body).jsonObject["name"]?.jsonPrimitive?.contentOrNull
+                            }.getOrNull()
+                            if (!opName.isNullOrBlank()) {
+                                Pair(opName, null)
+                            } else {
+                                Pair(null, "$modelLabel did not return an operation ID.")
+                            }
                         }
                     }
+                }.getOrElse { ex ->
+                    Pair(null, "$modelLabel error: ${ex.localizedMessage?.take(80) ?: "network"}")
                 }
-            }.getOrElse { ex ->
-                Pair(null, "$modelLabel error: ${ex.localizedMessage?.take(80) ?: "network"}")
+
+                if (submitPair.first != null) {
+                    submittedOpName = submitPair.first
+                    submittedLabel = modelLabel
+                    break
+                } else {
+                    lastErr = submitPair.second ?: lastErr
+                    val canTryNext = lastErr.contains("404") ||
+                        lastErr.contains("not found", ignoreCase = true) ||
+                        lastErr.contains("not supported", ignoreCase = true)
+                    if (!canTryNext) break
+                }
+            }
+        }
+
+        if (submittedOpName == null && cfCreds != null) {
+            // Free Engine: Cloudflare FLUX.1 Schnell scenes -> Native Android H.264 9:16 MP4 Composer!
+            val plannedScenes = if (sceneSpecs.isNotEmpty()) {
+                sceneSpecs.take(3)
+            } else {
+                listOf(
+                    "Vertical 9:16 cinematic opening shot: $videoPrompt, dramatic lighting, ultra detailed" to videoPrompt.take(42),
+                    "Vertical 9:16 dynamic mid-action close up: $videoPrompt, vibrant contrast, crisp depth" to "Live Focus",
+                    "Vertical 9:16 heroic finale composition: $videoPrompt, sleek studio rim lighting" to "Zynex Studio"
+                )
             }
 
-            if (submitPair.first != null) {
-                submittedOpName = submitPair.first
-                submittedLabel = modelLabel
-                break
+            val renderedScenes = mutableListOf<KoraVideoScene>()
+            var sceneFailReason: String? = null
+            plannedScenes.forEachIndexed { idx, (scenePrompt, caption) ->
+                onProgress("Rendering AI Scene ${idx + 1}/${plannedScenes.size} (FLUX.1 Free)...")
+                val sceneImg = generateImageWithCloudflareFlux(
+                    context = context,
+                    accountId = cfCreds.first,
+                    apiToken = cfCreds.second,
+                    postId = "${assetId}_s${idx + 1}",
+                    imagePrompt = scenePrompt,
+                    steps = 4
+                )
+                if (sceneImg.path != null) {
+                    renderedScenes.add(KoraVideoScene(sceneImg.path, caption))
+                } else {
+                    sceneFailReason = sceneImg.fallbackReason
+                }
+            }
+
+            if (renderedScenes.isNotEmpty()) {
+                onProgress("Compiling 9:16 MP4 Reel...")
+                val videoDir = File(context.applicationContext.filesDir, VIDEO_FOLDER).apply {
+                    if (!exists()) mkdirs()
+                    listFiles()?.sortedByDescending { it.lastModified() }?.drop(20)?.forEach { it.delete() }
+                }
+                val outMp4 = File(videoDir, "$assetId.mp4")
+                val ok = KoraVideoComposer.composePortraitMp4(
+                    context = context,
+                    scenes = renderedScenes,
+                    titleBadge = "KORA • AI REEL",
+                    outputFile = outMp4,
+                    onProgress = onProgress
+                )
+                if (ok && outMp4.exists() && outMp4.length() > 2048) {
+                    return@withContext VeoVideoResult(
+                        accepted = true,
+                        modelUsed = "FLUX.1 Scenes + Kora MP4 (Free)",
+                        filePath = outMp4.absolutePath,
+                        isRealVideoFile = true,
+                        statusNote = "Free AI MP4 rendered from ${renderedScenes.size} FLUX.1 scenes (${outMp4.length() / 1024} KB)."
+                    )
+                }
+                lastErr = "Android MP4 encoder failed on generated scenes."
             } else {
-                lastErr = submitPair.second ?: lastErr
-                // Only try fallback model when model wasn't found / unsupported
-                val canTryNext = lastErr.contains("404") ||
-                    lastErr.contains("not found", ignoreCase = true) ||
-                    lastErr.contains("not supported", ignoreCase = true)
-                if (!canTryNext) break
+                lastErr = sceneFailReason ?: "Cloudflare AI scenes failed"
             }
         }
 
         val opName = submittedOpName ?: return@withContext VeoVideoResult(
             accepted = false,
-            modelUsed = "Fallback: Script & Storyboard",
-            statusNote = "$lastErr — real MP4 not created (check Veo access/billing on your API key)."
+            modelUsed = "Failed (No Video Created)",
+            statusNote = "$lastErr — real MP4 not created (check Agnes AI Key, Cloudflare, or Veo key in Settings)."
         )
 
         // Poll the long-running operation until completion
@@ -382,16 +863,17 @@ object ZoyaAgentModelEngine {
         apiKey: String,
         assetId: String
     ): String? = runCatching {
-        val finalUrl = if (!rawUri.contains("key=") && !VoicePreviewPlayer.isAqApiKey(apiKey)) {
+        val isGoogleApi = rawUri.contains("googleapis.com", ignoreCase = true)
+        val finalUrl = if (isGoogleApi && !rawUri.contains("key=") && !VoicePreviewPlayer.isAqApiKey(apiKey)) {
             val sep = if (rawUri.contains("?")) "&" else "?"
             "$rawUri${sep}key=$apiKey"
         } else rawUri
 
-        val req = Request.Builder()
-            .url(finalUrl)
-            .header("x-goog-api-key", apiKey)
-            .get()
-            .build()
+        val reqBuilder = Request.Builder().url(finalUrl).get()
+        if (isGoogleApi && apiKey.isNotBlank()) {
+            reqBuilder.header("x-goog-api-key", apiKey)
+        }
+        val req = reqBuilder.build()
 
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@use null

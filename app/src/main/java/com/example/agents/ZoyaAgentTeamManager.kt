@@ -189,8 +189,13 @@ object ZoyaAgentRoster {
             "Brand identity"
         ),
         primaryModelLabel = "Nano Banana 2 Lite",
-        primaryModelId = "gemini-3.1-flash-lite-image",
-        fallbackModelIds = listOf("gemini-nano-banana-2.1", "gemini-2.5-flash-image-preview", "gemini-2.5-flash"),
+        primaryModelId = "gemini-2.5-flash-image",
+        fallbackModelIds = listOf(
+            "gemini-3.1-flash-image-preview",
+            "gemini-3.1-flash-image",
+            "gemini-2.5-flash-image-preview",
+            "gemini-2.0-flash-exp-image-generation"
+        ),
         capabilityTag = "Designer",
         capabilitySummary = "ছবি তৈরি, Edit, Thumbnail, Graphics",
         badgeHex = 0xFFA855F7,
@@ -277,6 +282,7 @@ data class AgentScreenShare(
     val subtitle: String,
     val accentHex: Long,
     val thumbnailPath: String? = null,
+    val videoPath: String? = null,
     val highlights: List<String> = emptyList(),
     val shareText: String? = null
 )
@@ -3003,12 +3009,24 @@ object ZoyaAgentTeamManager {
             lowerPrompt.contains("ছবি") || lowerPrompt.contains("থাম্বনেল") || lowerPrompt.contains("থাম্বনেইল") ||
             lowerPrompt.contains("পোস্টার") || lowerPrompt.contains("লোগো") || lowerPrompt.contains("ডিজাইন")
         if (agent.id == ZoyaAgentRoster.MIMI.id && isDesignRequest) {
-            val exactBrief = buildString {
+            val rawBrief = buildString {
                 append(userPrompt.trim())
                 if (lastCeoCreativeBrief.isNotBlank() && !userPrompt.contains(lastCeoCreativeBrief.take(20), ignoreCase = true)) {
                     append(" | CEO Brief from Boss: ")
                     append(lastCeoCreativeBrief)
                 }
+            }
+            // Convert Bengali/Banglish instructions accurately into detailed English FLUX/Image prompt while keeping Boss's exact design intent
+            val exactBrief = if (apiKey.isNotBlank()) {
+                val refined = callGemini(
+                    apiKey = apiKey,
+                    systemPrompt = "Translate and refine the user's banner/poster/logo instruction into ONE vivid, exact English prompt for an AI image generator. Preserve EVERY requested subject, text/brand name in quotes, style, colors, and mood. Never add unrelated themes. Output ONLY the prompt sentence.",
+                    userPrompt = rawBrief,
+                    maxTokens = 220
+                )?.trim()?.takeIf { it.length > 10 }
+                refined ?: rawBrief
+            } else {
+                rawBrief
             }
             val headlineWords = userPrompt
                 .replace(Regex("mimi|aruhi|ceo|thumbnail|banner|poster|logo|বানিয়ে|দাও|করে|create|make|design|please|bhai|একটা|for", RegexOption.IGNORE_CASE), " ")
@@ -3022,7 +3040,6 @@ object ZoyaAgentTeamManager {
                 context = appCtx,
                 apiKey = apiKey,
                 postId = UUID.randomUUID().toString(),
-                // Pass Boss's EXACT instruction verbatim — zero forced template overrides!
                 imagePrompt = exactBrief,
                 fallbackHeadline = headlineWords,
                 fallbackBadge = "CUSTOM DESIGN",
@@ -3059,12 +3076,12 @@ object ZoyaAgentTeamManager {
                     subtitle = headlineWords,
                     accentHex = agent.accentHex,
                     thumbnailPath = generatedPngPath,
-                    highlights = listOf("Generated directly from your prompt", "Saved in Settings → Studio Media Gallery")
+                    highlights = listOf("Generated directly from your prompt via ${imgRes.modelUsed}", "Saved in Settings → Studio Media Gallery")
                 )
             }
         }
 
-        // If Kora is asked to produce an AI video / reel / short, send EXACT user prompt verbatim to Veo!
+        // If Kora is asked to produce an AI video / reel / short, plan 3 scenes and render real MP4 (Veo OR Free FLUX.1 + Kora MP4)!
         var koraEngineNote: String? = null
         val isVideoRequest = lowerPrompt.contains("video") || lowerPrompt.contains("reel") ||
             lowerPrompt.contains("short") || lowerPrompt.contains("ভিডিও") ||
@@ -3078,11 +3095,29 @@ object ZoyaAgentTeamManager {
                     append(lastCeoCreativeBrief)
                 }
             }
+            val plannedScenes: List<Pair<String, String>> = if (apiKey.isNotBlank()) {
+                val sceneJsonRaw = callGemini(
+                    apiKey = apiKey,
+                    systemPrompt = """Convert the user's video request into a 3-scene vertical 9:16 storyboard matching their exact topic. Return ONLY JSON: {"scenes":[{"prompt":"vivid English visual scene prompt for AI image gen","caption":"short 3-6 word caption"}]}. Strictly 3 scenes.""",
+                    userPrompt = exactVideoPrompt,
+                    maxTokens = 450
+                )
+                val parsedObj = sceneJsonRaw?.let { extractJsonObject(it) }
+                val arr = runCatching { parsedObj?.get("scenes")?.jsonArray }.getOrNull()
+                arr?.mapNotNull { el ->
+                    val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                    val p = o.optStringOrNull("prompt") ?: return@mapNotNull null
+                    val c = o.optStringOrNull("caption") ?: ""
+                    p to c
+                }?.take(3).orEmpty()
+            } else emptyList()
+
             val veoRes = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
                 context = appCtx,
                 apiKey = apiKey,
                 assetId = videoAssetId,
                 videoPrompt = exactVideoPrompt,
+                sceneSpecs = plannedScenes,
                 onProgress = { progressLabel ->
                     trackedTask = trackedTask.copy(output = progressLabel)
                     upsertTrackedTask(appCtx, trackedTask)
@@ -3105,6 +3140,23 @@ object ZoyaAgentTeamManager {
                     caption = userPrompt.take(160)
                 )
             )
+            if (veoRes.isRealVideoFile && !veoRes.filePath.isNullOrBlank()) {
+                _sharedPanel.value = AgentScreenShare(
+                    agentId = agent.id,
+                    agentName = agent.name,
+                    agentRole = "${agent.department} • ${veoRes.modelUsed}",
+                    title = "AI Video MP4 Ready • ${userPrompt.take(36)}",
+                    subtitle = veoRes.statusNote,
+                    accentHex = agent.accentHex,
+                    videoPath = veoRes.filePath,
+                    highlights = listOf(
+                        "Engine: ${veoRes.modelUsed}",
+                        veoRes.statusNote,
+                        "Tap Play MP4 below or check Settings → Studio Media Gallery"
+                    ),
+                    shareText = userPrompt.take(160)
+                )
+            }
             koraEngineNote = "Model: ${veoRes.modelUsed} • ${veoRes.statusNote}"
         }
 

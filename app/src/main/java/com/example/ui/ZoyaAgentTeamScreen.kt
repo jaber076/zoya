@@ -189,6 +189,10 @@ fun ZoyaAgentTeamScreen() {
     var lastInputWasVoice by remember { mutableStateOf(false) }
     var lastHandledReplyMs by remember { mutableLongStateOf(0L) }
     var partialTranscript by remember { mutableStateOf("") }
+    var accumulatedSpeech by remember { mutableStateOf("") }
+    var keepListeningSession by remember { mutableStateOf(false) }
+    var pendingCommitRunnable by remember { mutableStateOf<Runnable?>(null) }
+    var activeListenIntent by remember { mutableStateOf<Intent?>(null) }
     var composerText by remember { mutableStateOf("") }
     var a2aFromId by remember { mutableStateOf(ZoyaAgentRoster.ARUHI.id) }
     var a2aToId by remember { mutableStateOf(ZoyaAgentRoster.KORA.id) }
@@ -216,49 +220,6 @@ fun ZoyaAgentTeamScreen() {
         ZoyaAgentTeamManager.checkAndRunDailyPipelineIfDue(context)
     }
 
-    fun stopInAppListening() {
-        mainHandler.post {
-            runCatching { speechRecognizer?.stopListening() }
-            runCatching { speechRecognizer?.cancel() }
-            isMicActive = false
-            micRmsLevel = 0f
-            partialTranscript = ""
-            ZoyaAgentTeamManager.exitUserListeningMode()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            mainHandler.post {
-                runCatching { speechRecognizer?.cancel() }
-                runCatching { speechRecognizer?.destroy() }
-                speechRecognizer = null
-            }
-            ZoyaAgentTeamManager.stopSpeakingOnly()
-            ZoyaAgentTeamManager.closeLiveConnections()
-        }
-    }
-
-    BackHandler(enabled = showBoardView || showComposer || isMicActive || sharedPanel != null) {
-        when {
-            isMicActive -> stopInAppListening()
-            showComposer -> showComposer = false
-            sharedPanel != null -> ZoyaAgentTeamManager.dismissSharedPanel()
-            showBoardView -> showBoardView = false
-        }
-    }
-
-    fun triggerDailyBatch() {
-        ZoyaAgentTeamManager.runDailyPipelineNow(
-            context = context,
-            isAutoLaunch = false,
-            onMissingKey = {
-                Toast.makeText(context, "Add your Gemini API key in Studio Settings first.", Toast.LENGTH_SHORT).show()
-                showSettingsSheet = true
-            }
-        )
-    }
-
     fun dispatchCommand(prompt: String, targetId: String? = selectedAgentId, fromVoice: Boolean = false) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return
@@ -282,6 +243,101 @@ fun ZoyaAgentTeamScreen() {
         showComposer = false
     }
 
+    fun clearPendingVoiceCommit() {
+        pendingCommitRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingCommitRunnable = null
+    }
+
+    fun finalizeAndDispatchVoice(discardOnly: Boolean = false) {
+        val finalText = listOf(accumulatedSpeech.trim(), partialTranscript.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        clearPendingVoiceCommit()
+        keepListeningSession = false
+        mainHandler.post {
+            runCatching { speechRecognizer?.stopListening() }
+            runCatching { speechRecognizer?.cancel() }
+            isMicActive = false
+            micRmsLevel = 0f
+            partialTranscript = ""
+            accumulatedSpeech = ""
+            ZoyaAgentTeamManager.exitUserListeningMode()
+            if (!discardOnly && finalText.isNotEmpty()) {
+                dispatchCommand(finalText, currentSelectedAgentId, fromVoice = true)
+            }
+        }
+    }
+
+    fun stopInAppListening() {
+        val hasBufferedWords = accumulatedSpeech.isNotBlank() || partialTranscript.isNotBlank()
+        // If user already spoke words, tapping mic sends their complete sentence immediately!
+        finalizeAndDispatchVoice(discardOnly = !hasBufferedWords)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            clearPendingVoiceCommit()
+            keepListeningSession = false
+            mainHandler.post {
+                runCatching { speechRecognizer?.cancel() }
+                runCatching { speechRecognizer?.destroy() }
+                speechRecognizer = null
+            }
+            ZoyaAgentTeamManager.stopSpeakingOnly()
+            ZoyaAgentTeamManager.closeLiveConnections()
+        }
+    }
+
+    BackHandler(enabled = showBoardView || showComposer || isMicActive || sharedPanel != null) {
+        when {
+            isMicActive -> finalizeAndDispatchVoice(discardOnly = true)
+            showComposer -> showComposer = false
+            sharedPanel != null -> ZoyaAgentTeamManager.dismissSharedPanel()
+            showBoardView -> showBoardView = false
+        }
+    }
+
+    fun triggerDailyBatch() {
+        ZoyaAgentTeamManager.runDailyPipelineNow(
+            context = context,
+            isAutoLaunch = false,
+            onMissingKey = {
+                Toast.makeText(context, "Add your Gemini API key in Studio Settings first.", Toast.LENGTH_SHORT).show()
+                showSettingsSheet = true
+            }
+        )
+    }
+
+    fun selectClearestTranscript(results: Bundle?): String {
+        val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+        if (candidates.isEmpty()) return ""
+        val confidences = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+        if (confidences != null && confidences.size == candidates.size) {
+            val bestIdx = candidates.indices.maxByOrNull { idx ->
+                val conf = confidences[idx].takeIf { it >= 0f } ?: 0f
+                // Prefer higher confidence; gently reward fuller phrases on close ties
+                conf + (candidates[idx].trim().length.coerceAtMost(80) * 0.001f)
+            } ?: 0
+            return candidates[bestIdx].trim()
+        }
+        return candidates.maxByOrNull { it.trim().length }?.trim().orEmpty()
+    }
+
+    fun scheduleVoiceCommitOrContinue(delayMs: Long = 2200L) {
+        clearPendingVoiceCommit()
+        val task = Runnable {
+            if (accumulatedSpeech.isNotBlank() || partialTranscript.isNotBlank()) {
+                finalizeAndDispatchVoice(discardOnly = false)
+            } else {
+                finalizeAndDispatchVoice(discardOnly = true)
+            }
+        }
+        pendingCommitRunnable = task
+        mainHandler.postDelayed(task, delayMs)
+    }
+
     fun launchInAppSpeech() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             showComposer = true
@@ -291,6 +347,24 @@ fun ZoyaAgentTeamScreen() {
 
         // Strict silent mode: immediately stop EVERY agent from talking so they listen quietly
         ZoyaAgentTeamManager.enterStrictUserListeningMode()
+        clearPendingVoiceCommit()
+        accumulatedSpeech = ""
+        partialTranscript = ""
+        keepListeningSession = true
+
+        val listenIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLangTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLangTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        }
+        activeListenIntent = listenIntent
 
         mainHandler.post {
             runCatching {
@@ -298,11 +372,12 @@ fun ZoyaAgentTeamScreen() {
                     created.setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             isMicActive = true
-                            partialTranscript = ""
                         }
 
                         override fun onBeginningOfSpeech() {
                             isMicActive = true
+                            // User resumed speaking — never cut off mid-sentence!
+                            clearPendingVoiceCommit()
                         }
 
                         override fun onRmsChanged(rmsdB: Float) {
@@ -315,47 +390,75 @@ fun ZoyaAgentTeamScreen() {
                         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
                         override fun onPartialResults(partialResults: Bundle?) {
-                            val partial = partialResults
-                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull()
-                                ?.trim()
-                                .orEmpty()
-                            if (partial.isNotEmpty()) partialTranscript = partial
+                            val partial = selectClearestTranscript(partialResults)
+                            if (partial.isNotEmpty()) {
+                                partialTranscript = partial
+                                clearPendingVoiceCommit()
+                            }
                         }
 
                         override fun onResults(results: Bundle?) {
-                            val spoken = results
-                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull()
-                                ?.trim()
-                                .orEmpty()
-                            isMicActive = false
-                            micRmsLevel = 0f
+                            val spoken = selectClearestTranscript(results).ifBlank { partialTranscript.trim() }
                             partialTranscript = ""
-                            ZoyaAgentTeamManager.exitUserListeningMode()
                             if (spoken.isNotEmpty()) {
-                                dispatchCommand(spoken, currentSelectedAgentId, fromVoice = true)
+                                accumulatedSpeech = listOf(accumulatedSpeech.trim(), spoken)
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString(" ")
+                                    .replace(Regex("\\s+"), " ")
+                                    .trim()
+                            }
+                            if (keepListeningSession) {
+                                // Hold open a gentle 2.2s pause window & re-arm mic so user can finish long sentences!
+                                scheduleVoiceCommitOrContinue(2200L)
+                                val intentToUse = activeListenIntent
+                                if (intentToUse != null) {
+                                    mainHandler.postDelayed({
+                                        if (keepListeningSession && isMicActive) {
+                                            runCatching { created.startListening(intentToUse) }
+                                        }
+                                    }, 180L)
+                                }
+                            } else {
+                                finalizeAndDispatchVoice(discardOnly = accumulatedSpeech.isBlank())
                             }
                         }
 
                         override fun onError(error: Int) {
-                            isMicActive = false
-                            micRmsLevel = 0f
-                            partialTranscript = ""
-                            ZoyaAgentTeamManager.exitUserListeningMode()
+                            val hasText = accumulatedSpeech.isNotBlank() || partialTranscript.isNotBlank()
                             when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH,
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                                    Toast.makeText(context, "Kichu shona jayni — abar mic tap kore bolo.", Toast.LENGTH_SHORT).show()
+                                    if (hasText) {
+                                        // User finished speaking — dispatch full buffered sentence!
+                                        finalizeAndDispatchVoice(discardOnly = false)
+                                    } else if (keepListeningSession && pendingCommitRunnable == null) {
+                                        finalizeAndDispatchVoice(discardOnly = true)
+                                        Toast.makeText(context, "Kichu shona jayni — abar mic tap kore bolo.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                                    if (keepListeningSession && activeListenIntent != null) {
+                                        mainHandler.postDelayed({
+                                            if (keepListeningSession) {
+                                                runCatching { created.startListening(activeListenIntent!!) }
+                                            }
+                                        }, 240L)
+                                    }
                                 }
                                 SpeechRecognizer.ERROR_CLIENT -> Unit
                                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                    finalizeAndDispatchVoice(discardOnly = true)
                                     showComposer = true
                                     Toast.makeText(context, "Microphone permission allow koro.", Toast.LENGTH_SHORT).show()
                                 }
                                 else -> {
-                                    showComposer = true
-                                    Toast.makeText(context, "Voice listener problem — niche type kore bolo.", Toast.LENGTH_SHORT).show()
+                                    if (hasText) {
+                                        finalizeAndDispatchVoice(discardOnly = false)
+                                    } else {
+                                        finalizeAndDispatchVoice(discardOnly = true)
+                                        showComposer = true
+                                        Toast.makeText(context, "Voice listener problem — niche type kore bolo.", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         }
@@ -363,25 +466,10 @@ fun ZoyaAgentTeamScreen() {
                     speechRecognizer = created
                 }
 
-                val listenIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLangTag)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLangTag)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
-                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                }
-
                 isMicActive = true
-                partialTranscript = ""
                 recognizer.startListening(listenIntent)
             }.onFailure {
-                isMicActive = false
-                partialTranscript = ""
-                ZoyaAgentTeamManager.exitUserListeningMode()
+                finalizeAndDispatchVoice(discardOnly = true)
                 showComposer = true
                 Toast.makeText(context, "Voice input unavailable — type your message below.", Toast.LENGTH_SHORT).show()
             }
@@ -930,13 +1018,16 @@ fun ZoyaAgentTeamScreen() {
                             }
                         }
                     }
+                    val liveSpokenPreview = listOf(accumulatedSpeech.trim(), partialTranscript.trim())
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" ")
                     Text(
                         text = when {
-                            isMicActive && partialTranscript.isNotBlank() -> partialTranscript
-                            isMicActive -> "Sab chup hain — bolo bhai, mon diye shunchi!"
+                            isMicActive && liveSpokenPreview.isNotBlank() -> liveSpokenPreview
+                            isMicActive -> "Shunchi — tomar puro kotha bole ses koro..."
                             isRunningPipeline -> "Scout → Mimi (Prep) → Kora (Video) → Finn (Schedule)..."
                             latestMessage != null -> latestMessage.text
-                            else -> "Ask Aruhi or any agent directly, or tap mic to speak!"
+                            else -> "Ask CEO or any agent directly, or tap mic to speak!"
                         },
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = 15.sp,
@@ -944,7 +1035,7 @@ fun ZoyaAgentTeamScreen() {
                             lineHeight = 21.sp
                         ),
                         color = PearlWhite,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

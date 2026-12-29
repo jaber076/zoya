@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PresentToAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -72,6 +73,7 @@ import com.example.agents.AgentTaskItem
 import com.example.agents.AgentTaskStatus
 import com.example.agents.AgentThumbnailGenerator
 import com.example.agents.AgentWorkStatus
+import com.example.agents.ZoyaAgentModelEngine
 import com.example.agents.ZoyaAgentProfile
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
@@ -668,6 +670,9 @@ internal fun LiveScreenShareCard(
     val thumbFile = remember(panel.thumbnailPath) {
         panel.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
     }
+    val videoFile = remember(panel.videoPath) {
+        panel.videoPath?.let { File(it) }?.takeIf { it.exists() }
+    }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -776,12 +781,51 @@ internal fun LiveScreenShareCard(
                 }
             }
 
-            if (!panel.shareText.isNullOrBlank() || thumbFile != null) {
+            if (!panel.shareText.isNullOrBlank() || thumbFile != null || videoFile != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (videoFile != null) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accent.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    val opened = ZoyaAgentModelEngine.openMediaFile(
+                                        context,
+                                        videoFile.absolutePath,
+                                        "video/mp4"
+                                    )
+                                    if (!opened) {
+                                        Toast.makeText(context, "No video player found.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .testTag("screen_share_play_mp4_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play generated MP4 video",
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Play MP4",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = PearlWhite
+                                )
+                            }
+                        }
+                    }
                     if (!panel.shareText.isNullOrBlank()) {
                         IconButton(
                             onClick = {
@@ -801,12 +845,21 @@ internal fun LiveScreenShareCard(
                     }
                     IconButton(
                         onClick = {
-                            AgentThumbnailGenerator.sharePostPackage(
-                                context = context,
-                                title = panel.title,
-                                captionAndTags = panel.shareText ?: panel.subtitle,
-                                thumbnailPath = panel.thumbnailPath
-                            )
+                            if (videoFile != null) {
+                                ZoyaAgentModelEngine.shareMediaFile(
+                                    context = context,
+                                    filePath = videoFile.absolutePath,
+                                    mimeType = "video/mp4",
+                                    caption = panel.shareText ?: panel.subtitle
+                                )
+                            } else {
+                                AgentThumbnailGenerator.sharePostPackage(
+                                    context = context,
+                                    title = panel.title,
+                                    captionAndTags = panel.shareText ?: panel.subtitle,
+                                    thumbnailPath = panel.thumbnailPath
+                                )
+                            }
                         },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {

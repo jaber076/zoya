@@ -113,6 +113,11 @@ internal fun ZoyaAgentSettingsSheet(
 
     var apiKeyInput by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
     var showApiKey by remember { mutableStateOf(false) }
+    var cfAccountIdInput by remember { mutableStateOf(prefs.getString("cf_account_id", "") ?: "") }
+    var cfApiTokenInput by remember { mutableStateOf(prefs.getString("cf_api_token", "") ?: "") }
+    var showCfToken by remember { mutableStateOf(false) }
+    var agnesKeyInput by remember { mutableStateOf(prefs.getString("agnes_api_key", "") ?: "") }
+    var showAgnesKey by remember { mutableStateOf(false) }
     var userNameInput by remember { mutableStateOf(prefs.getString("user_name", "") ?: "") }
     var nicheInput by remember(savedNiche) { mutableStateOf(savedNiche) }
     var selectedLang by remember {
@@ -122,6 +127,22 @@ internal fun ZoyaAgentSettingsSheet(
 
     val hasBundledKey = remember {
         VoicePreviewPlayer.isValidGeminiKey(BuildConfig.GEMINI_API_KEY)
+    }
+    val hasBundledCloudflare = remember {
+        BuildConfig.CLOUDFLARE_ACCOUNT_ID.length >= 12 &&
+            !BuildConfig.CLOUDFLARE_ACCOUNT_ID.contains("MY_CLOUDFLARE", ignoreCase = true) &&
+            BuildConfig.CLOUDFLARE_API_TOKEN.length >= 12 &&
+            !BuildConfig.CLOUDFLARE_API_TOKEN.contains("MY_CLOUDFLARE", ignoreCase = true)
+    }
+    val hasActiveCloudflare = remember(cfAccountIdInput, cfApiTokenInput, hasBundledCloudflare) {
+        (cfAccountIdInput.trim().length >= 12 && cfApiTokenInput.trim().length >= 12) || hasBundledCloudflare
+    }
+    val hasBundledAgnes = remember {
+        BuildConfig.AGNES_API_KEY.length >= 12 &&
+            !BuildConfig.AGNES_API_KEY.contains("MY_AGNES", ignoreCase = true)
+    }
+    val hasActiveAgnes = remember(agnesKeyInput, hasBundledAgnes) {
+        agnesKeyInput.trim().length >= 12 || hasBundledAgnes
     }
     val hasActiveKey = remember(apiKeyInput, hasBundledKey) {
         VoicePreviewPlayer.isValidGeminiKey(apiKeyInput) || hasBundledKey
@@ -625,6 +646,165 @@ internal fun ZoyaAgentSettingsSheet(
                         .fillMaxWidth()
                         .testTag("agent_settings_api_key_input")
                 )
+
+                // Agnes AI Video Engine (agnes-video-2.5-flash) for Kora Video Studio
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF141129),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasActiveAgnes) Color(0xFFA78BFA).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("agent_settings_agnes_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Agnes AI Video (agnes-video-2.5-flash)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFFC4B5FD)
+                            )
+                            Text(
+                                text = if (hasActiveAgnes) "Active" else "Optional",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (hasActiveAgnes) EmeraldGlow else SilverMuted
+                            )
+                        }
+                        Text(
+                            text = if (hasBundledAgnes && agnesKeyInput.isBlank()) {
+                                "Built-in AGNES_API_KEY active for Kora MP4 video generation."
+                            } else {
+                                "Powers Kora's direct AI MP4 video generation via apihub.agnes-ai.com."
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = SilverMuted
+                        )
+                        OutlinedTextField(
+                            value = agnesKeyInput,
+                            onValueChange = { agnesKeyInput = it },
+                            label = {
+                                Text(
+                                    if (hasBundledAgnes && agnesKeyInput.isBlank()) "Custom Agnes API Key (optional)" else "Agnes AI API Key (sk-...)",
+                                    color = SilverMuted
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.MovieCreation,
+                                    contentDescription = null,
+                                    tint = if (hasActiveAgnes) Color(0xFFA78BFA) else SilverMuted
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showAgnesKey = !showAgnesKey },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = if (showAgnesKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = if (showAgnesKey) "Hide Agnes key" else "Show Agnes key",
+                                        tint = SilverMuted
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showAgnesKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            colors = agentFieldColors(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("agent_settings_agnes_key_input")
+                        )
+                    }
+                }
+
+                // Free AI Image & Video Engine (Cloudflare Workers AI — FLUX.1 Schnell)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF0C1526),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasActiveCloudflare) Color(0xFF22D3EE).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("agent_settings_cloudflare_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Free Image & Video (Cloudflare FLUX.1)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF67E8F9)
+                            )
+                            Text(
+                                text = if (hasActiveCloudflare) "Active" else "Optional",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (hasActiveCloudflare) EmeraldGlow else SilverMuted
+                            )
+                        }
+                        Text(
+                            text = "Zero-billing 10,000 neurons/day for Mimi FLUX banners & Kora MP4 Reels.",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = SilverMuted
+                        )
+                        OutlinedTextField(
+                            value = cfAccountIdInput,
+                            onValueChange = { cfAccountIdInput = it },
+                            label = { Text("Cloudflare Account ID", color = SilverMuted) },
+                            singleLine = true,
+                            colors = agentFieldColors(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("agent_settings_cf_account_input")
+                        )
+                        OutlinedTextField(
+                            value = cfApiTokenInput,
+                            onValueChange = { cfApiTokenInput = it },
+                            label = { Text("Cloudflare API Token", color = SilverMuted) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showCfToken = !showCfToken },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = if (showCfToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = if (showCfToken) "Hide token" else "Show token",
+                                        tint = SilverMuted
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showCfToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            colors = agentFieldColors(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("agent_settings_cf_token_input")
+                        )
+                    }
+                }
             }
 
             // AI Model Architecture (Per Agent) honest status overview
@@ -741,6 +921,9 @@ internal fun ZoyaAgentSettingsSheet(
                     onClick = {
                         prefs.edit()
                             .putString("api_key", apiKeyInput.trim())
+                            .putString("cf_account_id", cfAccountIdInput.trim())
+                            .putString("cf_api_token", cfApiTokenInput.trim())
+                            .putString("agnes_api_key", agnesKeyInput.trim())
                             .putString("user_name", userNameInput.trim())
                             .putString("preferred_language", selectedLang.key)
                             .apply()
@@ -770,6 +953,9 @@ internal fun ZoyaAgentSettingsSheet(
                         .clickable {
                             prefs.edit()
                                 .putString("api_key", apiKeyInput.trim())
+                                .putString("cf_account_id", cfAccountIdInput.trim())
+                                .putString("cf_api_token", cfApiTokenInput.trim())
+                                .putString("agnes_api_key", agnesKeyInput.trim())
                                 .putString("user_name", userNameInput.trim())
                                 .putString("preferred_language", selectedLang.key)
                                 .apply()
