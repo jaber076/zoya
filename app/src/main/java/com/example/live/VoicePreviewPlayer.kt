@@ -9,14 +9,17 @@ import android.media.AudioTrack
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -30,8 +33,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -1465,6 +1470,142 @@ object VoicePreviewPlayer {
             val caps = cm.getNetworkCapabilities(network) ?: return false
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         }.getOrDefault(true)
+    }
+
+    /**
+     * Synthesizes real 24kHz mono PCM16 voiceover audio from a Reel script for muxing into MP4 videos.
+     * Tries Gemini Live native audio -> Gemini REST TTS -> Android offline TTS `synthesizeToFile` WAV.
+     */
+    suspend fun synthesizeScriptVoiceoverPcm24k(
+        context: Context,
+        apiKey: String,
+        scriptText: String,
+        voiceName: String = "Fenrir",
+        stylePrompt: String? = null
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val cleanScript = AudioPcmUtils.sanitizeTextForSpeech(scriptText).trim()
+        if (cleanScript.isBlank()) return@withContext null
+
+        val voiceOption = ZoyaVoices.findByVoiceName(voiceName)
+        val cleanedKey = sanitizeApiKey(apiKey)
+        val resolvedStyle = stylePrompt?.takeIf { it.isNotBlank() }
+            ?: "You are performing an energetic 10-second Bengali/Banglish animated Sheru Bhai & Koraadi comedy Reel voiceover. " +
+                "Deliver EVERY word briskly with punchy comedic timing, dramatic swagger, crisp diction, and zero extra filler — finish cleanly within 8 to 9.5 seconds."
+
+        if (cleanedKey.isNotEmpty() && isNetworkConnected(appCtx)) {
+            if (!isLiveWsInCooldown(cleanedKey)) {
+                val livePcm = withTimeoutOrNull(13_000L) {
+                    fetchGeminiLivePreviewPcm(
+                        apiKey = cleanedKey,
+                        textToSpeak = cleanScript,
+                        voiceOption = voiceOption,
+                        cuteWelcomeStyle = false,
+                        customStylePrompt = resolvedStyle
+                    )
+                }
+                if (livePcm != null && isPcmAudible(livePcm)) {
+                    val out = livePcm.copyOf()
+                    AudioPcmUtils.applyTurnStartSoftFadeIn(out, PREVIEW_SAMPLE_RATE)
+                    AudioPcmUtils.applySoftSpeakerBoost(out, gain = 1.15f)
+                    return@withContext out
+                }
+            }
+
+            val restPcm = withTimeoutOrNull(14_000L) {
+                fetchGeminiRestTtsPcm(
+                    apiKey = cleanedKey,
+                    textToSpeak = cleanScript,
+                    voiceOption = voiceOption,
+                    customStylePrompt = resolvedStyle,
+                    isStale = { false }
+                )
+            }
+            if (restPcm != null && isPcmAudible(restPcm)) {
+                val out = restPcm.copyOf()
+                AudioPcmUtils.applyTurnStartSoftFadeIn(out, PREVIEW_SAMPLE_RATE)
+                AudioPcmUtils.applySoftSpeakerBoost(out, gain = 1.15f)
+                return@withContext out
+            }
+        }
+
+        // Offline / Fallback: render real WAV using Android TextToSpeech.synthesizeToFile -> 24kHz PCM16
+        val devicePcm = synthesizeDeviceTtsToPcm24k(appCtx, cleanScript, voiceOption)
+        if (devicePcm != null && isPcmAudible(devicePcm)) {
+            val out = devicePcm.copyOf()
+            AudioPcmUtils.applyTurnStartSoftFadeIn(out, PREVIEW_SAMPLE_RATE)
+            AudioPcmUtils.applySoftSpeakerBoost(out, gain = 1.18f)
+            return@withContext out
+        }
+        null
+    }
+
+    private suspend fun synthesizeDeviceTtsToPcm24k(
+        appCtx: Context,
+        cleanScript: String,
+        voiceOption: ZoyaVoiceOption
+    ): ByteArray? = withTimeoutOrNull(15_000L) {
+        val tempWav = File(appCtx.cacheDir, "reel_tts_${UUID.randomUUID()}.wav")
+        try {
+            val ok = suspendCancellableCoroutine<Boolean> { cont ->
+                var createdTts: TextToSpeech? = null
+                val doneOnce = AtomicBoolean(false)
+                fun finish(success: Boolean) {
+                    if (doneOnce.compareAndSet(false, true)) {
+                        runCatching { createdTts?.shutdown() }
+                        if (cont.isActive) cont.resume(success)
+                    }
+                }
+                cont.invokeOnCancellation {
+                    runCatching { createdTts?.stop() }
+                    runCatching { createdTts?.shutdown() }
+                }
+                mainHandler.post {
+                    createdTts = AudioPcmUtils.createPreferredTextToSpeech(appCtx) { tts, initOk ->
+                        if (!initOk || tts == null) {
+                            finish(false)
+                            return@createPreferredTextToSpeech
+                        }
+                        createdTts = tts
+                        runCatching {
+                            val prefs = appCtx.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE)
+                            val langKey = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
+                            val (chosenLocale, chosenText) = AudioPcmUtils.resolveDeviceTtsLocaleAndText(
+                                tts = tts,
+                                langKey = langKey,
+                                cleanDefault = cleanScript,
+                                cleanBengali = cleanScript,
+                                cleanEnglish = cleanScript
+                            )
+                            AudioPcmUtils.configureDeviceTtsVoiceAndTone(appCtx, tts, chosenLocale, voiceOption)
+                            val utteranceId = "reel_vo_${UUID.randomUUID()}"
+                            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(id: String?) {}
+                                override fun onDone(id: String?) = finish(true)
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(id: String?) = finish(false)
+                                override fun onError(id: String?, errorCode: Int) = finish(false)
+                            })
+                            val params = Bundle().apply {
+                                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+                            }
+                            val res = tts.synthesizeToFile(chosenText, params, tempWav, utteranceId)
+                            if (res != TextToSpeech.SUCCESS) {
+                                finish(false)
+                            }
+                        }.onFailure { finish(false) }
+                    }
+                }
+            }
+            if (!ok || !tempWav.exists() || tempWav.length() <= 44L) return@withTimeoutOrNull null
+            val wavBytes = tempWav.readBytes()
+            val pcm = AudioPcmUtils.stripWavHeaderAndNormalizeTo24kPcm(wavBytes, "audio/wav")
+            pcm.takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { if (tempWav.exists()) tempWav.delete() }
+        }
     }
 
     fun testNamePronunciation(

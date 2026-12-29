@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -117,6 +118,7 @@ internal fun AgentTaskBoardView(
     val context = LocalContext.current
     val connState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
     var publishingPostId by remember { mutableStateOf<String?>(null) }
+    var generatingVideoPostId by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableIntStateOf(initialTab) } // 0 = Daily Posts, 1 = Handoffs, 2 = Decisions & Log
 
     LaunchedEffect(initialTab) {
@@ -227,6 +229,18 @@ internal fun AgentTaskBoardView(
                             post = post,
                             fbConnected = connState.fbConnected,
                             isPublishingFb = publishingPostId == post.id,
+                            isGeneratingVideo = generatingVideoPostId == post.id,
+                            onGenerate10sVideo = {
+                                generatingVideoPostId = post.id
+                                ZoyaAgentTeamManager.generateReelFromPost(context, post) { res ->
+                                    generatingVideoPostId = null
+                                    Toast.makeText(
+                                        context,
+                                        res.getOrElse { it.localizedMessage ?: "10s Reel creation failed" },
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
                             onPublishFb = {
                                 publishingPostId = post.id
                                 ZoyaAgentTeamManager.publishPostLiveToFacebook(context, post) { res ->
@@ -388,6 +402,8 @@ private fun DailyPostPackageCard(
     post: DailyPostPackage,
     fbConnected: Boolean,
     isPublishingFb: Boolean,
+    isGeneratingVideo: Boolean,
+    onGenerate10sVideo: () -> Unit,
     onPublishFb: () -> Unit,
     onTogglePosted: () -> Unit,
     onShare: () -> Unit,
@@ -496,7 +512,7 @@ private fun DailyPostPackageCard(
                 }
             }
 
-            // Kora edit & script summary box
+            // Kora edit & 10s spoken script summary box
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -510,6 +526,15 @@ private fun DailyPostPackageCard(
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = PearlWhite
                 )
+                if (post.script.isNotBlank()) {
+                    Text(
+                        text = "10s Script (Voiceover): ${post.script}",
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                        color = EmeraldGlow,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
                     text = "Kora Edit: ${post.editNotes}",
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
@@ -526,17 +551,43 @@ private fun DailyPostPackageCard(
                 )
             }
 
-            // Action row: Share PNG+Caption, Copy Script, Mark Posted, Delete
+            // Action row: 10s Voiced Video, Share, Post FB, Copy Script, Mark Posted, Delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Button(
+                    onClick = onGenerate10sVideo,
+                    enabled = !isGeneratingVideo,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("post_make_10s_video_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MovieCreation,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (isGeneratingVideo) "Making..." else "10s Video",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+
+                Button(
                     onClick = onShare,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6D4AFF)),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
@@ -548,11 +599,12 @@ private fun DailyPostPackageCard(
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "Share Post",
+                        text = "Share",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1
                     )
                 }
 
@@ -650,12 +702,12 @@ private fun EmptyDailyPostsCard(
                     modifier = Modifier.size(36.dp)
                 )
                 Text(
-                    text = "Daily Studio Queue Empty",
+                    text = "10s Reels Queue Empty",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = PearlWhite
                 )
                 Text(
-                    text = "Scout researches → Aruhi approves → Mimi designs graphics → Kora produces videos → Finn queues FB, IG, TikTok & YT → Bablu checks business opportunities → Aruhi reports to Boss.",
+                    text = "Scout writes 10s Sheru Bhai / Koraadi scripts → Aruhi approves → Mimi renders 3D covers → Kora creates 10s voiced MP4 Reels from the exact script → Finn prepares FB, IG, TikTok & YT uploads.",
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     color = SilverMuted
                 )
@@ -739,29 +791,29 @@ private fun EmptyBoardCard(
                     modifier = Modifier.size(34.dp)
                 )
                 Text(
-                    text = "Agent Handoffs Ready",
+                    text = "10s Reels Handoffs Ready",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = PearlWhite
                 )
                 Text(
-                    text = "Watch Scout pass hooks to Mimi, Mimi hand PNG thumbnails to Kora, and Kora send final edits to Finn.",
+                    text = "Watch Scout pass 10s Sheru Bhai & Koraadi scripts to Mimi & Kora, and Kora build voiced 10s MP4 Reels straight from the script.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SilverMuted
                 )
                 QuickPresetRow(
                     icon = Icons.Rounded.Schedule,
-                    label = "Brainstorm 3 viral ideas & hand off",
+                    label = "Write 10s Sheru Bhai & Koraadi Script",
                     accent = Color(0xFFFBBF24),
                     onClick = {
-                        onRunPreset("Brainstorm 3 viral short video ideas for Instagram, Facebook, and YouTube, create a thumbnail headline for Mimi to hand to Kora, and give the posting schedule.")
+                        onRunPreset("Write a funny 10-second Sheru Bhai and Koraadi 3D cartoon Reel script with 0-2.5s hook, 2.5-7.5s clash, and 7.5-10s twist punchline.")
                     }
                 )
                 QuickPresetRow(
-                    icon = Icons.Rounded.Forum,
-                    label = "Comment & DM Reply Pack",
-                    accent = Color(0xFFFB7185),
+                    icon = Icons.Rounded.MovieCreation,
+                    label = "Build 10s Voiced Reel from Written Script",
+                    accent = Color(0xFF10B981),
                     onClick = {
-                        onRunPreset("Create a friendly and witty comment and DM reply template pack for my Instagram, Facebook, and YouTube followers.")
+                        onRunPreset("Kora: এই লেখা স্ক্রিপ্টে ১০ সেকেন্ডের ভয়েসসহ রিলস ভিডিও তৈরি করো।")
                     }
                 )
             }

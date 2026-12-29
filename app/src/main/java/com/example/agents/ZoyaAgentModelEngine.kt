@@ -352,53 +352,71 @@ object ZoyaAgentModelEngine {
         agnesKey: String,
         videoPrompt: String,
         assetId: String = "agnes_${System.currentTimeMillis()}",
+        targetSeconds: Int = 10,
+        spokenScript: String = "",
+        geminiKey: String = "",
+        voiceName: String = "Fenrir",
         maxPollAttempts: Int = 28,
         pollDelayMs: Long = 4500L,
         onProgress: (String) -> Unit = {}
     ): VeoVideoResult = withContext(Dispatchers.IO) {
         val modelName = "agnes-video-2.5-flash"
-        onProgress("Submitting to Agnes Video 2.5 Flash...")
-
-        val createPayload = buildJsonObject {
-            put("model", modelName)
-            put("prompt", videoPrompt.take(1000))
-            put("seconds", 5)
-        }.toString()
-
-        val createReq = Request.Builder()
-            .url("https://apihub.agnes-ai.com/v1/videos")
-            .header("Authorization", "Bearer $agnesKey")
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .post(createPayload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
+        onProgress("Submitting ${targetSeconds}s Reel to Agnes Video 2.5 Flash...")
 
         var videoId: String? = null
         var immediateUrl: String? = null
         var submitErr: String? = null
+        val requestedDurations = if (targetSeconds != 5) listOf(targetSeconds, 5) else listOf(5)
 
-        runCatching {
-            client.newCall(createReq).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    submitErr = parseGenericError(body) ?: "Agnes HTTP ${resp.code}"
-                } else {
-                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                    val dataObj = root?.get("data")?.let { runCatching { it.jsonObject }.getOrNull() }
-                    videoId = root?.get("video_id")?.jsonPrimitive?.contentOrNull
-                        ?: dataObj?.get("video_id")?.jsonPrimitive?.contentOrNull
-                        ?: root?.get("task_id")?.jsonPrimitive?.contentOrNull
-                        ?: dataObj?.get("task_id")?.jsonPrimitive?.contentOrNull
-                        ?: root?.get("id")?.jsonPrimitive?.contentOrNull
-                        ?: dataObj?.get("id")?.jsonPrimitive?.contentOrNull
-                    immediateUrl = extractAgnesVideoUrl(root)
-                    if (videoId.isNullOrBlank() && immediateUrl.isNullOrBlank()) {
-                        submitErr = parseGenericError(body) ?: "Agnes did not return a video_id."
+        for (secTry in requestedDurations) {
+            videoId = null
+            immediateUrl = null
+            submitErr = null
+            val createPayload = buildJsonObject {
+                put("model", modelName)
+                put("prompt", videoPrompt.take(1000))
+                put("seconds", secTry)
+            }.toString()
+
+            val createReq = Request.Builder()
+                .url("https://apihub.agnes-ai.com/v1/videos")
+                .header("Authorization", "Bearer $agnesKey")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .post(createPayload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            runCatching {
+                client.newCall(createReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        submitErr = parseGenericError(body) ?: "Agnes HTTP ${resp.code}"
+                    } else {
+                        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                        val dataObj = root?.get("data")?.let { runCatching { it.jsonObject }.getOrNull() }
+                        videoId = root?.get("video_id")?.jsonPrimitive?.contentOrNull
+                            ?: dataObj?.get("video_id")?.jsonPrimitive?.contentOrNull
+                            ?: root?.get("task_id")?.jsonPrimitive?.contentOrNull
+                            ?: dataObj?.get("task_id")?.jsonPrimitive?.contentOrNull
+                            ?: root?.get("id")?.jsonPrimitive?.contentOrNull
+                            ?: dataObj?.get("id")?.jsonPrimitive?.contentOrNull
+                        immediateUrl = extractAgnesVideoUrl(root)
+                        if (videoId.isNullOrBlank() && immediateUrl.isNullOrBlank()) {
+                            submitErr = parseGenericError(body) ?: "Agnes did not return a video_id."
+                        }
                     }
                 }
+            }.onFailure { ex ->
+                submitErr = "Agnes submit failed: ${ex.localizedMessage?.take(85) ?: "network"}"
             }
-        }.onFailure { ex ->
-            submitErr = "Agnes submit failed: ${ex.localizedMessage?.take(85) ?: "network"}"
+
+            if (submitErr == null) break
+            val shouldRetry5s = secTry != 5 && (
+                submitErr.orEmpty().contains("second", ignoreCase = true) ||
+                    submitErr.orEmpty().contains("duration", ignoreCase = true) ||
+                    submitErr.orEmpty().contains("400")
+                )
+            if (!shouldRetry5s) break
         }
 
         if (!submitErr.isNullOrBlank()) {
@@ -490,13 +508,52 @@ object ZoyaAgentModelEngine {
         onProgress("Downloading Agnes 2.5 Flash MP4...")
         val savedPath = downloadExternalVideoUri(context, finalVideoUrl, agnesKey, assetId)
         if (savedPath != null) {
+            var finalPath = savedPath
+            var hasVoiceAudio = false
+            val lineToSpeak = spokenScript.trim()
+            if (lineToSpeak.isNotBlank()) {
+                onProgress("Synthesizing Reel voiceover audio...")
+                val voicePcm = VoicePreviewPlayer.synthesizeScriptVoiceoverPcm24k(
+                    context = context,
+                    apiKey = geminiKey,
+                    scriptText = lineToSpeak,
+                    voiceName = voiceName
+                )
+                if (voicePcm != null) {
+                    val rawFile = File(savedPath)
+                    val voicedFile = File(rawFile.parentFile, "${assetId}_voiced.mp4")
+                    onProgress("Muxing voiceover into Agnes MP4...")
+                    val muxed = KoraVideoComposer.muxVoiceoverOntoMp4(
+                        rawVideoFile = rawFile,
+                        voiceoverPcm24k = voicePcm,
+                        outputFile = voicedFile,
+                        minDurationSeconds = targetSeconds.toFloat()
+                    )
+                    if (muxed && voicedFile.exists() && voicedFile.length() > 2048) {
+                        runCatching { rawFile.delete() }
+                        if (voicedFile.renameTo(rawFile)) {
+                            finalPath = rawFile.absolutePath
+                        } else {
+                            finalPath = voicedFile.absolutePath
+                        }
+                        hasVoiceAudio = true
+                    } else {
+                        runCatching { if (voicedFile.exists()) voicedFile.delete() }
+                    }
+                }
+            }
+            val sizeKb = File(finalPath).length() / 1024
             VeoVideoResult(
                 accepted = true,
                 modelUsed = "Agnes Video 2.5 Flash",
                 operationName = videoId,
-                filePath = savedPath,
+                filePath = finalPath,
                 isRealVideoFile = true,
-                statusNote = "Agnes Video 2.5 Flash MP4 rendered & saved (${File(savedPath).length() / 1024} KB)."
+                statusNote = if (hasVoiceAudio) {
+                    "Agnes ${targetSeconds}s MP4 with Voice Audio saved ($sizeKb KB)."
+                } else {
+                    "Agnes MP4 rendered & saved ($sizeKb KB — visual only, no voice track)."
+                }
             )
         } else {
             VeoVideoResult(
@@ -592,6 +649,10 @@ object ZoyaAgentModelEngine {
         maxPollAttempts: Int = 22,
         pollDelayMs: Long = 4500L,
         sceneSpecs: List<Pair<String, String>> = emptyList(),
+        spokenScript: String = "",
+        targetSeconds: Int = 10,
+        voiceName: String = "Fenrir",
+        titleBadge: String = "SHERU REELS",
         onProgress: (String) -> Unit = {}
     ): VeoVideoResult = withContext(Dispatchers.IO) {
         val cleanedKey = VoicePreviewPlayer.sanitizeApiKey(apiKey)
@@ -615,6 +676,10 @@ object ZoyaAgentModelEngine {
                 agnesKey = agnesKey,
                 videoPrompt = videoPrompt,
                 assetId = assetId,
+                targetSeconds = targetSeconds,
+                spokenScript = spokenScript,
+                geminiKey = cleanedKey,
+                voiceName = voiceName,
                 onProgress = onProgress
             )
             if (agnesRes.isRealVideoFile) {
@@ -688,21 +753,21 @@ object ZoyaAgentModelEngine {
         }
 
         if (submittedOpName == null && cfCreds != null) {
-            // Free Engine: Cloudflare FLUX.1 Schnell scenes -> Native Android H.264 9:16 MP4 Composer!
+            // Free Engine: Cloudflare FLUX.1 Schnell 3D Cartoon Reel scenes -> 10s H.264 + AAC Voiced MP4!
             val plannedScenes = if (sceneSpecs.isNotEmpty()) {
-                sceneSpecs.take(3)
+                sceneSpecs.take(4)
             } else {
                 listOf(
-                    "Vertical 9:16 cinematic opening shot: $videoPrompt, dramatic lighting, ultra detailed" to videoPrompt.take(42),
-                    "Vertical 9:16 dynamic mid-action close up: $videoPrompt, vibrant contrast, crisp depth" to "Live Focus",
-                    "Vertical 9:16 heroic finale composition: $videoPrompt, sleek studio rim lighting" to "Zynex Studio"
+                    "Vertical 9:16 3D Pixar-style cartoon lion wearing royal coat & sunglasses (Sheru Bhai swagger style) + cute comical companion creature, dramatic scene: $videoPrompt" to "Sheru Bhai • Hook",
+                    "Vertical 9:16 close-up expressive 3D cartoon lion & funny Koraadi reaction face, rich colorful cinema lighting: $videoPrompt" to "Story Twist",
+                    "Vertical 9:16 hilarious finale 3D cartoon pose, golden rim lighting, viral TikTok Reels comedy frame: $videoPrompt" to "Viral Finale"
                 )
             }
 
             val renderedScenes = mutableListOf<KoraVideoScene>()
             var sceneFailReason: String? = null
             plannedScenes.forEachIndexed { idx, (scenePrompt, caption) ->
-                onProgress("Rendering AI Scene ${idx + 1}/${plannedScenes.size} (FLUX.1 Free)...")
+                onProgress("Rendering 10s Reel Scene ${idx + 1}/${plannedScenes.size} (FLUX.1 Free)...")
                 val sceneImg = generateImageWithCloudflareFlux(
                     context = context,
                     accountId = cfCreds.first,
@@ -719,26 +784,41 @@ object ZoyaAgentModelEngine {
             }
 
             if (renderedScenes.isNotEmpty()) {
-                onProgress("Compiling 9:16 MP4 Reel...")
+                val scriptForVoice = spokenScript.trim().ifBlank {
+                    plannedScenes.joinToString(". ") { it.second }.ifBlank { videoPrompt.take(140) }
+                }
+                onProgress("Synthesizing 10s Reel Voiceover Audio...")
+                val voicePcm = VoicePreviewPlayer.synthesizeScriptVoiceoverPcm24k(
+                    context = context,
+                    apiKey = cleanedKey,
+                    scriptText = scriptForVoice,
+                    voiceName = voiceName
+                )
+
+                onProgress("Compiling ${targetSeconds}s 9:16 Voiced MP4 Reel...")
                 val videoDir = File(context.applicationContext.filesDir, VIDEO_FOLDER).apply {
                     if (!exists()) mkdirs()
                     listFiles()?.sortedByDescending { it.lastModified() }?.drop(20)?.forEach { it.delete() }
                 }
                 val outMp4 = File(videoDir, "$assetId.mp4")
-                val ok = KoraVideoComposer.composePortraitMp4(
+                val composeRes = KoraVideoComposer.composePortraitMp4(
                     context = context,
                     scenes = renderedScenes,
-                    titleBadge = "KORA • AI REEL",
+                    titleBadge = titleBadge,
                     outputFile = outMp4,
+                    voiceoverPcm24k = voicePcm,
+                    targetSeconds = targetSeconds.toFloat(),
                     onProgress = onProgress
                 )
-                if (ok && outMp4.exists() && outMp4.length() > 2048) {
+                if (composeRes.success && outMp4.exists() && outMp4.length() > 2048) {
+                    val durLabel = "${composeRes.durationSeconds.toInt()}s"
+                    val audioLabel = if (composeRes.hasAudioTrack) "with Real Voiceover Audio" else "visual-only (voice synth unavailable)"
                     return@withContext VeoVideoResult(
                         accepted = true,
-                        modelUsed = "FLUX.1 Scenes + Kora MP4 (Free)",
+                        modelUsed = "FLUX.1 + Kora ${durLabel} Voiced MP4",
                         filePath = outMp4.absolutePath,
                         isRealVideoFile = true,
-                        statusNote = "Free AI MP4 rendered from ${renderedScenes.size} FLUX.1 scenes (${outMp4.length() / 1024} KB)."
+                        statusNote = "Free ${durLabel} AI Reel MP4 rendered from ${renderedScenes.size} scenes $audioLabel (${outMp4.length() / 1024} KB)."
                     )
                 }
                 lastErr = "Android MP4 encoder failed on generated scenes."
@@ -845,13 +925,41 @@ object ZoyaAgentModelEngine {
         }
 
         if (savedPath != null) {
+            var finalPath = savedPath
+            var hasVoiceAudio = false
+            val lineToSpeak = spokenScript.trim()
+            if (lineToSpeak.isNotBlank()) {
+                val voicePcm = VoicePreviewPlayer.synthesizeScriptVoiceoverPcm24k(
+                    context = context,
+                    apiKey = cleanedKey,
+                    scriptText = lineToSpeak,
+                    voiceName = voiceName
+                )
+                if (voicePcm != null) {
+                    val rawFile = File(savedPath)
+                    val voicedFile = File(rawFile.parentFile, "${assetId}_voiced.mp4")
+                    if (KoraVideoComposer.muxVoiceoverOntoMp4(rawFile, voicePcm, voicedFile, targetSeconds.toFloat()) &&
+                        voicedFile.exists() && voicedFile.length() > 2048
+                    ) {
+                        runCatching { rawFile.delete() }
+                        finalPath = if (voicedFile.renameTo(rawFile)) rawFile.absolutePath else voicedFile.absolutePath
+                        hasVoiceAudio = true
+                    } else {
+                        runCatching { if (voicedFile.exists()) voicedFile.delete() }
+                    }
+                }
+            }
             VeoVideoResult(
                 accepted = true,
                 modelUsed = submittedLabel,
                 operationName = opName,
-                filePath = savedPath,
+                filePath = finalPath,
                 isRealVideoFile = true,
-                statusNote = "$submittedLabel MP4 rendered & saved (${File(savedPath).length() / 1024} KB)."
+                statusNote = if (hasVoiceAudio) {
+                    "$submittedLabel ${targetSeconds}s MP4 with Voice Audio saved (${File(finalPath).length() / 1024} KB)."
+                } else {
+                    "$submittedLabel MP4 rendered & saved (${File(finalPath).length() / 1024} KB)."
+                }
             )
         } else {
             VeoVideoResult(

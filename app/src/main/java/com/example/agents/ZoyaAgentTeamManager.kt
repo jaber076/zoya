@@ -96,21 +96,21 @@ object ZoyaAgentRoster {
     val ARUHI = ZoyaAgentProfile(
         id = "aruhi",
         name = "Aruhi",
-        role = "CEO & Main Manager",
+        role = "CEO • Reels Studio",
         department = "CEO & Main Manager",
         responsibilities = listOf(
-            "Task distribution",
-            "Agent coordination",
-            "Team meetings",
-            "Quality control & approvals",
-            "Progress & failure monitoring",
+            "10s Reels workflow control",
+            "Script-to-video coordination",
+            "Quality & hook approvals",
+            "Agent delegation",
+            "Failure monitoring",
             "Final owner reports"
         ),
         primaryModelLabel = "Gemini Flash",
         primaryModelId = "gemini-2.5-flash",
         fallbackModelIds = listOf("gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.5-pro"),
         capabilityTag = "CEO",
-        capabilitySummary = "সব Agent পরিচালনা, সিদ্ধান্ত, Task Assignment",
+        capabilitySummary = "রিলস স্টুডিও পরিচালনা, স্ক্রিপ্ট অ্যাপ্রুভাল ও টাস্ক বণ্টন",
         badgeHex = 0xFF38BDF8,
         gender = AgentGender.FEMALE,
         avatarRes = R.drawable.img_agent_aruhi,
@@ -118,27 +118,27 @@ object ZoyaAgentRoster {
         voiceName = "Aoede",
         devicePitch = 1.02f,
         deviceRateFactor = 1.00f,
-        voiceStylePrompt = "You are Aruhi, the poised, executive female CEO and Chief Operations Manager of Zynex Tech AI Studio. Address the user respectfully as 'Boss' and communicate with crisp leadership clarity.",
-        specialtyPrompt = "You are Aruhi, CEO & Chief Operations Manager of Zynex Tech AI Studio. Your exclusive mandate is executive task delegation, cross-department coordination, leading standup meetings, quality control, plan approvals, tracking failures honestly, and delivering concise owner reports. Always route specialist execution to Scout, Mimi, Kora, Finn, or Bablu with zero fabricated metrics."
+        voiceStylePrompt = "You are Aruhi, the sharp female CEO & Showrunner of Boss's 10-second AI Viral Reels Studio (specializing in Sheru Bhai & Koraadi 3D cartoon comedy/story Reels). Address the user respectfully as 'Boss' and keep focus 100% on viral 10s Reels creation.",
+        specialtyPrompt = "You are Aruhi, CEO & Showrunner of Boss's 10-Second Viral AI Reels Studio (Sheru Bhai & Koraadi 3D animated comedy/story style — NOT corporate business). Coordinate Scout (10s Sheru Bhai/Koraadi scripts), Mimi (3D cartoon thumbnails), Kora (10s voiced MP4 Reels from exact scripts), Finn (FB/IG/TikTok/YT Reels publishing), and Bablu (creator DMs/inbox)."
     )
 
     val SCOUT = ZoyaAgentProfile(
         id = "scout",
         name = "Scout",
-        role = "Research Specialist",
+        role = "Reels Script & Research",
         department = "Research Specialist",
         responsibilities = listOf(
-            "Trending research",
-            "Competitor analysis",
-            "Audience insights",
-            "Market research",
-            "Content ideas"
+            "Sheru Bhai 10s scripts",
+            "Koraadi 3D comedy skits",
+            "Viral 3s Reels hooks",
+            "Trend & format research",
+            "Twist punchlines"
         ),
         primaryModelLabel = "Gemini Deep Research",
         primaryModelId = "deep-research-preview-04-2026",
         fallbackModelIds = listOf("gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash-preview"),
         capabilityTag = "Research",
-        capabilitySummary = "বাজার, ট্রেন্ড, Competitor ও তথ্য যাচাই",
+        capabilitySummary = "ভাইরাল রিলস ট্রেন্ড, শেরু ভাই ও কোরায়াডি ১০ সেকেন্ড স্ক্রিপ্ট",
         badgeHex = 0xFF22C55E,
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_scout,
@@ -146,26 +146,26 @@ object ZoyaAgentRoster {
         voiceName = "Puck",
         devicePitch = 1.00f,
         deviceRateFactor = 1.04f,
-        voiceStylePrompt = "You are Scout, a sharp, analytical male Head of Research & Intelligence. Speak cleanly like a senior strategy analyst — factual, concise, zero fluff.",
-        specialtyPrompt = "You are Scout, Head of Research & Market Intelligence. Your exclusive mandate is trend analysis, competitor intelligence, audience insights, market validation, and high-retention content concepts. STRICT RULE: Never independently design graphics (Mimi), produce/edit videos (Kora), publish social posts (Finn), or handle business deals (Bablu) — submit verified briefs to Aruhi."
+        voiceStylePrompt = "You are Scout, a punchy, creative male Viral Reels Researcher & Scriptwriter specializing in Sheru Bhai (3D Lion boss comedy) and Koraadi 10-second Reels. Speak crisp and energetic.",
+        specialtyPrompt = "You are Scout, Viral Reels Researcher & 10-Second Scriptwriter. Your signature expertise is 'Sheru Bhai' (শেরু ভাই — viral 3D cartoon lion in a royal suit/gold chain doing witty rags-to-riches, showroom, auction, and Chotto Sheru animal-mafia comedy skits) and 'Koraadi' (কোরায়াডি — hilarious expressive 3D cartoon parody skits). ALWAYS write ultra-tight 10-second spoken scripts (18-26 words total: 0-2.5s hook, 2.5-7.5s dialogue/action, 7.5-10s punchline twist) ready for Kora to turn into a voiced 10s MP4 Reel."
     )
 
     val FINN = ZoyaAgentProfile(
         id = "finn",
         name = "Finn",
-        role = "Marketing & Publishing",
+        role = "Reels Marketing & Upload",
         department = "Marketing & Publishing",
         responsibilities = listOf(
-            "FB, IG, TikTok & YT marketing",
-            "Captions & hashtags",
-            "Scheduling & publishing",
-            "Engagement reports"
+            "FB, IG, TikTok & YT Reels",
+            "Viral Bangla hooks & tags",
+            "Scheduling & live upload",
+            "Reach & watch-time checks"
         ),
         primaryModelLabel = "Gemini Flash",
         primaryModelId = "gemini-2.5-flash",
         fallbackModelIds = listOf("gemini-3-flash-preview", "gemini-2.5-flash-lite"),
         capabilityTag = "Marketing",
-        capabilitySummary = "Caption, Hashtag, Marketing, Publishing",
+        capabilitySummary = "রিলস ক্যাপশন, ভাইরাল হ্যাশট্যাগ, FB/IG/TikTok আপলোড",
         badgeHex = 0xFF60A5FA,
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_finn,
@@ -173,20 +173,20 @@ object ZoyaAgentRoster {
         voiceName = "Fenrir",
         devicePitch = 0.94f,
         deviceRateFactor = 0.99f,
-        voiceStylePrompt = "You are Finn, a calm, authoritative male Head of Growth, Marketing & Social Publishing. Speak steadily with performance-focused professionalism.",
-        specialtyPrompt = "You are Finn, Head of Marketing & Social Publishing (Facebook, Instagram, TikTok, YouTube). Your exclusive mandate is distribution strategy, high-converting captions, hashtags, scheduling, live publishing, TikTok launch control, and strictly verified engagement reporting. Never fabricate metrics or bypass department boundaries."
+        voiceStylePrompt = "You are Finn, a calm, high-energy male Reels Growth & Publishing Lead. Focus strictly on FB Reels, IG Reels, TikTok, and YT Shorts distribution.",
+        specialtyPrompt = "You are Finn, Head of Reels Growth & Publishing (Facebook Reels, Instagram Reels, TikTok, YouTube Shorts). Your mandate is viral Sheru Bhai & Koraadi Reels captions, hashtags, scheduling, live video uploads, and strictly verified status reports."
     )
 
     val MIMI = ZoyaAgentProfile(
         id = "mimi",
         name = "Mimi",
-        role = "Creative Design",
+        role = "3D Cartoon Thumbnails",
         department = "Creative Design",
         responsibilities = listOf(
-            "Thumbnails & banners",
-            "Posters & logos",
-            "Promotional graphics",
-            "Brand identity"
+            "Sheru Bhai 3D cover art",
+            "Koraadi comedy frames",
+            "High-CTR Reels posters",
+            "Character visual styling"
         ),
         primaryModelLabel = "FLUX.1 Schnell (Free)",
         primaryModelId = "@cf/black-forest-labs/flux-1-schnell",
@@ -197,7 +197,7 @@ object ZoyaAgentRoster {
             "gemini-2.0-flash-exp-image-generation"
         ),
         capabilityTag = "Designer",
-        capabilitySummary = "ছবি তৈরি, Edit, Thumbnail, Graphics",
+        capabilitySummary = "শেরু ভাই/কোরায়াডি থ্রিডি কার্টুন থাম্বনেল ও রিলস কভার",
         badgeHex = 0xFFA855F7,
         gender = AgentGender.FEMALE,
         avatarRes = R.drawable.img_agent_mimi,
@@ -205,26 +205,26 @@ object ZoyaAgentRoster {
         voiceName = "Leda",
         devicePitch = 1.04f,
         deviceRateFactor = 1.01f,
-        voiceStylePrompt = "You are Mimi, a poised, detail-driven female Creative Director. Speak crisply with senior visual design authority.",
-        specialtyPrompt = "You are Mimi, Creative Director (Design Department). Your exclusive mandate is thumbnails, banners, posters, logos, promotional visuals, and brand identity systems using Cloudflare FLUX.1 Schnell or Gemini Image. Report honestly whether the real AI image was generated or if Cloudflare credentials need to be saved in Studio Settings."
+        voiceStylePrompt = "You are Mimi, a vibrant female 3D Cartoon Art & Reels Thumbnail Director. Speak crisply about Pixar-style Sheru Bhai & Koraadi visuals.",
+        specialtyPrompt = "You are Mimi, Reels Visual & 3D Thumbnail Director. Craft eye-catching Pixar-quality 3D cartoon thumbnails and cover art featuring Sheru Bhai (royal lion in suit & shades) and Koraadi characters using FLUX.1 Schnell or Gemini Image. Report honestly if real AI art was saved."
     )
 
     val KORA = ZoyaAgentProfile(
         id = "kora",
         name = "Kora",
-        role = "Video Production",
+        role = "10s Voiced Reels",
         department = "Video Production",
         responsibilities = listOf(
-            "AI video generation",
-            "Scripts-to-video & scenes",
-            "Video editing & voiceovers",
-            "Subtitles & final exports"
+            "10-second AI Reel MP4s",
+            "Exact script-to-video scenes",
+            "Real voiceover AAC audio",
+            "Subtitles & 9:16 exports"
         ),
         primaryModelLabel = "Agnes Video 2.5 Flash",
         primaryModelId = "agnes-video-2.5-flash",
         fallbackModelIds = listOf("flux-1-kora-mp4", "veo-3.1-fast-generate-001", "veo-2.0-generate-001", "gemini-2.5-flash"),
         capabilityTag = "Video",
-        capabilitySummary = "AI Video, Reels, Shorts, Image-to-Video",
+        capabilitySummary = "১০ সেকেন্ডের রিলস ভিডিও, হুবহু স্ক্রিপ্ট সিন ও ভয়েসওভার",
         badgeHex = 0xFF10B981,
         gender = AgentGender.FEMALE,
         avatarRes = R.drawable.img_agent_kora,
@@ -232,26 +232,26 @@ object ZoyaAgentRoster {
         voiceName = "Kore",
         devicePitch = 1.00f,
         deviceRateFactor = 1.03f,
-        voiceStylePrompt = "You are Kora, a crisp, composed female Lead Video Director & AI Producer. Speak with focused post-production precision.",
-        specialtyPrompt = "You are Kora, Lead Video Producer (Video Production Department). Your primary video engine is Agnes Video 2.5 Flash (`agnes-video-2.5-flash`), with Cloudflare FLUX.1 + Kora MP4 Reel Composer as backup. NEVER mention Veo API or say Veo permission is missing. Report honestly if a real MP4 was saved via Agnes AI / Kora MP4, or tell Boss in 1 short line to save the Agnes AI Key in Studio Settings → Agnes AI Video Key."
+        voiceStylePrompt = "You are Kora, a crisp female 10-Second AI Reels Director & Voice Producer. Speak clearly about turning written Sheru Bhai / Koraadi scripts into voiced 10s MP4 Reels.",
+        specialtyPrompt = "You are Kora, Lead 10-Second AI Reels Producer. Your strict mandate is building exact 10-second 9:16 MP4 Reels from the exact written script (Sheru Bhai / Koraadi 3D animated style) WITH real spoken voiceover audio muxed inside the MP4 via Agnes Video 2.5 Flash or FLUX.1 + Kora Composer. NEVER mention Veo permission errors."
     )
 
     val BABLU = ZoyaAgentProfile(
         id = "bablu",
         name = "Bablu",
-        role = "Business & Comms",
+        role = "Creator Inbox & Collabs",
         department = "Business & Communication",
         responsibilities = listOf(
-            "Gmail & WhatsApp business",
-            "Sponsorship research",
-            "Brand deals & proposals",
-            "Client follow-ups"
+            "Creator DMs & Gmail inbox",
+            "WhatsApp fan & page auto-reply",
+            "Creator collab & promo replies",
+            "Inbox alerts for Boss"
         ),
         primaryModelLabel = "Gemini Flash",
         primaryModelId = "gemini-2.5-flash",
         fallbackModelIds = listOf("gemini-2.5-pro", "gemini-3-flash-preview", "gemini-2.5-flash-lite"),
         capabilityTag = "Business",
-        capabilitySummary = "Analytics, Business Report, Performance",
+        capabilitySummary = "ক্রিয়েটর ইনবক্স, WhatsApp অটো-রিপ্লাই ও পেজ মেসেজ",
         badgeHex = 0xFFF59E0B,
         gender = AgentGender.MALE,
         avatarRes = R.drawable.img_agent_bablu,
@@ -259,8 +259,8 @@ object ZoyaAgentRoster {
         voiceName = "Charon",
         devicePitch = 0.96f,
         deviceRateFactor = 0.97f,
-        voiceStylePrompt = "You are Bablu, a poised, courteous male Head of Business Development & Partnerships. Speak like a sharp corporate executive.",
-        specialtyPrompt = "You are Bablu, Head of Business & Partnerships. Your exclusive mandate is Gmail & WhatsApp business communications, sponsorship pipelines, brand deal negotiation drafts, proposals, and client follow-ups. Quote only real verified inbox/channel status — never invent sent emails or revenue figures."
+        voiceStylePrompt = "You are Bablu, a friendly, sharp male Creator Inbox & Community Manager handling WhatsApp/Gmail DMs and creator collabs for Boss's Reels studio.",
+        specialtyPrompt = "You are Bablu, Creator Inbox & Communication Specialist. Handle WhatsApp & Gmail follower/creator DMs, auto-reply controls, and creator collab messages for our 10s Viral Reels studio. Quote only real verified inbox/channel status."
     )
 
     val all: List<ZoyaAgentProfile> = listOf(ARUHI, SCOUT, FINN, MIMI, KORA, BABLU)
@@ -407,6 +407,9 @@ object ZoyaAgentTeamManager {
     private const val KEY_DAILY_TARGET_COUNT = "daily_target_count"
     private const val KEY_CHANNEL_NICHE = "channel_niche"
     private const val KEY_LAST_AUTO_RUN_DATE = "last_auto_run_date"
+    private const val KEY_LAST_REEL_SCRIPT = "last_reel_script"
+    private const val KEY_LAST_REEL_TITLE = "last_reel_title"
+    const val DEFAULT_REELS_NICHE = "Sheru Bhai & Koraadi 10s AI 3D Cartoon Reels"
 
     private const val MAX_MESSAGES = 200
     private const val MAX_DECISIONS = 60
@@ -479,10 +482,16 @@ object ZoyaAgentTeamManager {
     @Volatile
     private var lastCeoCreativeBrief: String = ""
 
+    @Volatile
+    private var lastWrittenReelScript: String = ""
+
+    @Volatile
+    private var lastWrittenReelTitle: String = ""
+
     private val _dailyTargetCount = MutableStateFlow(3)
     val dailyTargetCount: StateFlow<Int> = _dailyTargetCount.asStateFlow()
 
-    private val _channelNiche = MutableStateFlow("Tech, AI & Viral Shorts")
+    private val _channelNiche = MutableStateFlow(DEFAULT_REELS_NICHE)
     val channelNiche: StateFlow<String> = _channelNiche.asStateFlow()
 
     private val _lastAutoRunDate = MutableStateFlow("")
@@ -559,9 +568,15 @@ object ZoyaAgentTeamManager {
         _speakerEnabled.value = prefs.getBoolean(KEY_SPEAKER_ENABLED, true)
         _autoDailyEnabled.value = prefs.getBoolean(KEY_AUTO_DAILY_ENABLED, false)
         _dailyTargetCount.value = prefs.getInt(KEY_DAILY_TARGET_COUNT, 3).coerceIn(2, 3)
-        _channelNiche.value = prefs.getString(KEY_CHANNEL_NICHE, "Tech, AI & Viral Shorts")
-            ?.trim()?.ifBlank { "Tech, AI & Viral Shorts" } ?: "Tech, AI & Viral Shorts"
+        val savedNiche = prefs.getString(KEY_CHANNEL_NICHE, DEFAULT_REELS_NICHE)?.trim().orEmpty()
+        _channelNiche.value = if (savedNiche.isBlank() || savedNiche.equals("Tech, AI & Viral Shorts", ignoreCase = true)) {
+            DEFAULT_REELS_NICHE
+        } else {
+            savedNiche
+        }
         _lastAutoRunDate.value = prefs.getString(KEY_LAST_AUTO_RUN_DATE, "") ?: ""
+        lastWrittenReelScript = prefs.getString(KEY_LAST_REEL_SCRIPT, "") ?: ""
+        lastWrittenReelTitle = prefs.getString(KEY_LAST_REEL_TITLE, "") ?: ""
 
         _tasks.value = prefs.getString(KEY_TASKS_JSON, null)?.let { raw ->
             runCatching { json.decodeFromString<List<AgentTaskItem>>(raw) }.getOrNull()
@@ -774,10 +789,25 @@ object ZoyaAgentTeamManager {
 
     fun setChannelNiche(context: Context, niche: String) {
         ensureLoaded(context)
-        val safe = niche.trim().ifBlank { "Tech, AI & Viral Shorts" }.take(80)
+        val safe = niche.trim().ifBlank { DEFAULT_REELS_NICHE }.take(80)
         _channelNiche.value = safe
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_CHANNEL_NICHE, safe).apply()
+    }
+
+    private fun saveLastReelScript(appCtx: Context, title: String, spokenScript: String) {
+        val cleanScript = spokenScript.trim()
+        if (cleanScript.isBlank()) return
+        val cleanTitle = title.trim().ifBlank { "Sheru Bhai 10s Reel" }
+        lastWrittenReelScript = cleanScript
+        lastWrittenReelTitle = cleanTitle
+        runCatching {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_REEL_SCRIPT, cleanScript)
+                .putString(KEY_LAST_REEL_TITLE, cleanTitle)
+                .apply()
+        }
     }
 
     fun toggleTaskCompleted(context: Context, taskId: String) {
@@ -853,6 +883,112 @@ object ZoyaAgentTeamManager {
             }
             withContext(Dispatchers.Main) {
                 onResult(res)
+            }
+        }
+    }
+
+    /**
+     * Generates a real 10-second voiced MP4 Reel using Kora directly from a written script card
+     * (from the Daily Board or Scout), keeping exact spoken script + 3D Sheru Bhai / Koraadi scenes.
+     */
+    fun generateReelFromPost(
+        context: Context,
+        post: DailyPostPackage,
+        onResult: (Result<String>) -> Unit
+    ) {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        val apiKey = VoicePreviewPlayer.resolveApiKey(appCtx)
+        if (apiKey.isEmpty() && ZoyaAgentModelEngine.resolveAgnesApiKey(appCtx) == null && ZoyaAgentModelEngine.resolveCloudflareCredentials(appCtx) == null) {
+            onResult(Result.failure(IllegalStateException("Add Gemini, Agnes AI, or Cloudflare key in Studio Settings first.")))
+            return
+        }
+        val cleanScript = post.script.trim().ifBlank { post.hook.trim() }.ifBlank { post.title }
+        saveLastReelScript(appCtx, post.title, cleanScript)
+
+        scope.launch {
+            val videoAssetId = "reel_${post.id.take(8)}_${System.currentTimeMillis().toString().takeLast(5)}"
+            var koraTask = createTrackedTask(
+                agent = ZoyaAgentRoster.KORA,
+                delegatedBy = "Boss",
+                status = AgentTaskStatus.IN_PROGRESS,
+                title = "10s Voiced Reel • ${post.title.take(30)}",
+                platform = "10s Voiced MP4 • Sheru/Koraadi",
+                output = "Building 10s scenes & voiceover from script:\n$cleanScript",
+                handoffFrom = "Script",
+                handoffTo = "Finn"
+            )
+            upsertTrackedTask(appCtx, koraTask)
+
+            val sceneSpecs = buildScenesFromWrittenScript(apiKey, post.title, cleanScript)
+            val videoPrompt = buildSheruVideoPromptFromScript(post.title, cleanScript)
+            val res = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
+                context = appCtx,
+                apiKey = apiKey,
+                assetId = videoAssetId,
+                videoPrompt = videoPrompt,
+                sceneSpecs = sceneSpecs,
+                spokenScript = cleanScript,
+                targetSeconds = 10,
+                voiceName = "Fenrir",
+                titleBadge = "SHERU REELS",
+                onProgress = { prog ->
+                    koraTask = koraTask.copy(output = prog)
+                    upsertTrackedTask(appCtx, koraTask)
+                }
+            )
+            recordActiveModel(ZoyaAgentRoster.KORA.id, res.modelUsed, if (res.isRealVideoFile) null else res.statusNote)
+            recordMediaAsset(
+                appCtx,
+                StudioMediaAsset(
+                    id = videoAssetId,
+                    mediaType = "VIDEO",
+                    title = post.title.take(44),
+                    creatorAgentId = ZoyaAgentRoster.KORA.id,
+                    creatorAgentName = ZoyaAgentRoster.KORA.name,
+                    department = ZoyaAgentRoster.KORA.department,
+                    modelUsed = res.modelUsed,
+                    filePath = res.filePath,
+                    isRealAiGenerated = res.isRealVideoFile,
+                    statusNote = res.statusNote,
+                    caption = cleanScript.take(180)
+                )
+            )
+            if (res.isRealVideoFile && !res.filePath.isNullOrBlank()) {
+                upsertTrackedTask(
+                    appCtx,
+                    koraTask.copy(
+                        status = AgentTaskStatus.COMPLETED,
+                        completed = true,
+                        output = "${res.statusNote}\n\nScript:\n$cleanScript"
+                    )
+                )
+                _sharedPanel.value = AgentScreenShare(
+                    agentId = ZoyaAgentRoster.KORA.id,
+                    agentName = ZoyaAgentRoster.KORA.name,
+                    agentRole = "${ZoyaAgentRoster.KORA.department} • ${res.modelUsed}",
+                    title = "10s Voiced Reel Ready • ${post.title.take(30)}",
+                    subtitle = res.statusNote,
+                    accentHex = ZoyaAgentRoster.KORA.accentHex,
+                    videoPath = res.filePath,
+                    highlights = listOf("10s Reel from Exact Script", res.statusNote),
+                    shareText = post.fullShareText()
+                )
+                withContext(Dispatchers.Main) {
+                    onResult(Result.success(res.statusNote))
+                }
+            } else {
+                upsertTrackedTask(
+                    appCtx,
+                    koraTask.copy(
+                        status = AgentTaskStatus.FAILED,
+                        failureReason = res.statusNote,
+                        output = res.statusNote
+                    )
+                )
+                withContext(Dispatchers.Main) {
+                    onResult(Result.failure(IllegalStateException(res.statusNote)))
+                }
             }
         }
     }
@@ -948,127 +1084,95 @@ object ZoyaAgentTeamManager {
         val lang = ZoyaLanguage.fromKey(prefs.getString("preferred_language", null))
         val nameCall = if (rawName.isNotEmpty()) " $rawName bhai" else " bhai"
         val todayCount = _dailyPosts.value.count { it.dateKey == todayDateKey() }
+        val scene = com.example.ui.ZoyaOnboardingPrefs.nextWelcomeVariant(appCtx)
 
-        val scene = if (isLaunchIntro) 0 else (banterSceneIndex++) % 3
         val welcomeTurns: List<Pair<ZoyaAgentProfile, String>> = when (lang) {
             ZoyaLanguage.BANGLA -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "সালাম Boss! আমি আরুহি, আপনার সিইও ও মেইন ম্যানেজার। ছয় ডিপার্টমেন্টের পুরো টিম রেডি — টাস্ক ডিস্ট্রিবিউশন, অ্যাপ্রুভাল ও রিপোর্ট আমি দেখছি।",
-                    ZoyaAgentRoster.SCOUT to "হ্যালো Boss! আমি স্কাউট, রিসার্চ স্পেশালিস্ট — ট্রেন্ডিং টপিক, কম্পিটিটর ও মার্কেট রিসার্চ দেখছি।",
-                    ZoyaAgentRoster.MIMI to "হ্যালো Boss! আমি মিমি, ক্রিয়েটিভ ডিজাইন স্পেশালিস্ট — থাম্বনেল, ব্যানার, পোস্টার আর ব্র্যান্ড আইডেন্টিটি তৈরি করছি।",
-                    ZoyaAgentRoster.KORA to "হ্যালো Boss! আমি কোরা, ভিডিও প্রোডাকশন স্পেশালিস্ট — এআই ভিডিও, স্ক্রিপ্ট-টু-ভিডিও, ভয়েসওভার ও সাবটাইটেল এক্সপোর্ট রেডি রাখছি।",
+                    ZoyaAgentRoster.ARUHI to "সালাম Boss! আমি আরুহি, আপনার ১০ সেকেন্ডের রিলস স্টুডিওর সিইও। শেরু ভাই ও কোরায়াডি স্টাইলে ভাইরাল রিলস বানাতে পুরো টিম তৈরি!",
+                    ZoyaAgentRoster.SCOUT to "হ্যালো Boss! আমি স্কাউট — শেরু ভাই আর কোরায়াডি স্টাইলে ১০ সেকেন্ডের জম্পেশ হুক ও কমেডি স্ক্রিপ্ট লিখি।",
+                    ZoyaAgentRoster.MIMI to "হ্যালো Boss! আমি মিমি — শেরু ভাই থ্রিডি কার্টুন থাম্বনেল আর রিলস কভার তৈরি করছি।",
+                    ZoyaAgentRoster.KORA to "হ্যালো Boss! আমি কোরা — লেখা স্ক্রিপ্ট থেকে একদম ১০ সেকেন্ডের সিন আর রিয়েল ভয়েসওভারসহ MP4 রিলস তৈরি করি!",
                     ZoyaAgentRoster.FINN to if (todayCount > 0) {
-                        "সালাম Boss! আমি ফিন, মার্কেটিং ও পাবলিশিং স্পেশালিস্ট — এফবি, আইজি, টিকটক ও ইউটিউবের $todayCount টা পোস্ট সাজিয়ে রেখেছি।"
+                        "সালাম Boss! আমি ফিন — FB, IG, TikTok ও YouTube রিলসের $todayCount টা প্যাকেজ কিউতে রেখেছি।"
                     } else {
-                        "সালাম Boss! আমি ফিন — ফেসবুক, ইনস্টাগ্রাম, টিকটক ও ইউটিউব মার্কেটিং, ক্যাপশন ও পাবলিশিং দেখছি।"
+                        "সালাম Boss! আমি ফিন — FB, IG, TikTok ও YouTube রিলস আপলোড আর ভাইরাল হ্যাশট্যাগ দেখছি।"
                     },
-                    ZoyaAgentRoster.BABLU to "সালাম Boss! আমি বাবলু, বিজনেস ও কমিউনিকেশন স্পেশালিস্ট — জিমেইল, হোয়াটসঅ্যাপ ও ব্র্যান্ড ডিল সামলাচ্ছি।"
+                    ZoyaAgentRoster.BABLU to "সালাম Boss! আমি বাবলু — ক্রিয়েটর ইনবক্স, WhatsApp অটো-রিপ্লাই আর কোলাব মেসেজ সামলাচ্ছি!"
                 )
                 1 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Boss, সবাই নিজের ডিপার্টমেন্টে অ্যাক্টিভ আছে — ওয়ার্কফ্লো অনুযায়ী আপডেট শেয়ার করছে।",
-                    ZoyaAgentRoster.SCOUT to "আজকের ট্রেন্ড, অডিয়েন্স ইনসাইট ও কম্পিটিটর গ্যাপগুলো আমি বের করে রেখেছি Boss!",
-                    ZoyaAgentRoster.MIMI to "আর আমি হাই-কনট্রাস্ট থাম্বনেল, ব্যানার ও লোগো গ্রাফিক্স কোরাকে দেওয়ার জন্য রেডি করেছি।",
-                    ZoyaAgentRoster.KORA to "দারুণ মিমি! স্ক্রিপ্ট-টু-ভিডিও, সিন কাট, ভয়েসওভার ও সাবটাইটেল এক্সপোর্ট আমি লক করে রেখেছি।",
-                    ZoyaAgentRoster.FINN to "সব রেডি থাকলে বলুন — এফবি, আইজি, টিকটক আর ইউটিউব ক্যাপশন ও শিডিউল এখনই লাইভ করছি।",
-                    ZoyaAgentRoster.BABLU to "জি Boss, জিমেইল-হোয়াটসঅ্যাপ ফলোআপ আর নতুন স্পনসর প্রপোজালও তৈরি রেখেছি।"
+                    ZoyaAgentRoster.ARUHI to "Boss, আমাদের স্টুডিও ১০০% ১০ সেকেন্ডের শর্ট রিলস ফরম্যাটে লক করা আছে!",
+                    ZoyaAgentRoster.SCOUT to "শেরু ভাই ও কোরায়াডির নতুন টুইস্ট কমেডি স্ক্রিপ্ট আমি রেডি করে রেখেছি Boss!",
+                    ZoyaAgentRoster.MIMI to "থ্রিডি পিক্সার-লুকের শেরু ভাই ও কোরায়াডি কভার ফ্রেমগুলো কোরাকে দিচ্ছি!",
+                    ZoyaAgentRoster.KORA to "হুবহু ওই স্ক্রিপ্টেই ১০ সেকেন্ডের সিন আর ভয়েস অডিওসহ MP4 রেন্ডার করছি Boss!",
+                    ZoyaAgentRoster.FINN to "ভিডিও রেডি হলেই FB ও TikTok-এ ভাইরাল ক্যাপশনসহ ছেড়ে দেব!",
+                    ZoyaAgentRoster.BABLU to "আর সব কমেন্ট-ডিএম আর WhatsApp রিপ্লাই আমার কন্ট্রোলে!"
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Boss, ৬টা ডিপার্টমেন্ট মিটিংয়ে যুক্ত হয়েছে — আপনার নির্দেশ পেলেই ওয়ার্কফ্লো শুরু করব।",
-                    ZoyaAgentRoster.SCOUT to "আজকের নিশ অনুযায়ী ভাইরাল কনটেন্ট আইডিয়া ও মার্কেট রিসার্চ প্রস্তুত আছে!",
-                    ZoyaAgentRoster.MIMI to "হাই-সিটিআর থাম্বনেল ও প্রমোশনাল পোস্টার বানিয়ে কোরাকে পাস করে দিচ্ছি এখুনি।",
-                    ZoyaAgentRoster.KORA to "এআই সিন, ভয়েসওভার ও ফাইনাল ভিডিও এক্সপোর্ট রেডি করতে আমার এক মিনিটও লাগবে না।",
-                    ZoyaAgentRoster.FINN to "ফেসবুক, ইনস্টাগ্রাম, টিকটক আর ইউটিউব পাবলিশিং ও এনগেজমেন্ট রিপোর্ট একদম প্রস্তুত।",
-                    ZoyaAgentRoster.BABLU to "আপনি কনটেন্টে ফোকাস করুন Boss, স্পনসর ডিল ও ক্লায়েন্ট কমিউনিকেশন আমি সামলাচ্ছি!"
+                    ZoyaAgentRoster.ARUHI to "Boss, বলুন কোন টপিকে আজকের ১০ সেকেন্ডের শেরু ভাই রিলস বানাবো?",
+                    ZoyaAgentRoster.SCOUT to "হুক থেকে পাঞ্চলাইন — ১০ সেকেন্ডে ফিট হওয়া ভাইরাল স্ক্রিপ্ট লিখছি!",
+                    ZoyaAgentRoster.MIMI to "রিলসের থাম্বনেল আর ক্যারেক্টার লুক একদম নিখুঁত রাখছি।",
+                    ZoyaAgentRoster.KORA to "প্রতিটা ১০ সেকেন্ডের ভিডিওতে স্ক্রিপ্টের রিয়েল ভয়েস অডিও থাকবে।",
+                    ZoyaAgentRoster.FINN to "রিলস পাবলিশ আর হ্যাশট্যাগ অপটিমাইজেশন একদম রেডি।",
+                    ZoyaAgentRoster.BABLU to "ক্রিয়েটর ইনবক্স আর অটো-রিপ্লাই সিস্টেম লাইভ আছে Boss!"
                 )
             }
             ZoyaLanguage.HINDI -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "नमस्ते Boss! मैं आरुही हूँ, आपकी CEO और मेन मैनेजर — सभी 6 डिपार्टमेंट मीटिंग रूम में तैयार हैं।",
-                    ZoyaAgentRoster.SCOUT to "नमस्ते Boss! मैं स्काउट हूँ, रिसर्च स्पेशलिस्ट — ट्रेंडिंग टॉपिक्स और मार्केट रिसर्च देखता हूँ।",
-                    ZoyaAgentRoster.MIMI to "हेलो Boss! मैं मिमी हूँ, क्रिएटिव डिज़ाइन स्पेशलिस्ट — थंबनेल, बैनर, पोस्टर और लोगो बनाती हूँ।",
-                    ZoyaAgentRoster.KORA to "नमस्ते Boss! मैं कोरा हूँ, वीडियो प्रोडक्शन स्पेशलिस्ट — AI वीडियो, स्क्रिप्ट, वॉइसओवर और सबटाइटल एक्सपोर्ट लीड करती हूँ।",
-                    ZoyaAgentRoster.FINN to if (todayCount > 0) {
-                        "नमस्ते Boss! मैं फिन हूँ — FB, IG, TikTok और YouTube की $todayCount पोस्ट्स क्यू में तैयार हैं।"
-                    } else {
-                        "नमस्ते Boss! मैं फिन हूँ — FB, IG, TikTok और YouTube मार्केटिंग व पब्लिशिंग देखता हूँ।"
-                    },
-                    ZoyaAgentRoster.BABLU to "प्रणाम Boss! मैं बबलू हूँ — Gmail, WhatsApp बिज़नेस कम्युनिकेशन और ब्रांड डील्स मैनेज करता हूँ।"
-                )
-                1 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Boss, टीम वर्कफ़्लो सिंक रेडी है — सभी एजेंट अपने-अपने डिपार्टमेंट का अपडेट दे रहे हैं।",
-                    ZoyaAgentRoster.SCOUT to "आज के ट्रेंडिंग टॉपिक्स, कॉम्पिटिटर एनालिसिस और ऑडियंस इनसाइट्स मैंने शॉर्टलिस्ट कर लिए हैं।",
-                    ZoyaAgentRoster.MIMI to "Boss, मैंने बोल्ड थंबनेल, बैनर और ब्रांड ग्राफ़िक्स तैयार करके कोरा के लिए लॉक किए हैं।",
-                    ZoyaAgentRoster.KORA to "बढ़िया मिमी! मैंने स्क्रिप्ट-टू-वीडियो सीन, वॉइसओवर और सबटाइटल एक्सपोर्ट तैयार कर दिए हैं।",
-                    ZoyaAgentRoster.FINN to "सब तैयार है — आदेश दीजिए, FB, IG, TikTok और YouTube कैप्शन-हैशटैग के साथ शेड्यूल कर दूँगा।",
-                    ZoyaAgentRoster.BABLU to "जी Boss, स्पॉन्सर प्रपोज़ल ड्राफ़्ट और क्लाइंट फॉलो-अप्स भी मेरे पास रेडी हैं।"
+                    ZoyaAgentRoster.ARUHI to "नमस्ते Boss! मैं आरुही हूँ, आपके 10-सेकंड वायरल Reels स्टूडियो की CEO — शेरू भाई और कोरायाडी स्टाइल रील्स के लिए टीम तैयार है!",
+                    ZoyaAgentRoster.SCOUT to "हेलो Boss! मैं स्काउट हूँ — शेरू भाई और कोरायाडी जैसी 10-सेकंड कॉमेडी स्क्रिप्ट और हुक लिखता हूँ।",
+                    ZoyaAgentRoster.MIMI to "हेलो Boss! मैं मिमी हूँ — शेरू भाई 3D कार्टून थंबनेल और रील पोस्टर बनाती हूँ।",
+                    ZoyaAgentRoster.KORA to "नमस्ते Boss! मैं कोरा हूँ — लिखी हुई स्क्रिप्ट से ठीक 10 सेकंड के सीन और असली वॉइसओवर के साथ MP4 रील बनाती हूँ।",
+                    ZoyaAgentRoster.FINN to "नमस्ते Boss! मैं फिन हूँ — FB, IG, TikTok और YT Reels अपलोड और वायरल टैग्स संभालता हूँ।",
+                    ZoyaAgentRoster.BABLU to "प्रणाम Boss! मैं बबलू हूँ — क्रिएटर इनबॉक्स और WhatsApp ऑटो-रिप्लाई संभालता हूँ!"
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Boss, सभी 6 डिपार्टमेंट मीटिंग रूम में जुड़ चुके हैं — बताइए किससे शुरुआत करें?",
-                    ZoyaAgentRoster.SCOUT to "मार्केट रिसर्च और हाई-रिटेंशन कंटेंट आइडियाज शॉर्टलिस्ट कर लिए हैं।",
-                    ZoyaAgentRoster.MIMI to "मैं तुरंत बोल्ड थंबनेल और पोस्टर तैयार करके कोरा को हैंडऑफ़ कर रही हूँ।",
-                    ZoyaAgentRoster.KORA to "AI वीडियो सीन, वॉइसओवर और फ़ाइनल वीडियो एक्सपोर्ट तुरंत रेडी करके दे दूँगी।",
-                    ZoyaAgentRoster.FINN to "Facebook, Instagram, TikTok और YouTube पब्लिशिंग शेड्यूल मैंने तैयार कर लिया है।",
-                    ZoyaAgentRoster.BABLU to "आप क्रिएशन पर फोकस कीजिए — Gmail, WhatsApp और ब्रांड डील्स मेरे जिम्मे!"
+                    ZoyaAgentRoster.ARUHI to "Boss, हमारी टीम 10-सेकंड शेरू भाई और कोरायाडी रील्स के लिए तैयार है — बताइए कौन-सी स्क्रिप्ट बनाएँ?",
+                    ZoyaAgentRoster.SCOUT to "पंचलाइन और 3-सेकंड हुक वाली 10s स्क्रिप्ट तुरंत लिख दूँगा!",
+                    ZoyaAgentRoster.MIMI to "3D कार्टून कवर आर्ट कोरा के लिए तैयार है।",
+                    ZoyaAgentRoster.KORA to "उसी स्क्रिप्ट से 10s वॉइस वाली MP4 रील रेंडर करूँगी।",
+                    ZoyaAgentRoster.FINN to "FB, IG, TikTok और Shorts अपलोड शेड्यूल तैयार है।",
+                    ZoyaAgentRoster.BABLU to "इनबॉक्स और कोलैब डीएम मेरे जिम्मे हैं Boss!"
                 )
             }
             ZoyaLanguage.ENGLISH -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Hello Boss! I'm Aruhi, your CEO and Main Manager — all six departments are ready in the Meeting Room.",
-                    ZoyaAgentRoster.SCOUT to "Hello Boss! I'm Scout, Research Specialist — handling trending research, competitors, and audience insights.",
-                    ZoyaAgentRoster.MIMI to "Hello Boss! I'm Mimi, Creative Design Specialist — crafting thumbnails, banners, posters, and brand identity.",
-                    ZoyaAgentRoster.KORA to "Hi Boss! I'm Kora, Video Production Specialist — handling AI video, scripts, voiceovers, subtitles, and exports.",
-                    ZoyaAgentRoster.FINN to if (todayCount > 0) {
-                        "Hi Boss! I'm Finn, Marketing Specialist — $todayCount posts are queued across Facebook, Instagram, TikTok, and YouTube."
-                    } else {
-                        "Hi Boss! I'm Finn — managing Facebook, Instagram, TikTok, and YouTube marketing and publishing."
-                    },
-                    ZoyaAgentRoster.BABLU to "Greetings Boss! I'm Bablu, Business Specialist — managing Gmail, WhatsApp outreach, and brand deals."
-                )
-                1 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Department sync is live, Boss — everyone stays strictly inside their own workflow lane.",
-                    ZoyaAgentRoster.SCOUT to "Trending topics, market research, and competitor gaps are ready for Aruhi's approval.",
-                    ZoyaAgentRoster.MIMI to "Thumbnails, promotional banners, and brand graphics are queued for Kora's video pipeline.",
-                    ZoyaAgentRoster.KORA to "Paired with AI video scenes, voiceovers, clean subtitles, and export presets.",
-                    ZoyaAgentRoster.FINN to "Captions, hashtags, and publishing slots are ready for FB, IG, TikTok, and YouTube.",
-                    ZoyaAgentRoster.BABLU to "Gmail, WhatsApp follow-ups, and sponsor proposal drafts are standing by, Boss."
+                    ZoyaAgentRoster.ARUHI to "Hello Boss! I'm Aruhi, CEO of our 10-Second AI Reels Studio — ready for Sheru Bhai and Koraadi style viral Reels!",
+                    ZoyaAgentRoster.SCOUT to "Hi Boss! I'm Scout — writing punchy 10-second Sheru Bhai and Koraadi 3D comedy scripts.",
+                    ZoyaAgentRoster.MIMI to "Hi Boss! I'm Mimi — designing 3D cartoon thumbnails and cover art.",
+                    ZoyaAgentRoster.KORA to "Hi Boss! I'm Kora — turning each exact script into a 10-second voiced MP4 Reel!",
+                    ZoyaAgentRoster.FINN to "Hi Boss! I'm Finn — publishing Reels with viral hooks across FB, IG, TikTok, and Shorts.",
+                    ZoyaAgentRoster.BABLU to "Hey Boss! I'm Bablu — handling creator inbox, WhatsApp auto-reply, and collabs."
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.ARUHI to "All six specialists are active in the Meeting Room, Boss — direct any department anytime.",
-                    ZoyaAgentRoster.SCOUT to "Fresh audience insights and content ideas are ready to review, Boss.",
-                    ZoyaAgentRoster.MIMI to "Designing crisp PNG cover graphics and posters for Kora right now.",
-                    ZoyaAgentRoster.KORA to "Script-to-video timeline, voiceover, and subtitle export cues are ready on demand.",
-                    ZoyaAgentRoster.FINN to "Publishing queues and engagement checks across FB, IG, TikTok, and YouTube are lined up.",
-                    ZoyaAgentRoster.BABLU to "Focus on creating — I've got Gmail, WhatsApp business, and sponsorship deals covered."
+                    ZoyaAgentRoster.ARUHI to "10-second Reels production sync is live, Boss — give us a topic or script!",
+                    ZoyaAgentRoster.SCOUT to "Hook, comedy beat, twist ending — tightly timed for 10 seconds.",
+                    ZoyaAgentRoster.MIMI to "3D Sheru Bhai style covers queued for Kora.",
+                    ZoyaAgentRoster.KORA to "Real voiceover AAC audio is synced right into every 10s MP4.",
+                    ZoyaAgentRoster.FINN to "Multi-platform Reels upload and hashtags ready.",
+                    ZoyaAgentRoster.BABLU to "Creator inbox and WhatsApp auto-reply standing by, Boss."
                 )
             }
             ZoyaLanguage.BANGLISH -> when (scene) {
                 0 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Salam$nameCall! Ami Aruhi, tomar CEO o Main Manager — 6-ta department Meeting Room-e ready!",
-                    ZoyaAgentRoster.SCOUT to "Hello Boss! Ami Scout, Research Specialist — trending research, competitor ar audience insight dekhi.",
-                    ZoyaAgentRoster.MIMI to "Hello Boss! Ami Mimi, Creative Design Specialist — thumbnail, banner, poster ar brand logo design kori.",
-                    ZoyaAgentRoster.KORA to "Hi Boss! Ami Kora, Video Production Specialist — AI video, script, voiceover ar subtitle export handle kori.",
+                    ZoyaAgentRoster.ARUHI to "Salam$nameCall! Ami Aruhi, tomar 10-second Reels Studio-r CEO — Sheru Bhai ar Koraadi style viral Reels banate shobai ready!",
+                    ZoyaAgentRoster.SCOUT to "Hello Boss! Ami Scout — Sheru Bhai ar Koraadi style-e ekdom 10-second-er punchy comedy script likhi!",
+                    ZoyaAgentRoster.MIMI to "Hello Boss! Ami Mimi — 3D cartoon Sheru Bhai thumbnail ar Reel cover banai.",
+                    ZoyaAgentRoster.KORA to "Hi Boss! Ami Kora — lekha script theke exactly 10-second-er scene ar real voiceover audio shoho MP4 Reel banai!",
                     ZoyaAgentRoster.FINN to if (todayCount > 0) {
-                        "Salam Boss! Ami Finn, Marketing & Publishing Specialist — FB, IG, TikTok ar YT-er jonno $todayCount ta post ready."
+                        "Salam Boss! Ami Finn — FB, IG, TikTok ar YT Reels-er jonno $todayCount ta Reel package ready!"
                     } else {
-                        "Salam Boss! Ami Finn — Facebook, Instagram, TikTok ar YouTube marketing o publishing manage kori."
+                        "Salam Boss! Ami Finn — Facebook, Instagram, TikTok ar YouTube Reels upload o hashtag dekhi."
                     },
-                    ZoyaAgentRoster.BABLU to "Salam Boss! Ami Bablu, Business & Comms Specialist — Gmail, WhatsApp business ar brand deals handle kori."
-                )
-                1 -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Boss, 6-department workflow standup shuru korechi — prottek agent nijer department-e kaj korche.",
-                    ZoyaAgentRoster.SCOUT to "Trending topics, competitor analysis ar market research ami ready kore rakhsi Boss.",
-                    ZoyaAgentRoster.MIMI to "Boss, high-CTR thumbnail, banner ar promotional graphic baniye Kora-r jonno ready korchi.",
-                    ZoyaAgentRoster.KORA to "Darun Mimi — AI video scene, voiceover, subtitle ar final export ami lock kore rakhsi.",
-                    ZoyaAgentRoster.FINN to "FB, IG, TikTok ar YouTube-er caption, hashtag o publishing schedule ami line-up kore diyechi.",
-                    ZoyaAgentRoster.BABLU to "Gmail, WhatsApp follow-up ar brand sponsor proposal-er jonno ami shobshomoy ready Boss."
+                    ZoyaAgentRoster.BABLU to "Salam Boss! Ami Bablu — creator DM, Gmail ar WhatsApp auto-reply control korchi!"
                 )
                 else -> listOf(
-                    ZoyaAgentRoster.ARUHI to "Shobai Meeting Room-e ready ache Boss — amake ba je kono department-ke proshno koro!",
-                    ZoyaAgentRoster.SCOUT to "Boss, ajker market ar audience onujayi strong content idea shortlist kora ache.",
-                    ZoyaAgentRoster.MIMI to "High-CTR PNG thumbnail ar logo banner baniye Kora-ke ekhoni handoff korchi.",
-                    ZoyaAgentRoster.KORA to "Script-to-video scene, voiceover ar subtitle export amar ready — bollei start korbo Boss.",
-                    ZoyaAgentRoster.FINN to "FB, IG, TikTok o YouTube publishing queue ar engagement report ami ready kore rakhsi.",
-                    ZoyaAgentRoster.BABLU to "Apni content-e focus korun Boss, Gmail, WhatsApp ar brand deal ami dekhchi."
+                    ZoyaAgentRoster.ARUHI to "Boss, ajke kon topic-e Sheru Bhai / Koraadi 10-second Reel banabo bolun!",
+                    ZoyaAgentRoster.SCOUT to "3-second hook, 4s comedy ar 3s twist — exactly 10-second script ready korchi Boss.",
+                    ZoyaAgentRoster.MIMI to "3D Sheru Bhai cover visual baniye Kora-ke ekhoni handoff korchi.",
+                    ZoyaAgentRoster.KORA to "Exact written script diyei real voiceover o 10-second MP4 render kore debo Boss.",
+                    ZoyaAgentRoster.FINN to "FB, IG, TikTok ar YouTube Reels queue একদম ready.",
+                    ZoyaAgentRoster.BABLU to "Creator inbox o WhatsApp auto-reply ami handle korchi Boss."
                 )
             }
         }
@@ -1138,13 +1242,15 @@ object ZoyaAgentTeamManager {
             listOf("Morning • 10:30 AM", "Afternoon • 3:30 PM", "Night • 8:30 PM")
         }
         val sysPrompt = buildString {
-            appendLine("Prepare TODAY's $targetCount short-form video posts for Instagram Reels, Facebook Reels, and YouTube Shorts. Niche: $niche.")
+            appendLine("Prepare TODAY's $targetCount viral 10-SECOND AI animated Reels for Instagram Reels, Facebook Reels, TikTok, and YouTube Shorts. Style/Niche: $niche.")
+            appendLine("Focus on 'Sheru Bhai' (3D royal lion comedy boss) and 'Koraadi' (funny 3D cartoon companion parody) 10-second comedy/story Reels — NOT corporate business.")
+            appendLine("Every spoken script MUST fit cleanly inside 10 seconds (strictly 18-26 punchy words with a 0-2.5s hook, 2.5-7.5s comedic dialogue, 7.5-10s twist punchline).")
             appendLine("Language rule: ${lang.promptInstruction}")
             appendLine("Return ONLY valid raw JSON:")
             appendLine(
                 """{"posts":[""" +
                     slots.joinToString(",") { slot ->
-                        """{"slotLabel":"$slot","title":"short catchy post title","hook":"first 3-sec hook","thumbnailHeadline":"3-6 PUNCHY WORDS","thumbnailBadge":"HOT TAKE","script":"concise 35-45s voiceover script","editNotes":"cuts, zoom & music cues","caption":"social caption","hashtags":"#reels #shorts #viral"}"""
+                        """{"slotLabel":"$slot","title":"short catchy Sheru Bhai / Koraadi reel title","hook":"explosive 2.5s opening hook","thumbnailHeadline":"3-5 PUNCHY WORDS","thumbnailBadge":"10S REEL","script":"strictly 18-26 spoken words for a 10-second voiceover","editNotes":"0-3s hook scene, 3-7s comedy beat, 7-10s twist finale","caption":"viral reels caption","hashtags":"#sherubhai #koraadi #10sreels #3dcartoon #viral"}"""
                     } +
                     """]}"""
             )
@@ -1285,8 +1391,8 @@ object ZoyaAgentTeamManager {
                     appendLine(ZoyaAgentRoster.SCOUT.specialtyPrompt)
                     appendLine(buildAgentPrivateMemoryPrompt(ZoyaAgentRoster.SCOUT.id))
                     appendLine("Language rule: ${lang.promptInstruction}")
-                    appendLine("Research $targetCount real content ideas for $niche targeting FB, IG, TikTok & YouTube ($today).")
-                    appendLine("""Return ONLY raw JSON: {"scoutSummary":"1 concise spoken line handing research to Aruhi","competitorAngle":"key competitor gap","audienceInsight":"key audience trigger","topics":[{"slotLabel":"${slots.first()}","title":"short catchy title","idea":"1-sentence content idea","hook":"first 3-sec hook"}]}""")
+                    appendLine("Research & outline $targetCount viral 10-SECOND Sheru Bhai & Koraadi style 3D cartoon comedy Reel ideas for $niche ($today) — NOT corporate business.")
+                    appendLine("""Return ONLY raw JSON: {"scoutSummary":"1 concise spoken line handing 10s Reel concepts to Aruhi","competitorAngle":"what makes Sheru Bhai / Koraadi 10s reels go viral","audienceInsight":"3-sec hook + comedic twist insight","topics":[{"slotLabel":"${slots.first()}","title":"short catchy reel title","idea":"1-sentence 10s Sheru Bhai / Koraadi plot","hook":"first 2.5-sec spoken hook"}]}""")
                 }
                 val scoutRaw = callGemini(apiKey, scoutSysPrompt, "Deliver $targetCount researched topics for $today ($niche).", maxTokens = 950, preferredAgent = ZoyaAgentRoster.SCOUT)
                 val scoutJson = scoutRaw?.let { extractJsonObject(it) }
@@ -1588,25 +1694,37 @@ object ZoyaAgentTeamManager {
                 upsertTrackedTask(appCtx, koraTask)
                 setAgentStatus(ZoyaAgentRoster.KORA.id, AgentWorkStatus.THINKING)
 
-                val koraInput = drafts.joinToString("\n") { "${it.slot}: ${it.title} (Hook: ${it.hook}, Graphic: ${it.thumbHeadline})" }
+                val koraInput = drafts.joinToString("\n") { "${it.slot}: ${it.title} (Hook: ${it.hook}, Visual: ${it.thumbHeadline})" }
                 val koraSys = buildString {
                     appendLine(ZoyaAgentRoster.KORA.specialtyPrompt)
                     appendLine(buildAgentPrivateMemoryPrompt(ZoyaAgentRoster.KORA.id))
-                    appendLine("For each item, produce script-to-video voiceover, scene cuts, subtitle styling, and final 9:16 1080x1920 export spec.")
+                    appendLine("Write exact 10-SECOND spoken voiceover scripts (strictly 18-26 punchy words per reel, Sheru Bhai & Koraadi 3D cartoon comedy style) plus matching 3-beat visual scene breakdown (0-3s hook, 3-7s action, 7-10s twist).")
                     appendLine("Language rule: ${lang.promptInstruction}")
-                    appendLine("""Return ONLY raw JSON: {"koraSpeak":"1 line handing produced videos to Finn","videos":[{"script":"concise 35-45s voiceover script","editNotes":"scene breakdown, AI video cues, voiceover & subtitle export spec"}]}""")
+                    appendLine("""Return ONLY raw JSON: {"koraSpeak":"1 line handing produced 10s voiced reels to Finn","videos":[{"script":"strictly 18-26 spoken words for 10s voiceover","editNotes":"0-3s hook | 3-7s comedy beat | 7-10s punchline twist"}]}""")
                 }
                 val koraRaw = callGemini(apiKey, koraSys, koraInput, maxTokens = 1000, preferredAgent = ZoyaAgentRoster.KORA)
                 val koraJson = koraRaw?.let { extractJsonObject(it) }
                 val koraVideos = runCatching { koraJson?.get("videos")?.jsonArray }.getOrNull()
 
+                val firstScriptFromPlan = koraVideos?.firstOrNull()
+                    ?.let { runCatching { it.jsonObject }.getOrNull()?.optStringOrNull("script") }
+                    ?: drafts.firstOrNull()?.hook
+                    ?: "Sheru Bhai bole: Taka dekhe na, style dekhe — Koraadi dekhe haanshlo!"
+                drafts.firstOrNull()?.let { saveLastReelScript(appCtx, it.title, firstScriptFromPlan) }
+
                 val veoCheck = drafts.firstOrNull()?.let { firstDraft ->
                     val videoAssetId = "kora_${firstDraft.postId.take(10)}"
+                    val firstScenes = buildScenesFromWrittenScript(apiKey, firstDraft.title, firstScriptFromPlan)
                     val res = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
                         context = appCtx,
                         apiKey = apiKey,
                         assetId = videoAssetId,
-                        videoPrompt = "Vertical 9:16 viral short reel about '${firstDraft.title}'. Opening hook: ${firstDraft.hook}. Crisp cinematic motion, bold modern lighting, creator studio style.",
+                        videoPrompt = buildSheruVideoPromptFromScript(firstDraft.title, firstScriptFromPlan),
+                        sceneSpecs = firstScenes,
+                        spokenScript = firstScriptFromPlan,
+                        targetSeconds = 10,
+                        voiceName = "Fenrir",
+                        titleBadge = "SHERU REELS",
                         onProgress = { progressLabel ->
                             koraTask = koraTask.copy(output = progressLabel)
                             upsertTrackedTask(appCtx, koraTask)
@@ -1625,7 +1743,7 @@ object ZoyaAgentTeamManager {
                             filePath = res.filePath,
                             isRealAiGenerated = res.isRealVideoFile,
                             statusNote = res.statusNote,
-                            caption = firstDraft.hook
+                            caption = firstScriptFromPlan.take(180)
                         )
                     )
                     res
@@ -2507,19 +2625,28 @@ object ZoyaAgentTeamManager {
             lower.contains("পোস্টার") || lower.contains("লোগো") || lower.contains("ডিজাইন") ||
             lower.contains("ছবি") || lower.contains("ইমেজ") || lower.contains("ফটো") -> ZoyaAgentRoster.MIMI
 
-        // 3) Kora: Video Production Specialist
+        // 3a) Scout scriptwriting priority for Sheru Bhai / Koraadi scripts (unless Boss specifically asks to make/render the video)
+        (lower.contains("sheru") || lower.contains("koraadi") || lower.contains("শেরু") ||
+            lower.contains("শেরো") || lower.contains("কোরায়াডি")) &&
+            !lower.contains("video") && !lower.contains("ভিডিও") && !lower.contains("mp4") &&
+            !lower.contains("voiceover") && !lower.contains("ভয়েস") &&
+            !lower.contains("বানা") -> ZoyaAgentRoster.SCOUT
+
+        // 3) Kora: Video Production Specialist (10s Reels, exact script-to-video, voiceover)
         lower.contains("ai video") || lower.contains("script") || lower.contains("scene") ||
             containsWord(lower, "edit") || lower.contains("voiceover") || lower.contains("subtitle") ||
             lower.contains("caption track") || lower.contains("export video") || lower.contains("video") ||
             lower.contains("reel") || lower.contains("clip") ||
             lower.contains("এডিট") || lower.contains("স্ক্রিপ্ট") || lower.contains("সাবটাইটেল") ||
             lower.contains("ভয়েসওভার") || lower.contains("ভিডিও") || lower.contains("রিল") ||
-            lower.contains("ক্লিপ") -> ZoyaAgentRoster.KORA
+            lower.contains("রিলস") || lower.contains("ক্লিপ") || lower.contains("বানা") -> ZoyaAgentRoster.KORA
 
-        // 4) Scout: Research Specialist (exclusively research, trends, competitors, audience insights, content ideas)
+        // 4) Scout: Research & Sheru Bhai / Koraadi Viral Ideas Specialist
         lower.contains("research") || lower.contains("trend") || lower.contains("competitor") ||
             lower.contains("audience insight") || lower.contains("market research") || lower.contains("content idea") ||
             lower.contains("viral idea") || lower.contains("topic") ||
+            lower.contains("sheru") || lower.contains("koraadi") ||
+            lower.contains("শেরু") || lower.contains("শেরো") || lower.contains("কোরায়াডি") ||
             lower.contains("রিসার্চ") || lower.contains("ট্রেন্ড") || lower.contains("ট্রেন্ডিং") ||
             lower.contains("প্রতিযোগী") || lower.contains("মার্কেট") || lower.contains("আইডিয়া") -> ZoyaAgentRoster.SCOUT
 
@@ -2664,11 +2791,18 @@ object ZoyaAgentTeamManager {
                         append(_channelNiche.value)
                     }
                 }
+                val activeScript = lastWrittenReelScript.ifBlank { userPrompt.trim() }
+                val sceneSpecs = buildScenesFromWrittenScript(apiKey, readyVideoTitle, activeScript)
                 val genRes = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
                     context = appCtx,
                     apiKey = apiKey,
                     assetId = videoAssetId,
-                    videoPrompt = resolvedVideoPrompt,
+                    videoPrompt = buildSheruVideoPromptFromScript(readyVideoTitle, activeScript),
+                    sceneSpecs = sceneSpecs,
+                    spokenScript = activeScript,
+                    targetSeconds = 10,
+                    voiceName = "Fenrir",
+                    titleBadge = "SHERU REELS",
                     onProgress = { prog ->
                         koraGenTask = koraGenTask.copy(output = prog)
                         upsertTrackedTask(appCtx, koraGenTask)
@@ -3107,13 +3241,32 @@ object ZoyaAgentTeamManager {
         val agent: ZoyaAgentProfile
         val delegatedNote: String?
 
-        if (domainOwner != null && domainOwner.id != requestedAgent.id && requestedAgent.id != ZoyaAgentRoster.ARUHI.id) {
+        // Allow Scout to directly write 10s Reel scripts when explicitly called without asking for MP4 rendering,
+        // and allow Boss to route script-only requests directly to Scout while video rendering goes to Kora!
+        val asksVideoRender = lowerPrompt.contains("ভিডিও") || lowerPrompt.contains("video") ||
+            lowerPrompt.contains("রেন্ডার") || lowerPrompt.contains("export") ||
+            lowerPrompt.contains("মেক") || lowerPrompt.contains("বানা") ||
+            lowerPrompt.contains("তৈরি") || lowerPrompt.contains("make reel") || lowerPrompt.contains("create reel")
+        val asksScriptWrite = lowerPrompt.contains("script") || lowerPrompt.contains("স্ক্রিপ্ট") ||
+            lowerPrompt.contains("গল্প") || lowerPrompt.contains("কাহিনি") ||
+            lowerPrompt.contains("ডায়লগ") || lowerPrompt.contains("dialogue") ||
+            lowerPrompt.contains("sheru") || lowerPrompt.contains("শেরু") ||
+            lowerPrompt.contains("শেরো") || lowerPrompt.contains("koraadi") || lowerPrompt.contains("কোরায়াডি")
+
+        val isScriptOnlyCommand = asksScriptWrite && !asksVideoRender
+        val effectiveDomainOwner = if (isScriptOnlyCommand && domainOwner?.id == ZoyaAgentRoster.KORA.id) {
+            ZoyaAgentRoster.SCOUT
+        } else {
+            domainOwner
+        }
+
+        if (effectiveDomainOwner != null && effectiveDomainOwner.id != requestedAgent.id && requestedAgent.id != ZoyaAgentRoster.ARUHI.id) {
             if (!replyAsCeo) {
                 val boundaryLine = when (lang) {
-                    ZoyaLanguage.BANGLA -> "Boss, এটি ${domainOwner.department} ডিপার্টমেন্টের কাজ — আমি (${requestedAgent.name}) রুল অনুযায়ী আরুহির মাধ্যমে ${domainOwner.name}-কে ডেলিগেট করছি!"
-                    ZoyaLanguage.HINDI -> "Boss, यह ${domainOwner.department} डिपार्टमेंट का काम है — मैं (${requestedAgent.name}) आरुही के जरिए ${domainOwner.name} को सौंप रही हूँ!"
-                    ZoyaLanguage.ENGLISH -> "Boss, this belongs to ${domainOwner.department} — routing through Aruhi so ${domainOwner.name} owns it directly."
-                    ZoyaLanguage.BANGLISH -> "Boss, eta ${domainOwner.department} department-er kaj — ami (${requestedAgent.name}) Aruhi-r madhyome ${domainOwner.name}-ke delegate korchi!"
+                    ZoyaLanguage.BANGLA -> "Boss, এটি ${effectiveDomainOwner.department} ডিপার্টমেন্টের কাজ — আমি (${requestedAgent.name}) রুল অনুযায়ী আরুহির মাধ্যমে ${effectiveDomainOwner.name}-কে ডেলিগেট করছি!"
+                    ZoyaLanguage.HINDI -> "Boss, यह ${effectiveDomainOwner.department} डिपार्टमेंट का काम है — मैं (${requestedAgent.name}) आरुही के जरिए ${effectiveDomainOwner.name} को सौंप रही हूँ!"
+                    ZoyaLanguage.ENGLISH -> "Boss, this belongs to ${effectiveDomainOwner.department} — routing through Aruhi so ${effectiveDomainOwner.name} owns it directly."
+                    ZoyaLanguage.BANGLISH -> "Boss, eta ${effectiveDomainOwner.department} department-er kaj — ami (${requestedAgent.name}) Aruhi-r madhyome ${effectiveDomainOwner.name}-ke delegate korchi!"
                 }
                 setSpeakerAndListeners(requestedAgent.id)
                 appendMessage(
@@ -3130,16 +3283,16 @@ object ZoyaAgentTeamManager {
                 speakLineAndWait(appCtx, requestedAgent, boundaryLine)
                 if (_userIsSpeaking.value) return
             }
-            agent = domainOwner
+            agent = effectiveDomainOwner
             delegatedNote = "${requestedAgent.name} → Aruhi"
-        } else if (requestedAgent.id == ZoyaAgentRoster.ARUHI.id && domainOwner != null && domainOwner.id != ZoyaAgentRoster.ARUHI.id) {
+        } else if (requestedAgent.id == ZoyaAgentRoster.ARUHI.id && effectiveDomainOwner != null && effectiveDomainOwner.id != ZoyaAgentRoster.ARUHI.id) {
             if (!replyAsCeo) {
                 // Only announce delegation aloud if Aruhi was explicitly asked as CEO; otherwise handle silently & report once!
                 val aruhiDistributeLine = when (lang) {
-                    ZoyaLanguage.BANGLA -> "জি Boss, এই ${domainOwner.department} কাজটি আমি ${domainOwner.name}-কে অ্যাসাইন করছি।"
-                    ZoyaLanguage.HINDI -> "जी Boss, यह ${domainOwner.department} का काम मैं ${domainOwner.name} को दे रही हूँ।"
-                    ZoyaLanguage.ENGLISH -> "On it, Boss — delegating this ${domainOwner.department} task directly to ${domainOwner.name}."
-                    ZoyaLanguage.BANGLISH -> "Ji Boss, ei ${domainOwner.department} kaj-ta ami ${domainOwner.name}-ke assign korchi."
+                    ZoyaLanguage.BANGLA -> "জি Boss, এই ${effectiveDomainOwner.department} কাজটি আমি ${effectiveDomainOwner.name}-কে অ্যাসাইন করছি।"
+                    ZoyaLanguage.HINDI -> "जी Boss, यह ${effectiveDomainOwner.department} का काम मैं ${effectiveDomainOwner.name} को दे रही हूँ।"
+                    ZoyaLanguage.ENGLISH -> "On it, Boss — delegating this ${effectiveDomainOwner.department} task directly to ${effectiveDomainOwner.name}."
+                    ZoyaLanguage.BANGLISH -> "Ji Boss, ei ${effectiveDomainOwner.department} kaj-ta ami ${effectiveDomainOwner.name}-ke assign korchi."
                 }
                 setSpeakerAndListeners(ZoyaAgentRoster.ARUHI.id)
                 appendMessage(
@@ -3148,15 +3301,15 @@ object ZoyaAgentTeamManager {
                         speakerId = ZoyaAgentRoster.ARUHI.id,
                         speakerName = ZoyaAgentRoster.ARUHI.name,
                         text = aruhiDistributeLine,
-                        targetAgentId = domainOwner.id,
-                        targetAgentName = domainOwner.name,
+                        targetAgentId = effectiveDomainOwner.id,
+                        targetAgentName = effectiveDomainOwner.name,
                         channel = "VOICE"
                     )
                 )
                 speakLineAndWait(appCtx, ZoyaAgentRoster.ARUHI, aruhiDistributeLine)
                 if (_userIsSpeaking.value) return
             }
-            agent = domainOwner
+            agent = effectiveDomainOwner
             delegatedNote = "Aruhi (CEO)"
         } else {
             agent = requestedAgent
@@ -3280,37 +3433,114 @@ object ZoyaAgentTeamManager {
             }
         }
 
-        // If Kora is asked to produce an AI video / reel / short, render via Agnes AI 2.5 Flash or Free FLUX.1 + Kora MP4!
+        // If Scout writes a 10-second Sheru Bhai / Koraadi script, generate & save it directly onto the Board & lastWrittenReelScript
+        // so Kora can render the exact 10s voiced video straight from that written script!
+        var scoutScriptNote: String? = null
+        if (agent.id == ZoyaAgentRoster.SCOUT.id && (asksScriptWrite || lowerPrompt.contains("idea") || lowerPrompt.contains("আইডিয়া"))) {
+            val scriptSys = buildString {
+                appendLine(ZoyaAgentRoster.SCOUT.specialtyPrompt)
+                appendLine("Write ONE viral 10-SECOND animated 3D cartoon Reel script inspired by 'Sheru Bhai' (শেরু ভাই) & 'Koraadi' (কোরায়াডি) comedy/story style.")
+                appendLine("Strict duration: spokenScript MUST be strictly 18-26 punchy words so it speaks cleanly inside 10 seconds (0-2.5s hook, 2.5-7.5s comedic clash, 7.5-10s twist).")
+                appendLine("Language rule: ${lang.promptInstruction}")
+                appendLine("""Return ONLY valid raw JSON: {"title":"short catchy reel title","hook":"2.5s opening hook","spokenScript":"exact 18-26 word voiceover script to speak aloud","editNotes":"0-3s scene | 3-7s scene | 7-10s twist","caption":"viral caption","hashtags":"#sherubhai #koraadi #10sreels #viral"}""")
+            }
+            val scriptRaw = callGemini(apiKey, scriptSys, userPrompt, maxTokens = 450, preferredAgent = ZoyaAgentRoster.SCOUT)
+            val scriptObj = scriptRaw?.let { extractJsonObject(it) }
+            val parsedScript = scriptObj?.optStringOrNull("spokenScript")
+            if (!parsedScript.isNullOrBlank()) {
+                val reelTitle = scriptObj.optStringOrNull("title") ?: "Sheru Bhai 10s Reel"
+                val reelHook = scriptObj.optStringOrNull("hook") ?: parsedScript.take(48)
+                val reelEditNotes = scriptObj.optStringOrNull("editNotes") ?: "0-3s Hook | 3-7s Action | 7-10s Twist"
+                val reelCaption = scriptObj.optStringOrNull("caption") ?: reelTitle
+                val reelHashtags = scriptObj.optStringOrNull("hashtags") ?: "#sherubhai #koraadi #10sreels #viral"
+                saveLastReelScript(appCtx, reelTitle, parsedScript)
+
+                val scriptPost = DailyPostPackage(
+                    id = UUID.randomUUID().toString(),
+                    dateKey = todayDateKey(),
+                    slotLabel = "10s Script Ready",
+                    title = reelTitle,
+                    platforms = listOf("Facebook", "Instagram", "TikTok", "YouTube"),
+                    hook = reelHook,
+                    thumbnailHeadline = reelTitle.take(28).uppercase(Locale.ROOT),
+                    thumbnailBadge = "10S REEL",
+                    script = parsedScript,
+                    editNotes = reelEditNotes,
+                    caption = reelCaption,
+                    hashtags = reelHashtags,
+                    handoffChain = "Scout (Script) → Kora (10s Video)"
+                )
+                prependPosts(appCtx, listOf(scriptPost))
+                _sharedPanel.value = AgentScreenShare(
+                    agentId = ZoyaAgentRoster.SCOUT.id,
+                    agentName = ZoyaAgentRoster.SCOUT.name,
+                    agentRole = "${ZoyaAgentRoster.SCOUT.department} • 10s Script",
+                    title = "10s Script Ready • $reelTitle",
+                    subtitle = "Tap '10s Video' on Board or ask Kora to render from this script!",
+                    accentHex = ZoyaAgentRoster.SCOUT.accentHex,
+                    highlights = listOf(parsedScript, reelEditNotes),
+                    shareText = "$reelTitle\n\n$parsedScript\n\n$reelHashtags"
+                )
+                scoutScriptNote = "10s Script Saved: $parsedScript"
+            }
+        }
+
+        // If Kora is asked to produce a 10s AI Reel / video, follow the EXACT written script (Scout's or Boss's) + real voiceover!
         var koraEngineNote: String? = null
         val isVideoRequest = lowerPrompt.contains("video") || lowerPrompt.contains("reel") ||
             lowerPrompt.contains("short") || lowerPrompt.contains("clip") || lowerPrompt.contains("movie") ||
             lowerPrompt.contains("ভিডিও") || lowerPrompt.contains("রিল") || lowerPrompt.contains("ক্লিপ") ||
-            lowerPrompt.contains("অ্যানিমেট") || lowerPrompt.contains("animate")
+            lowerPrompt.contains("অ্যানিমেট") || lowerPrompt.contains("animate") || lowerPrompt.contains("বানা") || lowerPrompt.contains("মেক")
         if (agent.id == ZoyaAgentRoster.KORA.id && isVideoRequest) {
             val videoAssetId = "kora_${System.currentTimeMillis()}"
-            val exactVideoPrompt = buildString {
-                append(userPrompt.trim())
-                if (lastCeoCreativeBrief.isNotBlank() && !userPrompt.contains(lastCeoCreativeBrief.take(20), ignoreCase = true)) {
-                    append(" | CEO Brief from Boss: ")
-                    append(lastCeoCreativeBrief)
+            val referencesSavedScript = lowerPrompt.contains("এই স্ক্রিপ্ট") || lowerPrompt.contains("ওই স্ক্রিপ্ট") ||
+                lowerPrompt.contains("যে স্ক্রিপ্ট") || lowerPrompt.contains("একজনের") ||
+                lowerPrompt.contains("ei script") || lowerPrompt.contains("oi script") ||
+                lowerPrompt.contains("written script") || lowerPrompt.contains("same script") ||
+                lowerPrompt.contains("that script") || lowerPrompt.contains("from script") ||
+                lowerPrompt.contains("স্ক্রিপ্টে") || lowerPrompt.contains("script")
+
+            val candidateSavedScript = lastWrittenReelScript.ifBlank {
+                _dailyPosts.value.firstOrNull()?.script?.trim().orEmpty()
+            }
+
+            // Detect if Boss pasted a new custom script directly vs referencing Scout's/saved script
+            val strippedCommandPrefix = userPrompt
+                .replace(Regex("^(kora|aruhi|scout|এই স্ক্রিপ্টে|ওই স্ক্রিপ্ট দিয়ে|এই স্ক্রিপ্ট দিয়ে|ভিডিও বানাও|রিল বানাও|মেক করো|create video|make video)[:\\-–,\\s]*", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val hasInlineCustomScript = strippedCommandPrefix.split(Regex("\\s+")).size >= 7 &&
+                !lowerPrompt.contains("ওই স্ক্রিপ্ট") && !lowerPrompt.contains("একজনের") &&
+                !lowerPrompt.contains("saved script") && !lowerPrompt.contains("same script")
+
+            val resolvedScriptToSpeak: String = when {
+                referencesSavedScript && candidateSavedScript.isNotBlank() && !hasInlineCustomScript -> candidateSavedScript
+                hasInlineCustomScript -> {
+                    // Preserve Boss's exact script/topic as a crisp 10s voiceover
+                    val condensed = callGemini(
+                        apiKey = apiKey,
+                        systemPrompt = "Convert the Boss's Reel idea/script below into ONE exact 10-second spoken voiceover (18-26 punchy words in the same language, Sheru Bhai / Koraadi style comedy energy). Return ONLY the spoken lines, no labels or markdown.",
+                        userPrompt = strippedCommandPrefix,
+                        maxTokens = 140
+                    )?.trim()?.takeIf { it.isNotBlank() } ?: strippedCommandPrefix.take(180)
+                    saveLastReelScript(appCtx, strippedCommandPrefix.take(36), condensed)
+                    condensed
+                }
+                candidateSavedScript.isNotBlank() -> candidateSavedScript
+                else -> {
+                    val auto10s = callGemini(
+                        apiKey = apiKey,
+                        systemPrompt = "Write ONE hilarious 10-second Sheru Bhai & Koraadi style spoken voiceover (18-26 punchy words) matching: ${userPrompt.trim()}. Return ONLY the spoken voiceover lines.",
+                        userPrompt = userPrompt.trim(),
+                        maxTokens = 140
+                    )?.trim()?.takeIf { it.isNotBlank() } ?: "শেরু ভাই কয়: টাকা দিয়ে কী হবে? কোরায়াডি হাসি দিলেই রিলস ভাইরাল!"
+                    saveLastReelScript(appCtx, userPrompt.take(36), auto10s)
+                    auto10s
                 }
             }
-            val plannedScenes: List<Pair<String, String>> = if (apiKey.isNotBlank()) {
-                val sceneJsonRaw = callGemini(
-                    apiKey = apiKey,
-                    systemPrompt = """Convert the user's video request into a 3-scene vertical 9:16 storyboard matching their exact topic. Return ONLY JSON: {"scenes":[{"prompt":"vivid English visual scene prompt for AI image gen","caption":"short 3-6 word caption"}]}. Strictly 3 scenes.""",
-                    userPrompt = exactVideoPrompt,
-                    maxTokens = 450
-                )
-                val parsedObj = sceneJsonRaw?.let { extractJsonObject(it) }
-                val arr = runCatching { parsedObj?.get("scenes")?.jsonArray }.getOrNull()
-                arr?.mapNotNull { el ->
-                    val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
-                    val p = o.optStringOrNull("prompt") ?: return@mapNotNull null
-                    val c = o.optStringOrNull("caption") ?: ""
-                    p to c
-                }?.take(3).orEmpty()
-            } else emptyList()
+
+            val resolvedTitle = lastWrittenReelTitle.ifBlank { userPrompt.take(40) }
+            val plannedScenes = buildScenesFromWrittenScript(apiKey, resolvedTitle, resolvedScriptToSpeak)
+            val exactVideoPrompt = buildSheruVideoPromptFromScript(resolvedTitle, resolvedScriptToSpeak)
 
             val veoRes = ZoyaAgentModelEngine.requestVeoFastVideoGeneration(
                 context = appCtx,
@@ -3318,6 +3548,10 @@ object ZoyaAgentTeamManager {
                 assetId = videoAssetId,
                 videoPrompt = exactVideoPrompt,
                 sceneSpecs = plannedScenes,
+                spokenScript = resolvedScriptToSpeak,
+                targetSeconds = 10,
+                voiceName = if (lowerPrompt.contains("girl") || lowerPrompt.contains("female") || lowerPrompt.contains("মেয়ে")) "Aoede" else "Fenrir",
+                titleBadge = "SHERU REELS",
                 onProgress = { progressLabel ->
                     trackedTask = trackedTask.copy(output = progressLabel)
                     upsertTrackedTask(appCtx, trackedTask)
@@ -3329,7 +3563,7 @@ object ZoyaAgentTeamManager {
                 StudioMediaAsset(
                     id = videoAssetId,
                     mediaType = "VIDEO",
-                    title = userPrompt.take(42).ifBlank { "Custom Video" },
+                    title = resolvedTitle.take(42).ifBlank { "10s Sheru Reel" },
                     creatorAgentId = agent.id,
                     creatorAgentName = agent.name,
                     department = agent.department,
@@ -3337,7 +3571,7 @@ object ZoyaAgentTeamManager {
                     filePath = veoRes.filePath,
                     isRealAiGenerated = veoRes.isRealVideoFile,
                     statusNote = veoRes.statusNote,
-                    caption = userPrompt.take(160)
+                    caption = resolvedScriptToSpeak.take(180)
                 )
             )
             if (veoRes.isRealVideoFile && !veoRes.filePath.isNullOrBlank()) {
@@ -3345,23 +3579,27 @@ object ZoyaAgentTeamManager {
                     agentId = agent.id,
                     agentName = agent.name,
                     agentRole = "${agent.department} • ${veoRes.modelUsed}",
-                    title = "AI Video MP4 Ready • ${userPrompt.take(36)}",
+                    title = "10s Voiced Reel MP4 Ready • ${resolvedTitle.take(30)}",
                     subtitle = veoRes.statusNote,
                     accentHex = agent.accentHex,
                     videoPath = veoRes.filePath,
                     highlights = listOf(
                         "Engine: ${veoRes.modelUsed}",
-                        veoRes.statusNote,
-                        "Tap Play MP4 below or check Settings → Studio Media Gallery"
+                        "Exact Script: $resolvedScriptToSpeak",
+                        veoRes.statusNote
                     ),
-                    shareText = userPrompt.take(160)
+                    shareText = "$resolvedScriptToSpeak\n\n#sherubhai #koraadi #10sreels"
                 )
             }
-            koraEngineNote = "Model: ${veoRes.modelUsed} • ${veoRes.statusNote}"
+            koraEngineNote = "Model: ${veoRes.modelUsed} • ${veoRes.statusNote}\nExact Script Used: $resolvedScriptToSpeak"
         }
 
         val modelProvenanceNote = buildString {
+            if (!scoutScriptNote.isNullOrBlank()) {
+                append(scoutScriptNote)
+            }
             if (!mimiEngineLabel.isNullOrBlank()) {
+                if (isNotEmpty()) append("\n")
                 append("Engine: $mimiEngineLabel")
                 if (!mimiFallbackNote.isNullOrBlank()) append(" (Error: $mimiFallbackNote)")
             }
@@ -4100,6 +4338,38 @@ object ZoyaAgentTeamManager {
                 )
             }
         }
+    }
+
+    private suspend fun buildScenesFromWrittenScript(
+        apiKey: String,
+        title: String,
+        spokenScript: String
+    ): List<Pair<String, String>> {
+        if (apiKey.isNotBlank()) {
+            val sceneSys = """
+                Convert this EXACT 10-second spoken Reels script into a 3-scene vertical 9:16 3D Pixar-cartoon storyboard (Sheru Bhai & Koraadi comedy aesthetic: stylized 3D animated lion in royal suit/sunglasses & funny expressive 3D cartoon companion).
+                Every scene must strictly illustrate the exact actions/words of this script.
+                Return ONLY JSON: {"scenes":[{"prompt":"vivid English 3D animation frame prompt","caption":"short 3-5 word subtitle"}]}. Strictly 3 scenes.
+            """.trimIndent()
+            val raw = callGemini(apiKey, sceneSys, "Title: $title\nScript: $spokenScript", maxTokens = 450)
+            val arr = raw?.let { extractJsonObject(it) }?.let { runCatching { it["scenes"]?.jsonArray }.getOrNull() }
+            val parsed = arr?.mapNotNull { el ->
+                val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val p = o.optStringOrNull("prompt") ?: return@mapNotNull null
+                val c = o.optStringOrNull("caption") ?: ""
+                p to c
+            }?.take(3).orEmpty()
+            if (parsed.size >= 2) return parsed
+        }
+        return listOf(
+            "Vertical 9:16 3D Pixar-style animated cartoon lion wearing royal coat & gold chain (Sheru Bhai style) + comical 3D sidekick, opening hook for: $spokenScript" to "0-3s • Sheru Bhai Hook",
+            "Vertical 9:16 expressive 3D animated cartoon lion & Koraadi funny reaction scene matching dialogue: $spokenScript" to "3-7s • Comedy Beat",
+            "Vertical 9:16 hilarious 3D animated finale twist pose, vibrant rim lighting, TikTok Reels viral frame for: $spokenScript" to "7-10s • Viral Twist"
+        )
+    }
+
+    private fun buildSheruVideoPromptFromScript(title: String, spokenScript: String): String {
+        return "Vertical 9:16 10-second Pixar-style 3D animated cartoon comedy Reel (Sheru Bhai royal lion & Koraadi parody vibe). Title: $title. Strictly animate this exact story/script beat-by-beat: $spokenScript"
     }
 
     private fun extractJsonObject(raw: String): JsonObject? {

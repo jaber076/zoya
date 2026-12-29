@@ -13,23 +13,44 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import com.example.live.AudioPcmUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
 import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.roundToInt
 
 data class KoraVideoScene(
     val imagePath: String,
     val caption: String
 )
 
+data class KoraComposeResult(
+    val success: Boolean,
+    val hasAudioTrack: Boolean = false,
+    val durationSeconds: Float = 10f
+)
+
+private data class EncodedAacPacket(
+    val data: ByteArray,
+    val ptsUs: Long,
+    val flags: Int
+)
+
+private data class EncodedAacStream(
+    val format: MediaFormat,
+    val packets: List<EncodedAacPacket>,
+    val durationUs: Long
+)
+
 /**
- * Pure Android SDK (MediaCodec + MediaMuxer) portrait 9:16 H.264 MP4 composer.
- * Animates real AI-generated scene images (Ken Burns pan/zoom, crossfades, vignette,
- * animated kinetic captions, and reel progress indicator) into a genuine playable MP4 file.
+ * Pure Android SDK (MediaCodec + MediaMuxer + MediaExtractor) portrait 9:16 H.264 + AAC MP4 composer.
+ * Animates real AI-generated scene images into an exact 10-second Reels MP4 AND encodes/muxes
+ * real spoken voiceover audio (24kHz PCM16 -> 44.1kHz AAC) directly inside the MP4 file.
  */
 object KoraVideoComposer {
 
@@ -37,23 +58,45 @@ object KoraVideoComposer {
     private const val HEIGHT = 960
     private const val FPS = 24
     private const val BITRATE = 2_400_000
-    private const val SECONDS_PER_SCENE = 2.6f
+    private const val TARGET_REEL_SECONDS = 10.0f
+
+    private const val AUDIO_SAMPLE_RATE = 44100
+    private const val AUDIO_BITRATE = 96_000
 
     suspend fun composePortraitMp4(
         context: Context,
         scenes: List<KoraVideoScene>,
         titleBadge: String,
         outputFile: File,
+        voiceoverPcm24k: ByteArray? = null,
+        targetSeconds: Float = TARGET_REEL_SECONDS,
         onProgress: (String) -> Unit = {}
-    ): Boolean = withContext(Dispatchers.Default) {
-        if (scenes.isEmpty()) return@withContext false
+    ): KoraComposeResult = withContext(Dispatchers.Default) {
+        if (scenes.isEmpty()) return@withContext KoraComposeResult(success = false)
 
         val loadedBitmaps = scenes.mapNotNull { scene ->
             val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
             val bmp = runCatching { BitmapFactory.decodeFile(scene.imagePath, opts) }.getOrNull()
             if (bmp != null) bmp to scene.caption else null
         }
-        if (loadedBitmaps.isEmpty()) return@withContext false
+        if (loadedBitmaps.isEmpty()) return@withContext KoraComposeResult(success = false)
+
+        // Pre-encode AAC voiceover track before starting MediaMuxer so both tracks are registered cleanly.
+        val encodedAudio: EncodedAacStream? = if (voiceoverPcm24k != null && voiceoverPcm24k.size >= 480) {
+            onProgress("Encoding voiceover audio track...")
+            encodePcm24kToAac(
+                pcm24kMono = voiceoverPcm24k,
+                minDurationSeconds = targetSeconds
+            )
+        } else {
+            null
+        }
+
+        val finalDurationSec = if (encodedAudio != null) {
+            max(targetSeconds, encodedAudio.durationUs / 1_000_000f).coerceIn(targetSeconds, 16.0f)
+        } else {
+            targetSeconds.coerceIn(5.0f, 15.0f)
+        }
 
         var codec: MediaCodec? = null
         var muxer: MediaMuxer? = null
@@ -77,11 +120,12 @@ object KoraVideoComposer {
             codec.start()
 
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            var trackIndex = -1
+            var videoTrackIndex = -1
+            var audioTrackIndex = -1
             val bufferInfo = MediaCodec.BufferInfo()
 
-            val framesPerScene = (FPS * SECONDS_PER_SCENE).toInt().coerceAtLeast(36)
-            val totalFrames = loadedBitmaps.size * framesPerScene
+            val totalFrames = (FPS * finalDurationSec).roundToInt().coerceAtLeast(FPS * 5)
+            val framesPerScene = (totalFrames / loadedBitmaps.size).coerceAtLeast(24)
             val crossfadeFrames = 10
 
             val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -141,7 +185,10 @@ object KoraVideoComposer {
                         }
                         outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (muxerStarted) error("Format changed twice")
-                            trackIndex = muxer.addTrack(codec.outputFormat)
+                            videoTrackIndex = muxer.addTrack(codec.outputFormat)
+                            if (encodedAudio != null) {
+                                audioTrackIndex = muxer.addTrack(encodedAudio.format)
+                            }
                             muxer.start()
                             muxerStarted = true
                         }
@@ -153,7 +200,7 @@ object KoraVideoComposer {
                             if (bufferInfo.size > 0 && muxerStarted && encoded != null) {
                                 encoded.position(bufferInfo.offset)
                                 encoded.limit(bufferInfo.offset + bufferInfo.size)
-                                muxer.writeSampleData(trackIndex, encoded, bufferInfo)
+                                muxer.writeSampleData(videoTrackIndex, encoded, bufferInfo)
                             }
                             codec.releaseOutputBuffer(outIdx, false)
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
@@ -165,12 +212,17 @@ object KoraVideoComposer {
             for (frame in 0 until totalFrames) {
                 if (frame % 24 == 0) {
                     val pct = ((frame * 100) / totalFrames).coerceIn(5, 95)
-                    onProgress("Encoding MP4 Reel ($pct%)...")
+                    onProgress("Encoding 10s Reel MP4 ($pct%)...")
                 }
 
                 val sceneIdx = (frame / framesPerScene).coerceAtMost(loadedBitmaps.lastIndex)
                 val localFrame = frame - sceneIdx * framesPerScene
-                val sceneProgress = localFrame.toFloat() / framesPerScene.toFloat()
+                val sceneSpan = if (sceneIdx == loadedBitmaps.lastIndex) {
+                    (totalFrames - sceneIdx * framesPerScene).coerceAtLeast(1)
+                } else {
+                    framesPerScene
+                }
+                val sceneProgress = (localFrame.toFloat() / sceneSpan.toFloat()).coerceIn(0f, 1f)
                 val (curBmp, caption) = loadedBitmaps[sceneIdx]
 
                 val canvas: Canvas = runCatching { surface.lockHardwareCanvas() }
@@ -239,10 +291,26 @@ object KoraVideoComposer {
             }
 
             drainEncoder(endOfStream = true)
-            return@withContext outputFile.exists() && outputFile.length() > 2048
+
+            var audioWritten = false
+            if (muxerStarted && encodedAudio != null && audioTrackIndex >= 0) {
+                onProgress("Muxing voiceover AAC track...")
+                val audioInfo = MediaCodec.BufferInfo()
+                encodedAudio.packets.forEach { pkt ->
+                    audioInfo.set(0, pkt.data.size, pkt.ptsUs, pkt.flags)
+                    muxer.writeSampleData(audioTrackIndex, ByteBuffer.wrap(pkt.data), audioInfo)
+                }
+                audioWritten = encodedAudio.packets.isNotEmpty()
+            }
+
+            return@withContext KoraComposeResult(
+                success = outputFile.exists() && outputFile.length() > 2048,
+                hasAudioTrack = audioWritten,
+                durationSeconds = finalDurationSec
+            )
         } catch (_: Throwable) {
             runCatching { if (outputFile.exists()) outputFile.delete() }
-            return@withContext false
+            return@withContext KoraComposeResult(success = false)
         } finally {
             loadedBitmaps.forEach { (bmp, _) -> runCatching { bmp.recycle() } }
             runCatching { surface?.release() }
@@ -253,6 +321,223 @@ object KoraVideoComposer {
             runCatching {
                 if (muxerStarted) muxer?.stop()
                 muxer?.release()
+            }
+        }
+    }
+
+    /**
+     * Muxes real 24kHz PCM16 voiceover audio as an AAC track onto an already-rendered MP4
+     * (e.g., downloaded from Agnes AI / Veo), replacing any silent/old audio stream.
+     */
+    suspend fun muxVoiceoverOntoMp4(
+        rawVideoFile: File,
+        voiceoverPcm24k: ByteArray,
+        outputFile: File,
+        minDurationSeconds: Float = TARGET_REEL_SECONDS
+    ): Boolean = withContext(Dispatchers.Default) {
+        if (!rawVideoFile.exists() || rawVideoFile.length() < 2048 || voiceoverPcm24k.size < 480) {
+            return@withContext false
+        }
+
+        val encodedAudio = encodePcm24kToAac(
+            pcm24kMono = voiceoverPcm24k,
+            minDurationSeconds = minDurationSeconds
+        ) ?: return@withContext false
+
+        var extractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+
+        try {
+            if (outputFile.exists()) outputFile.delete()
+            extractor = MediaExtractor().apply { setDataSource(rawVideoFile.absolutePath) }
+            var srcVideoTrack = -1
+            var videoFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/", ignoreCase = true)) {
+                    srcVideoTrack = i
+                    videoFormat = fmt
+                    break
+                }
+            }
+            if (srcVideoTrack < 0 || videoFormat == null) return@withContext false
+
+            extractor.selectTrack(srcVideoTrack)
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            runCatching {
+                if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                    muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION))
+                }
+            }
+            val dstVideoTrack = muxer.addTrack(videoFormat)
+            val dstAudioTrack = muxer.addTrack(encodedAudio.format)
+            muxer.start()
+            muxerStarted = true
+
+            val maxInputSize = runCatching {
+                videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+            }.getOrDefault(512 * 1024).coerceIn(128 * 1024, 2 * 1024 * 1024)
+            val videoBuf = ByteBuffer.allocate(maxInputSize)
+            val bufferInfo = MediaCodec.BufferInfo()
+
+            while (true) {
+                videoBuf.clear()
+                val sampleSize = extractor.readSampleData(videoBuf, 0)
+                if (sampleSize < 0) break
+                val sampleTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                val extractorFlags = extractor.sampleFlags
+                var codecFlags = 0
+                if ((extractorFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+                }
+                bufferInfo.set(0, sampleSize, sampleTimeUs, codecFlags)
+                videoBuf.position(0)
+                videoBuf.limit(sampleSize)
+                muxer.writeSampleData(dstVideoTrack, videoBuf, bufferInfo)
+                extractor.advance()
+            }
+
+            encodedAudio.packets.forEach { pkt ->
+                bufferInfo.set(0, pkt.data.size, pkt.ptsUs, pkt.flags)
+                muxer.writeSampleData(dstAudioTrack, ByteBuffer.wrap(pkt.data), bufferInfo)
+            }
+
+            outputFile.exists() && outputFile.length() > 2048
+        } catch (_: Throwable) {
+            runCatching { if (outputFile.exists()) outputFile.delete() }
+            false
+        } finally {
+            runCatching { extractor?.release() }
+            runCatching {
+                if (muxerStarted) muxer?.stop()
+                muxer?.release()
+            }
+        }
+    }
+
+    private fun encodePcm24kToAac(
+        pcm24kMono: ByteArray,
+        minDurationSeconds: Float
+    ): EncodedAacStream? {
+        val raw44k = AudioPcmUtils.resamplePcm16Mono(pcm24kMono, 24000, AUDIO_SAMPLE_RATE)
+        if (raw44k.size < 882) return null
+
+        val minBytes = ((AUDIO_SAMPLE_RATE * minDurationSeconds).roundToInt() * 2)
+        val pcm44k = if (raw44k.size < minBytes) {
+            ByteArray(minBytes).also { System.arraycopy(raw44k, 0, it, 0, raw44k.size) }
+        } else {
+            raw44k
+        }
+
+        var audioCodec: MediaCodec? = null
+        try {
+            val aacFormat = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC,
+                AUDIO_SAMPLE_RATE,
+                1
+            ).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            }
+
+            audioCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            audioCodec.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            audioCodec.start()
+
+            val packets = mutableListOf<EncodedAacPacket>()
+            var outFormat: MediaFormat? = null
+            val info = MediaCodec.BufferInfo()
+            var offset = 0
+            var totalSamplesFed = 0L
+            var inputDone = false
+            var outputDone = false
+            var lastPtsUs = -1L
+
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIdx = audioCodec.dequeueInputBuffer(5_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = audioCodec.getInputBuffer(inIdx)
+                        if (inBuf == null || offset >= pcm44k.size) {
+                            val eosPtsUs = (totalSamplesFed * 1_000_000L) / AUDIO_SAMPLE_RATE
+                            audioCodec.queueInputBuffer(
+                                inIdx,
+                                0,
+                                0,
+                                eosPtsUs,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
+                            inputDone = true
+                        } else {
+                            inBuf.clear()
+                            val chunkSize = minOf(inBuf.remaining(), pcm44k.size - offset)
+                            val alignedChunk = chunkSize - (chunkSize and 1)
+                            if (alignedChunk <= 0) {
+                                val eosPtsUs = (totalSamplesFed * 1_000_000L) / AUDIO_SAMPLE_RATE
+                                audioCodec.queueInputBuffer(
+                                    inIdx,
+                                    0,
+                                    0,
+                                    eosPtsUs,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                inputDone = true
+                            } else {
+                                inBuf.put(pcm44k, offset, alignedChunk)
+                                val ptsUs = (totalSamplesFed * 1_000_000L) / AUDIO_SAMPLE_RATE
+                                audioCodec.queueInputBuffer(inIdx, 0, alignedChunk, ptsUs, 0)
+                                offset += alignedChunk
+                                totalSamplesFed += alignedChunk / 2L
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = audioCodec.dequeueOutputBuffer(info, 5_000L)
+                when {
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        outFormat = audioCodec.outputFormat
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = audioCodec.getOutputBuffer(outIdx)
+                        val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (!isConfig && info.size > 0 && outBuf != null) {
+                            val bytes = ByteArray(info.size)
+                            outBuf.position(info.offset)
+                            outBuf.limit(info.offset + info.size)
+                            outBuf.get(bytes)
+                            val monotonicPts = max(info.presentationTimeUs, lastPtsUs + 1L)
+                            lastPtsUs = monotonicPts
+                            packets.add(
+                                EncodedAacPacket(
+                                    data = bytes,
+                                    ptsUs = monotonicPts,
+                                    flags = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                                )
+                            )
+                        }
+                        audioCodec.releaseOutputBuffer(outIdx, false)
+                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true
+                        }
+                    }
+                }
+            }
+
+            val resolvedFormat = outFormat ?: return null
+            if (packets.isEmpty()) return null
+            val durationUs = (totalSamplesFed * 1_000_000L) / AUDIO_SAMPLE_RATE
+            return EncodedAacStream(resolvedFormat, packets, durationUs)
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            runCatching {
+                audioCodec?.stop()
+                audioCodec?.release()
             }
         }
     }

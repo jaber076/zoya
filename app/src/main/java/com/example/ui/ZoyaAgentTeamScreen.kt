@@ -22,12 +22,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +38,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -53,9 +57,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
@@ -63,6 +65,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PresentToAll
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -98,7 +101,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -133,9 +138,6 @@ fun ZoyaAgentTeamScreen() {
     }
     val hostDisplayName = remember(rawUserName) {
         rawUserName.ifBlank { "You" }
-    }
-    val teamHeaderTitle = remember(rawUserName) {
-        if (rawUserName.isNotBlank()) "${rawUserName}'s AI Team" else "Zoya AI Team"
     }
     val hostInitial = remember(rawUserName) {
         rawUserName.firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
@@ -529,641 +531,590 @@ fun ZoyaAgentTeamScreen() {
         else -> Color(0xFF34D399)
     }
 
+    val density = LocalDensity.current
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+    val bottomOverlayDp = if (bottomOverlayHeightPx > 0) {
+        with(density) { bottomOverlayHeightPx.toDp() }
+    } else {
+        196.dp
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF030508), Color(0xFF070A12), Color(0xFF030407))
+                    colors = listOf(Color(0xFF020812), Color(0xFF05111F), Color(0xFF030509))
                 )
             )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .widthIn(max = 580.dp)
-                .align(Alignment.TopCenter)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Video-style Live Meeting Top Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (showBoardView) {
-                        IconButton(
-                            onClick = { showBoardView = false },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back to meeting",
-                                tint = PearlWhite
-                            )
-                        }
-                    }
-                    Text(
-                        text = if (showBoardView) "Daily Studio Board" else teamHeaderTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        ),
-                        color = PearlWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        // Full-bleed Home HUD (reaches behind status bar & flows cleanly under the glass bottom dock)
+        AnimatedContent(
+            targetState = showBoardView,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "agent_view_switch",
+            modifier = Modifier.fillMaxSize()
+        ) { isBoard ->
+            if (isBoard) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xFF151923))
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (isMicActive) Color(0xFF34D399) else Color(0xFF22C55E))
-                        )
-                        Text(
-                            text = formattedTimer,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = PearlWhite
-                        )
-                    }
-
-                    AnimatedSoundWaveBars(
-                        color = if (mediaVolumePercent == 0 || audioStatus.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
-                        isAnimating = isMicActive || (audioStatus.isPlaying && previewAudioLevel > 0.03f),
-                        barCount = 4,
-                        maxHeightDp = 16,
-                        barWidthDp = 3,
-                        audioLevel = if (isMicActive) micRmsLevel else previewAudioLevel
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (liveConnState.activePlatformCount > 0) EmeraldGlow.copy(alpha = 0.16f) else Color(0xFF151923),
-                        border = BorderStroke(
-                            1.dp,
-                            if (liveConnState.activePlatformCount > 0) EmeraldGlow.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(50))
-                            .clickable { showLiveAppsSheet = true }
-                            .testTag("live_apps_topbar_button")
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .widthIn(max = 580.dp)
+                            .align(Alignment.TopCenter)
+                            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = bottomOverlayDp + 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Hub,
-                                contentDescription = "Live Social & App Connectors",
-                                tint = if (liveConnState.activePlatformCount > 0) EmeraldGlow else Color(0xFF38BDF8),
-                                modifier = Modifier.size(13.dp)
-                            )
+                            IconButton(
+                                onClick = { showBoardView = false },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to meeting",
+                                    tint = PearlWhite
+                                )
+                            }
                             Text(
-                                text = "Live ${liveConnState.activePlatformCount}/6",
-                                style = MaterialTheme.typography.labelSmall.copy(
+                                text = "Daily Studio Board",
+                                style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
+                                    fontSize = 18.sp
                                 ),
                                 color = PearlWhite,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showSettingsSheet = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("studio_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Studio Settings",
-                            tint = PearlWhite,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            if (mediaVolumePercent == 0) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFEF4444).copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
-                            VoicePreviewPlayer.playTestToneAndGreeting(context)
-                        }
-                        .testTag("media_volume_zero_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
-                            contentDescription = null,
-                            tint = Color(0xFFF87171),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Media volume is 0% — Turn up phone/browser volume to hear agents",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color(0xFFFECACA),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            } else if (!hasGeminiKey) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFFBBF24).copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { showSettingsSheet = true }
-                        .testTag("missing_api_key_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = null,
-                            tint = Color(0xFFFBBF24),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Tap to add your Gemini API Key for live AI replies & daily posts",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color(0xFFFDE68A),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            AnimatedContent(
-                targetState = showBoardView,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                label = "agent_view_switch",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) { isBoard ->
-                if (isBoard) {
-                    AgentTaskBoardView(
-                        dailyPosts = dailyPosts,
-                        tasks = tasks,
-                        decisions = decisions,
-                        messages = messages,
-                        agentMemories = agentMemories,
-                        filterAgentId = boardFilterAgentId,
-                        initialTab = boardInitialTab,
-                        isRunningPipeline = isRunningPipeline,
-                        onSelectFilter = { boardFilterAgentId = it },
-                        onTogglePostPosted = { ZoyaAgentTeamManager.togglePostPosted(context, it) },
-                        onDeletePost = { ZoyaAgentTeamManager.deletePost(context, it) },
-                        onToggleComplete = { ZoyaAgentTeamManager.toggleTaskCompleted(context, it) },
-                        onDeleteTask = { ZoyaAgentTeamManager.deleteTask(context, it) },
-                        onPinDecision = { title, details ->
-                            ZoyaAgentTeamManager.pinDecision(
-                                context = context,
-                                title = title,
-                                details = details,
-                                decidedBy = "$hostDisplayName (Boss)"
-                            )
-                        },
-                        onDeleteDecision = { ZoyaAgentTeamManager.deleteDecision(context, it) },
-                        onRunDailyPipeline = { triggerDailyBatch() },
-                        onRunPreset = { preset -> dispatchCommand(preset, targetId = null) }
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // Live Screen Share Card OR Clean Full-Height Animated CEO HUD
-                        AnimatedContent(
-                            targetState = if (sharedPanel != null) "share" else "hud",
-                            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(160)) },
-                            label = "home_mode_switch",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        ) { mode ->
-                            val isMeetingMode = inMeetingAgentIds.size >= 2
-
-                            when (mode) {
-                                "share" -> {
-                                    sharedPanel?.let { activeShare ->
-                                        LiveScreenShareCard(
-                                            panel = activeShare,
-                                            onDismiss = { ZoyaAgentTeamManager.dismissSharedPanel() },
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    ZoyaHudCommandCard(
-                                        statuses = statuses,
-                                        activeSpeakerId = activeSpeakerId,
-                                        selectedAgentId = selectedAgentId,
-                                        isMicActive = isMicActive,
-                                        isMeetingMode = isMeetingMode,
-                                        micRmsLevel = micRmsLevel,
-                                        activeModelByAgent = activeModelByAgent,
-                                        modelNotesByAgent = modelNotesByAgent,
-                                        currentTasksByAgent = currentTasksByAgent.mapValues { it.value.title },
-                                        onAgentSelected = { clickedId ->
-                                            selectedAgentId = if (selectedAgentId == clickedId) null else clickedId
-                                        },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Live Caption Card with active speaker equalizer
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF0C1019),
-                border = BorderStroke(1.dp, captionAccent.copy(alpha = if (isBusy || isMicActive) 0.48f else 0.14f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable { showComposer = !showComposer }
-                    .testTag("agent_caption_card")
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 15.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            AnimatedSoundWaveBars(
-                                color = captionAccent,
-                                isAnimating = isMicActive || (audioStatus.isPlaying && previewAudioLevel > 0.03f),
-                                barCount = 4,
-                                maxHeightDp = 12,
-                                barWidthDp = 2
-                            )
-                            Text(
-                                text = when {
-                                    isMicActive -> "$hostDisplayName / Host"
-                                    activeSpeakerId != null -> {
-                                        val spk = ZoyaAgentRoster.byId(activeSpeakerId)
-                                        if (spk != null) "${spk.name} / ${spk.role}" else "Aruhi / CEO"
-                                    }
-                                    latestMessage?.targetAgentName != null -> {
-                                        "${latestMessage.speakerName} → ${latestMessage.targetAgentName} • ${latestMessage.channel}"
-                                    }
-                                    captionAgent != null -> "${captionAgent.name} / ${captionAgent.role}"
-                                    else -> "$hostDisplayName / AI Team"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = captionAccent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (decisions.isNotEmpty()) Color(0xFFC084FC).copy(alpha = 0.16f) else Color(0xFF1D2231),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (decisions.isNotEmpty()) Color(0xFFC084FC).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.12f)
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        boardInitialTab = 2
-                                        showBoardView = true
-                                    }
-                                    .testTag("open_decisions_pill_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Bookmark,
-                                        contentDescription = "Open meeting transcript and decisions",
-                                        tint = Color(0xFFC084FC),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = "${decisions.size}",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = PearlWhite
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (handsFreeEnabled) EmeraldGlow.copy(alpha = 0.18f) else Color(0xFF1D2231),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (handsFreeEnabled) EmeraldGlow.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        handsFreeEnabled = !handsFreeEnabled
-                                        Toast.makeText(
-                                            context,
-                                            if (handsFreeEnabled) "Hands-Free ON — mic auto-listens after replies" else "Hands-Free OFF",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                    .testTag("hands_free_toggle_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Hearing,
-                                        contentDescription = "Toggle Hands-Free auto listen",
-                                        tint = if (handsFreeEnabled) EmeraldGlow else SilverMuted,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = if (handsFreeEnabled) "Auto ON" else "Auto",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = if (handsFreeEnabled) EmeraldGlow else SilverMuted
-                                    )
-                                }
-                            }
-
-                            // Real audio engine status + 1-tap chime & voice test pill
-                            val pillColor = when {
-                                audioStatus.isError -> Color(0xFFF87171)
-                                audioStatus.isPlaying && audioStatus.isLiveAi -> Color(0xFF34D399)
-                                audioStatus.isPlaying -> Color(0xFF38BDF8)
-                                else -> SilverMuted
-                            }
-                            val pillText = when {
-                                !speakerEnabled -> "Muted"
-                                audioStatus.label == "Ready" -> "Test Sound"
-                                else -> audioStatus.label
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = pillColor.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, pillColor.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        if (!speakerEnabled) {
-                                            ZoyaAgentTeamManager.toggleSpeaker(context)
-                                        }
-                                        mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
-                                        VoicePreviewPlayer.playTestToneAndGreeting(context)
-                                    }
-                                    .testTag("agent_test_voice_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = "Test voice sound",
-                                        tint = pillColor,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = pillText,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = pillColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                        AgentTaskBoardView(
+                            dailyPosts = dailyPosts,
+                            tasks = tasks,
+                            decisions = decisions,
+                            messages = messages,
+                            agentMemories = agentMemories,
+                            filterAgentId = boardFilterAgentId,
+                            initialTab = boardInitialTab,
+                            isRunningPipeline = isRunningPipeline,
+                            onSelectFilter = { boardFilterAgentId = it },
+                            onTogglePostPosted = { ZoyaAgentTeamManager.togglePostPosted(context, it) },
+                            onDeletePost = { ZoyaAgentTeamManager.deletePost(context, it) },
+                            onToggleComplete = { ZoyaAgentTeamManager.toggleTaskCompleted(context, it) },
+                            onDeleteTask = { ZoyaAgentTeamManager.deleteTask(context, it) },
+                            onPinDecision = { title, details ->
+                                ZoyaAgentTeamManager.pinDecision(
+                                    context = context,
+                                    title = title,
+                                    details = details,
+                                    decidedBy = "$hostDisplayName (Boss)"
+                                )
+                            },
+                            onDeleteDecision = { ZoyaAgentTeamManager.deleteDecision(context, it) },
+                            onRunDailyPipeline = { triggerDailyBatch() },
+                            onRunPreset = { preset -> dispatchCommand(preset, targetId = null) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                    }
+                }
+            } else {
+                val isMeetingMode = inMeetingAgentIds.size >= 2
+                AnimatedContent(
+                    targetState = if (sharedPanel != null) "share" else "hud",
+                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(160)) },
+                    label = "home_mode_switch",
+                    modifier = Modifier.fillMaxSize()
+                ) { mode ->
+                    when (mode) {
+                        "share" -> {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                sharedPanel?.let { activeShare ->
+                                    LiveScreenShareCard(
+                                        panel = activeShare,
+                                        onDismiss = { ZoyaAgentTeamManager.dismissSharedPanel() },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .statusBarsPadding()
+                                            .widthIn(max = 580.dp)
+                                            .align(Alignment.TopCenter)
+                                            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomOverlayDp + 8.dp)
                                     )
                                 }
                             }
                         }
+                        else -> {
+                            ZoyaHudCommandCard(
+                                statuses = statuses,
+                                activeSpeakerId = activeSpeakerId,
+                                selectedAgentId = selectedAgentId,
+                                isMicActive = isMicActive,
+                                isMeetingMode = isMeetingMode,
+                                micRmsLevel = micRmsLevel,
+                                activeModelByAgent = activeModelByAgent,
+                                modelNotesByAgent = modelNotesByAgent,
+                                currentTasksByAgent = currentTasksByAgent.mapValues { it.value.title },
+                                onAgentSelected = { clickedId ->
+                                    selectedAgentId = if (selectedAgentId == clickedId) null else clickedId
+                                },
+                                topContentInset = statusBarTopDp + 10.dp,
+                                bottomContentInset = bottomOverlayDp + 8.dp,
+                                fullBleedEdges = true,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
-                    val liveSpokenPreview = listOf(accumulatedSpeech.trim(), partialTranscript.trim())
-                        .filter { it.isNotEmpty() }
-                        .joinToString(" ")
-                    Text(
-                        text = when {
-                            isMicActive && liveSpokenPreview.isNotBlank() -> liveSpokenPreview
-                            isMicActive -> "Shunchi — tomar puro kotha bole ses koro..."
-                            isRunningPipeline -> "Scout → Mimi (Prep) → Kora (Video) → Finn (Schedule)..."
-                            latestMessage != null -> latestMessage.text
-                            else -> "Ask CEO or any agent directly, or tap mic to speak!"
-                        },
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            lineHeight = 21.sp
-                        ),
-                        color = PearlWhite,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
+        }
 
-            AnimatedVisibility(visible = showComposer) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = composerText,
-                        onValueChange = { updated ->
-                            composerText = updated
-                            if (updated.isNotEmpty() && isBusy) {
-                                ZoyaAgentTeamManager.stopSpeakingOnly()
-                            }
-                        },
-                        placeholder = {
-                            Text(
-                                text = if (focusedAgent != null) "Ask ${focusedAgent.name} directly..." else "Ask Aruhi or any agent...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SilverMuted
-                            )
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { dispatchCommand(composerText) }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF34D399),
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                            focusedTextColor = PearlWhite,
-                            unfocusedTextColor = PearlWhite,
-                            focusedContainerColor = Color(0xFF151822),
-                            unfocusedContainerColor = Color(0xFF151822)
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("agent_team_composer_input")
-                    )
+        // Only show critical alert banner floating at top if volume is 0% or API key missing
+        if (mediaVolumePercent == 0 || !hasGeminiKey) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .widthIn(max = 580.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                if (mediaVolumePercent == 0) {
                     Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF34D399),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xCC3B0D14),
+                        border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.55f)),
                         modifier = Modifier
-                            .size(50.dp)
+                            .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable { dispatchCommand(composerText) }
-                            .testTag("agent_team_send_button")
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                mediaVolumePercent = VoicePreviewPlayer.getMediaVolumePercent(context)
+                                VoicePreviewPlayer.playTestToneAndGreeting(context)
+                            }
+                            .testTag("media_volume_zero_banner")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send message",
-                                tint = Color(0xFF0A0E12),
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                                contentDescription = null,
+                                tint = Color(0xFFF87171),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Media volume is 0% — Turn up phone/browser volume to hear agents",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFFFECACA),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xCC2C2008),
+                        border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showSettingsSheet = true }
+                            .testTag("missing_api_key_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Tap to add your Gemini API Key for live AI replies & daily posts",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFFFDE68A),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
+        }
 
-            // Video-style 5-button Meeting Dock
-            Row(
+        // Glassified Bottom Transcript + Composer + 5-Button Meeting Dock
+        val glassContainerShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .widthIn(max = 580.dp)
+                .onSizeChanged { bottomOverlayHeightPx = it.height }
+                .clip(glassContainerShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0x880B1C2E),
+                            Color(0xBF06101C),
+                            Color(0xEB03070D)
+                        )
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.24f),
+                            captionAccent.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.04f)
+                        )
+                    ),
+                    shape = glassContainerShape
+                )
+        ) {
+            // Top subtle specular glass edge sheen
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .height(1.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 36.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.36f),
+                                captionAccent.copy(alpha = 0.44f),
+                                Color.White.copy(alpha = 0.24f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                MeetingDockCircleButton(
-                    icon = if (showBoardView) Icons.Rounded.RecordVoiceOver else Icons.Rounded.ViewKanban,
-                    contentDescription = if (showBoardView) "Back to voice meeting" else "Open daily board",
-                    containerColor = Color(0xFF131826),
-                    iconTint = PearlWhite,
-                    onClick = {
-                        if (!showBoardView) boardInitialTab = 0
-                        showBoardView = !showBoardView
-                    },
-                    testTag = "agent_dock_mode_toggle"
-                )
-                MeetingDockCircleButton(
-                    icon = if (isMicActive) Icons.Rounded.Mic else Icons.Rounded.MicOff,
-                    contentDescription = "Speak to team",
-                    containerColor = if (isMicActive) Color(0xFF34D399) else Color(0xFF131826),
-                    iconTint = if (isMicActive) Color(0xFF0A0E12) else PearlWhite,
-                    onClick = { startVoicePrompt() },
-                    testTag = "agent_dock_mic"
-                )
-                MeetingDockCircleButton(
-                    icon = Icons.Rounded.Mood,
-                    contentDescription = "Start playful team banter",
-                    containerColor = Color(0xFF131826),
-                    iconTint = PearlWhite,
-                    onClick = { ZoyaAgentTeamManager.playTeamWelcomeRollCall(context) },
-                    testTag = "agent_dock_banter"
-                )
-                MeetingDockCircleButton(
-                    icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "Meeting actions",
-                    containerColor = Color(0xFF131826),
-                    iconTint = PearlWhite,
-                    onClick = { showOptionsSheet = true },
-                    testTag = "agent_dock_more"
-                )
-                MeetingDockCircleButton(
-                    icon = Icons.Rounded.CallEnd,
-                    contentDescription = if (isBusy) "Stop team speech" else "Mute or unmute speaker",
-                    containerColor = Color(0xFFE53935),
-                    iconTint = Color.White,
-                    widthDp = 64,
-                    onClick = {
-                        lastInputWasVoice = false
-                        if (isBusy) {
-                            ZoyaAgentTeamManager.stopSpeakingOnly()
-                        } else {
-                            ZoyaAgentTeamManager.toggleSpeaker(context)
-                            Toast.makeText(
-                                context,
-                                if (!speakerEnabled) "Team audio ON" else "Team audio MUTED",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                // Frosted Glass Live Caption Card (Test Sound pill removed)
+                val captionGlassShape = RoundedCornerShape(20.dp)
+                Surface(
+                    shape = captionGlassShape,
+                    color = Color(0x5A0D2036),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                captionAccent.copy(alpha = if (isBusy || isMicActive) 0.52f else 0.14f)
+                            )
+                        )
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(captionGlassShape)
+                        .clickable { showComposer = !showComposer }
+                        .testTag("agent_caption_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                AnimatedSoundWaveBars(
+                                    color = captionAccent,
+                                    isAnimating = isMicActive || (audioStatus.isPlaying && previewAudioLevel > 0.03f),
+                                    barCount = 4,
+                                    maxHeightDp = 12,
+                                    barWidthDp = 2
+                                )
+                                Text(
+                                    text = when {
+                                        isMicActive -> "$hostDisplayName / Host"
+                                        activeSpeakerId != null -> {
+                                            val spk = ZoyaAgentRoster.byId(activeSpeakerId)
+                                            if (spk != null) "${spk.name} / ${spk.role}" else "Aruhi / CEO"
+                                        }
+                                        latestMessage?.targetAgentName != null -> {
+                                            "${latestMessage.speakerName} → ${latestMessage.targetAgentName} • ${latestMessage.channel}"
+                                        }
+                                        captionAgent != null -> "${captionAgent.name} / ${captionAgent.role}"
+                                        else -> "Aruhi / CEO"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = captionAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (decisions.isNotEmpty()) Color(0xFFC084FC).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (decisions.isNotEmpty()) Color(0xFFC084FC).copy(alpha = 0.50f) else Color.White.copy(alpha = 0.16f)
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            boardInitialTab = 2
+                                            showBoardView = true
+                                        }
+                                        .testTag("open_decisions_pill_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bookmark,
+                                            contentDescription = "Open meeting transcript and decisions",
+                                            tint = Color(0xFFC084FC),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "${decisions.size}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = PearlWhite
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (handsFreeEnabled) EmeraldGlow.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (handsFreeEnabled) EmeraldGlow.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f)
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            handsFreeEnabled = !handsFreeEnabled
+                                            Toast.makeText(
+                                                context,
+                                                if (handsFreeEnabled) "Hands-Free ON — mic auto-listens after replies" else "Hands-Free OFF",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        .testTag("hands_free_toggle_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Hearing,
+                                            contentDescription = "Toggle Hands-Free auto listen",
+                                            tint = if (handsFreeEnabled) EmeraldGlow else SilverMuted,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = if (handsFreeEnabled) "Auto ON" else "Auto",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = if (handsFreeEnabled) EmeraldGlow else SilverMuted
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    },
-                    testTag = "agent_dock_end"
-                )
+
+                        val liveSpokenPreview = listOf(accumulatedSpeech.trim(), partialTranscript.trim())
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" ")
+                        Text(
+                            text = when {
+                                isMicActive && liveSpokenPreview.isNotBlank() -> liveSpokenPreview
+                                isMicActive -> "Shunchi — tomar puro kotha bole ses koro..."
+                                isRunningPipeline -> "Scout → Mimi (Prep) → Kora (Video) → Finn (Schedule)..."
+                                latestMessage != null -> latestMessage.text
+                                else -> "Ask CEO or any agent directly, or tap mic to speak!"
+                            },
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 21.sp
+                            ),
+                            color = PearlWhite,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showComposer) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = composerText,
+                            onValueChange = { updated ->
+                                composerText = updated
+                                if (updated.isNotEmpty() && isBusy) {
+                                    ZoyaAgentTeamManager.stopSpeakingOnly()
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    text = if (focusedAgent != null) "Ask ${focusedAgent.name} directly..." else "Ask Aruhi or any agent...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SilverMuted
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { dispatchCommand(composerText) }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color(0xFF34D399),
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+                                focusedTextColor = PearlWhite,
+                                unfocusedTextColor = PearlWhite,
+                                focusedContainerColor = Color(0x7A0B1828),
+                                unfocusedContainerColor = Color(0x660B1828)
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("agent_team_composer_input")
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xE634D399),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .size(50.dp)
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable { dispatchCommand(composerText) }
+                                .testTag("agent_team_send_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send message",
+                                    tint = Color(0xFF0A0E12),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Glassified 5-Button Meeting Dock
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MeetingDockCircleButton(
+                        icon = if (showBoardView) Icons.Rounded.RecordVoiceOver else Icons.Rounded.ViewKanban,
+                        contentDescription = if (showBoardView) "Back to voice meeting" else "Open daily board",
+                        containerColor = Color.White.copy(alpha = 0.09f),
+                        borderColor = Color.White.copy(alpha = 0.20f),
+                        iconTint = PearlWhite,
+                        onClick = {
+                            if (!showBoardView) boardInitialTab = 0
+                            showBoardView = !showBoardView
+                        },
+                        testTag = "agent_dock_mode_toggle"
+                    )
+                    MeetingDockCircleButton(
+                        icon = if (isMicActive) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                        contentDescription = "Speak to team",
+                        containerColor = if (isMicActive) Color(0xE634D399) else Color.White.copy(alpha = 0.09f),
+                        borderColor = if (isMicActive) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.20f),
+                        iconTint = if (isMicActive) Color(0xFF0A0E12) else PearlWhite,
+                        onClick = { startVoicePrompt() },
+                        testTag = "agent_dock_mic"
+                    )
+                    MeetingDockCircleButton(
+                        icon = Icons.Rounded.Mood,
+                        contentDescription = "Start playful team banter",
+                        containerColor = Color.White.copy(alpha = 0.09f),
+                        borderColor = Color.White.copy(alpha = 0.20f),
+                        iconTint = PearlWhite,
+                        onClick = { ZoyaAgentTeamManager.playTeamWelcomeRollCall(context) },
+                        testTag = "agent_dock_banter"
+                    )
+                    MeetingDockCircleButton(
+                        icon = Icons.Rounded.MoreHoriz,
+                        contentDescription = "Meeting actions",
+                        containerColor = Color.White.copy(alpha = 0.11f),
+                        borderColor = Color(0xFF38BDF8).copy(alpha = 0.34f),
+                        iconTint = PearlWhite,
+                        onClick = { showOptionsSheet = true },
+                        testTag = "agent_dock_more"
+                    )
+                    MeetingDockCircleButton(
+                        icon = Icons.Rounded.CallEnd,
+                        contentDescription = if (isBusy) "Stop team speech" else "Mute or unmute speaker",
+                        containerColor = Color(0xDCE53935),
+                        borderColor = Color(0xFFFF8A80).copy(alpha = 0.45f),
+                        iconTint = Color.White,
+                        widthDp = 64,
+                        onClick = {
+                            lastInputWasVoice = false
+                            if (isBusy) {
+                                ZoyaAgentTeamManager.stopSpeakingOnly()
+                            } else {
+                                ZoyaAgentTeamManager.toggleSpeaker(context)
+                                Toast.makeText(
+                                    context,
+                                    if (!speakerEnabled) "Team audio ON" else "Team audio MUTED",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        testTag = "agent_dock_end"
+                    )
+                }
             }
         }
 
@@ -1182,11 +1133,127 @@ fun ZoyaAgentTeamScreen() {
                         .navigationBarsPadding(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "AI Team Actions",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = PearlWhite
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "AI Team Actions",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = PearlWhite
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xFF171E2E))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isMicActive) Color(0xFF34D399) else Color(0xFF22C55E))
+                            )
+                            Text(
+                                text = formattedTimer,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = PearlWhite
+                            )
+                            AnimatedSoundWaveBars(
+                                color = if (mediaVolumePercent == 0 || audioStatus.isError) Color(0xFFFBBF24) else Color(0xFF34D399),
+                                isAnimating = isMicActive || (audioStatus.isPlaying && previewAudioLevel > 0.03f),
+                                barCount = 4,
+                                maxHeightDp = 14,
+                                barWidthDp = 3,
+                                audioLevel = if (isMicActive) micRmsLevel else previewAudioLevel
+                            )
+                        }
+                    }
+
+                    // Moved from top bar: Live Apps & Studio Settings quick row inside Three-Dots menu
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (liveConnState.activePlatformCount > 0) EmeraldGlow.copy(alpha = 0.16f) else Color(0xFF171E2E),
+                            border = BorderStroke(
+                                1.dp,
+                                if (liveConnState.activePlatformCount > 0) EmeraldGlow.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.14f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    showOptionsSheet = false
+                                    showLiveAppsSheet = true
+                                }
+                                .testTag("live_apps_topbar_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Hub,
+                                    contentDescription = "Live Social & App Connectors",
+                                    tint = if (liveConnState.activePlatformCount > 0) EmeraldGlow else Color(0xFF38BDF8),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Live ${liveConnState.activePlatformCount}/6",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = PearlWhite,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF171E2E),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    showOptionsSheet = false
+                                    showSettingsSheet = true
+                                }
+                                .testTag("studio_settings_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Studio Settings",
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = PearlWhite,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
                     QuickPresetRow(
                         icon = Icons.Rounded.Groups,
                         label = "Aruhi (CEO): Call everyone to Meeting Room",
@@ -1208,17 +1275,8 @@ fun ZoyaAgentTeamScreen() {
                         }
                     )
                     QuickPresetRow(
-                        icon = Icons.Rounded.Hub,
-                        label = "Connect Live Apps (${liveConnState.activePlatformCount}/6 • WA, IG, FB, TikTok, YT, Gmail)",
-                        accent = Color(0xFF22C55E),
-                        onClick = {
-                            showOptionsSheet = false
-                            showLiveAppsSheet = true
-                        }
-                    )
-                    QuickPresetRow(
                         icon = Icons.Rounded.RocketLaunch,
-                        label = "Run 6-Agent Workflow ($dailyTargetCount posts: Scout → Aruhi → Mimi → Kora → Finn → Bablu)",
+                        label = "Run 10s Reels Workflow ($dailyTargetCount Reels: Scout → Aruhi → Mimi → Kora → Finn)",
                         accent = EmeraldGlow,
                         onClick = {
                             showOptionsSheet = false
@@ -1226,37 +1284,37 @@ fun ZoyaAgentTeamScreen() {
                         }
                     )
                     QuickPresetRow(
+                        icon = Icons.Rounded.EditNote,
+                        label = "Scout: Write 10s Sheru Bhai & Koraadi Script",
+                        accent = Color(0xFF2DD4BF),
+                        onClick = {
+                            showOptionsSheet = false
+                            dispatchCommand(
+                                "Sheru Bhai ও Koraadi স্টাইলে একটা দারুণ ১০ সেকেন্ডের ভাইরাল 3D কার্টুন রিলস স্ক্রিপ্ট লেখো (0-2.5s হুক, 2.5-7.5s কমেডি, 7.5-10s টুইস্ট)।",
+                                targetId = ZoyaAgentRoster.SCOUT.id
+                            )
+                        }
+                    )
+                    QuickPresetRow(
+                        icon = Icons.Rounded.MovieCreation,
+                        label = "Kora: Make 10s Voiced Reel from Script",
+                        accent = Color(0xFF10B981),
+                        onClick = {
+                            showOptionsSheet = false
+                            dispatchCommand(
+                                "এই লেখা স্ক্রিপ্টে ১০ সেকেন্ডের ভয়েসসহ রিলস ভিডিও তৈরি করো।",
+                                targetId = ZoyaAgentRoster.KORA.id
+                            )
+                        }
+                    )
+                    QuickPresetRow(
                         icon = Icons.Rounded.PresentToAll,
-                        label = "Finn: Share today's live post queue",
+                        label = "Finn: Share today's 10s Reels queue",
                         accent = Color(0xFF34D399),
                         onClick = {
                             showOptionsSheet = false
                             showBoardView = false
                             ZoyaAgentTeamManager.showTodayQueueShare()
-                        }
-                    )
-                    QuickPresetRow(
-                        icon = Icons.Rounded.EditNote,
-                        label = "Mimi: Design thumbnail & hand to Kora",
-                        accent = Color(0xFF2DD4BF),
-                        onClick = {
-                            showOptionsSheet = false
-                            dispatchCommand(
-                                "Design a bold viral thumbnail headline for our next Instagram, Facebook & YouTube video and share it with Kora.",
-                                targetId = ZoyaAgentRoster.MIMI.id
-                            )
-                        }
-                    )
-                    QuickPresetRow(
-                        icon = Icons.Rounded.Handshake,
-                        label = "Bablu: Draft a Brand Deal sponsor pitch",
-                        accent = Color(0xFFA78BFA),
-                        onClick = {
-                            showOptionsSheet = false
-                            dispatchCommand(
-                                "Draft a crisp, professional yet friendly brand collaboration outreach email for a tech/creator sponsor deal.",
-                                targetId = ZoyaAgentRoster.BABLU.id
-                            )
                         }
                     )
 
@@ -1517,6 +1575,7 @@ private fun MeetingDockCircleButton(
     icon: ImageVector,
     contentDescription: String,
     containerColor: Color,
+    borderColor: Color = Color.White.copy(alpha = 0.16f),
     iconTint: Color,
     widthDp: Int = 52,
     heightDp: Int = 50,
@@ -1526,6 +1585,7 @@ private fun MeetingDockCircleButton(
     Surface(
         shape = RoundedCornerShape(50),
         color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .width(widthDp.dp)

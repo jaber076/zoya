@@ -828,7 +828,7 @@ internal fun ZoyaLiveAppsSheet(
                     OutlinedTextField(
                         value = tiktokHandle,
                         onValueChange = { tiktokHandle = it },
-                        label = { Text("TikTok @handle (e.g. @zynextech)", color = SilverMuted) },
+                        label = { Text("TikTok @handle (e.g. @sherubhaireels)", color = SilverMuted) },
                         singleLine = true,
                         colors = liveFieldColors(),
                         shape = RoundedCornerShape(12.dp),

@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,6 +126,9 @@ internal fun ZoyaHudCommandCard(
     modelNotesByAgent: Map<String, String>,
     currentTasksByAgent: Map<String, String>,
     onAgentSelected: (String) -> Unit,
+    topContentInset: Dp = 26.dp,
+    bottomContentInset: Dp = 14.dp,
+    fullBleedEdges: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ceo = ZoyaAgentRoster.ARUHI
@@ -187,9 +191,10 @@ internal fun ZoyaHudCommandCard(
     }
     val micBoost = if (isMicActive) micRmsLevel.coerceIn(0f, 1f) * 0.25f else 0f
 
+    val hudShape = if (fullBleedEdges) RoundedCornerShape(0.dp) else RoundedCornerShape(22.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(hudShape)
             .background(
                 Brush.radialGradient(
                     colors = listOf(Color(0xFF072B3F), HudBgMid, HudBgDeep),
@@ -204,9 +209,9 @@ internal fun ZoyaHudCommandCard(
             val widthPx = with(density) { maxWidth.toPx() }
             val heightPx = with(density) { maxHeight.toPx() }
 
-            // Core geometry anchored cleanly to fill the full frameless HUD card
-            val contentTopPx = with(density) { 26.dp.toPx() }
-            val contentBottomPx = heightPx - with(density) { 14.dp.toPx() }
+            // Core geometry fills the HUD cleanly while respecting status bar & bottom glass overlay insets
+            val contentTopPx = with(density) { topContentInset.toPx() }
+            val contentBottomPx = heightPx - with(density) { bottomContentInset.toPx() }
             val usableH = (contentBottomPx - contentTopPx).coerceAtLeast(180f)
             val centerY = contentTopPx + usableH * 0.50f
 
@@ -233,7 +238,7 @@ internal fun ZoyaHudCommandCard(
             }
 
             // 5 staggered hexagonal cards on the right side
-            val cardHeightDp = (usableH / density.density / 5.75f).dp.coerceIn(54.dp, 78.dp)
+            val cardHeightDp = (usableH / density.density / 5.75f).dp.coerceIn(54.dp, 82.dp)
             val cardHeightPx = with(density) { cardHeightDp.toPx() }
             val cardRightEdgePx = widthPx - with(density) { 10.dp.toPx() }
             val rowSpacingPx = (usableH - cardHeightPx * 5f) / 4f
@@ -248,7 +253,7 @@ internal fun ZoyaHudCommandCard(
                 )
             }
             val cardMinLeftPx = (globeCenter.x + arcRadius + nodeRadiusPx + with(density) { 18.dp.toPx() })
-            val cardRects = remember(widthPx, heightPx, cardHeightPx, cardMinLeftPx) {
+            val cardRects = remember(widthPx, heightPx, contentTopPx, contentBottomPx, cardHeightPx, cardMinLeftPx) {
                 specialists.indices.map { i ->
                     val right = cardRightEdgePx - staggerOffsetsPx[i] * 0.4f
                     val baseLeft = (cardMinLeftPx + (staggerOffsetsPx[2] - staggerOffsetsPx[i]) * 0.25f)

@@ -205,12 +205,12 @@ internal fun ZoyaAgentSettingsSheet(
                     }
                     Column {
                         Text(
-                            text = "Zynex Studio Control",
+                            text = "Sheru Reels Studio",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = PearlWhite
                         )
                         Text(
-                            text = "Media Gallery • Channels • AI Models • Automation",
+                            text = "10s AI Reels • Voiceover • Channels • Models",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = SilverMuted
                         )
@@ -501,9 +501,9 @@ internal fun ZoyaAgentSettingsSheet(
                         ) {
                             Text(
                                 text = when (mediaFilter) {
-                                    "VIDEO" -> "No video renders yet. Ask Kora to generate a reel/video or tap Run Now."
-                                    "BANNER" -> "No banners/thumbnails yet. Ask Mimi to design a banner or tap Run Now."
-                                    else -> "Your generated videos and banners will appear here with the exact agent who created or edited each."
+                                    "VIDEO" -> "No 10s video renders yet. Ask Kora to turn a script into a voiced Reel or tap Run Now."
+                                    "BANNER" -> "No 3D covers/thumbnails yet. Ask Mimi to design Sheru Bhai cover art or tap Run Now."
+                                    else -> "Your generated 10s voiced Reels and 3D covers will appear here with creator & voice details."
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
                                 color = SilverMuted
@@ -636,7 +636,7 @@ internal fun ZoyaAgentSettingsSheet(
                     OutlinedTextField(
                         value = nicheInput,
                         onValueChange = { nicheInput = it },
-                        label = { Text("Content Niche / Brand Focus", color = SilverMuted) },
+                        label = { Text("Reels Style / Niche (Sheru Bhai, Koraadi)", color = SilverMuted) },
                         singleLine = true,
                         colors = agentFieldColors(),
                         shape = RoundedCornerShape(14.dp),

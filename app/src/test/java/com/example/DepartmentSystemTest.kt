@@ -106,4 +106,12 @@ class DepartmentSystemTest {
         assertEquals("Agnes Video 2.5 Flash", ZoyaAgentRoster.KORA.primaryModelLabel)
         assertEquals("Video", ZoyaAgentRoster.KORA.capabilityTag)
     }
+
+    @Test
+    fun `reels studio routes sheru bhai scripts to scout and 10s video production to kora`() {
+        assertTrue(ZoyaAgentTeamManager.DEFAULT_REELS_NICHE.contains("Sheru Bhai", ignoreCase = true))
+        assertTrue(ZoyaAgentTeamManager.DEFAULT_REELS_NICHE.contains("Koraadi", ignoreCase = true))
+        assertEquals("scout", ZoyaAgentTeamManager.detectSpecialistForTopic("sheru bhai koraadi 10s script লেখো")?.id)
+        assertEquals("kora", ZoyaAgentTeamManager.detectSpecialistForTopic("এই স্ক্রিপ্টে ১০ সেকেন্ডের রিলস ভিডিও বানাও")?.id)
+    }
 }
