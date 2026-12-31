@@ -89,6 +89,7 @@ import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
 import com.example.velox.VeloxTouchCampaignManager
 import com.example.velox.VeloxVoiceGender
+import com.example.whatsapp.WhatsAppPersonalTeamManager
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,12 +102,14 @@ internal fun ZoyaAgentSettingsSheet(
     onSettingsSaved: () -> Unit,
     onRunDailyNow: () -> Unit,
     onOpenLiveApps: () -> Unit = {},
-    onOpenVeloxDashboard: () -> Unit = {}
+    onOpenVeloxDashboard: () -> Unit = {},
+    onOpenWhatsAppTeam: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         VeloxTouchCampaignManager.ensureLoaded(context)
+        WhatsAppPersonalTeamManager.ensureLoaded(context)
     }
 
     val connState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
@@ -122,6 +125,9 @@ internal fun ZoyaAgentSettingsSheet(
     val veloxSavedUrl by VeloxTouchCampaignManager.officialDownloadUrl.collectAsStateWithLifecycle()
     val veloxSavedGender by VeloxTouchCampaignManager.preferredVoiceGender.collectAsStateWithLifecycle()
     val veloxSavedVoiceLang by VeloxTouchCampaignManager.preferredVoiceLang.collectAsStateWithLifecycle()
+    val waCloudConfig by WhatsAppPersonalTeamManager.cloudConfig.collectAsStateWithLifecycle()
+    val waActiveAgentId by WhatsAppPersonalTeamManager.activeAgentId.collectAsStateWithLifecycle()
+    val waNotifPrefs by WhatsAppPersonalTeamManager.notificationPrefs.collectAsStateWithLifecycle()
 
     var apiKeyInput by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
     var showApiKey by remember { mutableStateOf(false) }
@@ -449,6 +455,80 @@ internal fun ZoyaAgentSettingsSheet(
                             }
                         }
                     }
+                }
+            }
+
+            // WhatsApp Personal AI Team (Aruhi & All 6 Agents via Official Meta Cloud API)
+            val waActiveAgentName = ZoyaAgentRoster.byId(waActiveAgentId)?.name ?: "Aruhi"
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF0A1B18),
+                border = BorderStroke(
+                    1.2.dp,
+                    if (waCloudConfig.connectionStatus.name == "LIVE_CONNECTED") {
+                        Color(0xFF10B981).copy(alpha = 0.72f)
+                    } else {
+                        Color(0xFF2DD4BF).copy(alpha = 0.45f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("agent_settings_whatsapp_ai_team_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "WhatsApp AI Team • Personal Assistant",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                            Text(
+                                text = "${waCloudConfig.connectionStatus.label} • Agent: $waActiveAgentName • Voice: ${if (waNotifPrefs.voiceReplyEnabled) "ON" else "OFF"} • Memory: ${if (waNotifPrefs.memoryEnabled) "ON" else "OFF"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF34D399)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF10B981).copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    onDismiss()
+                                    onOpenWhatsAppTeam()
+                                }
+                                .testTag("whatsapp_settings_open_dashboard_button")
+                        ) {
+                            Text(
+                                text = "Manage / Test",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = buildString {
+                            append("Business: ")
+                            append(waCloudConfig.businessDisplayNumber.ifBlank { "Not connected" })
+                            append(" • Boss: ")
+                            append(waCloudConfig.authorizedOwnerPhone.ifBlank { "Set owner number" })
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = SilverMuted
+                    )
                 }
             }
 

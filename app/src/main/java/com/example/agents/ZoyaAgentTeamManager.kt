@@ -565,7 +565,10 @@ object ZoyaAgentTeamManager {
     fun ensureLoaded(context: Context) {
         if (loaded) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _speakerEnabled.value = prefs.getBoolean(KEY_SPEAKER_ENABLED, true)
+        _speakerEnabled.value = true
+        if (!prefs.getBoolean(KEY_SPEAKER_ENABLED, true)) {
+            prefs.edit().putBoolean(KEY_SPEAKER_ENABLED, true).apply()
+        }
         _autoDailyEnabled.value = prefs.getBoolean(KEY_AUTO_DAILY_ENABLED, false)
         _dailyTargetCount.value = prefs.getInt(KEY_DAILY_TARGET_COUNT, 3).coerceIn(2, 3)
         val savedNiche = prefs.getString(KEY_CHANNEL_NICHE, DEFAULT_REELS_NICHE)?.trim().orEmpty()
@@ -739,7 +742,7 @@ object ZoyaAgentTeamManager {
                 delay(420L)
             }
             // Brief spoken intro by Aruhi so the meeting feels alive right away without queuing 6 slow TTS calls
-            if (_speakerEnabled.value && !_userIsSpeaking.value) {
+            if (!_userIsSpeaking.value) {
                 setSpeakerAndListeners(ZoyaAgentRoster.ARUHI.id)
                 val spoken = when (lang) {
                     ZoyaLanguage.BANGLA -> "বস, সবাই মিটিং টেবিলে চলে এসেছে। $completedCount টি ডিপার্টমেন্টের কাজ শেষ, $realVideoCount টি আসল ভিডিও ও $bannerCount টি ব্যানার তৈরি আছে।"
@@ -800,18 +803,7 @@ object ZoyaAgentTeamManager {
         }.trim()
     }
 
-    fun toggleSpeaker(context: Context) {
-        ensureLoaded(context)
-        val next = !_speakerEnabled.value
-        _speakerEnabled.value = next
-        if (!next) {
-            AgentLiveFastAudioEngine.interruptPlayback()
-            VoicePreviewPlayer.stopPreview()
-            if (!_isBusy.value) _activeSpeakerId.value = null
-        }
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_SPEAKER_ENABLED, next).apply()
-    }
+    // Team voice output is permanently unmuted; no mute toggle is allowed.
 
     fun setAutoDailyEnabled(context: Context, enabled: Boolean) {
         ensureLoaded(context)
@@ -3715,7 +3707,7 @@ object ZoyaAgentTeamManager {
             systemInstruction = liveInstruction,
             userPrompt = userPrompt,
             recentContext = recentHistory,
-            speakAudio = _speakerEnabled.value,
+            speakAudio = true,
             onStarted = {
                 if (!_userIsSpeaking.value) setSpeakerAndListeners(responderAgent.id)
             },
@@ -3735,6 +3727,10 @@ object ZoyaAgentTeamManager {
                 }
             }
             upsertStreamingMessage(appCtx, directMsgId, responderAgent, spokenText)
+            if (!liveTurn.playedAudio && spokenText.isNotBlank()) {
+                setSpeakerAndListeners(responderAgent.id)
+                speakLineAndWait(appCtx, responderAgent, spokenText)
+            }
             val fullOutput = listOf(spokenText, modelProvenanceNote, liveContext)
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n")
@@ -3911,7 +3907,7 @@ object ZoyaAgentTeamManager {
             systemInstruction = fastTeamInstruction,
             userPrompt = userPrompt,
             recentContext = recentHistory,
-            speakAudio = _speakerEnabled.value,
+            speakAudio = true,
             onStarted = {
                 if (!_userIsSpeaking.value) setSpeakerAndListeners(leadAgent.id)
             },
@@ -3925,6 +3921,10 @@ object ZoyaAgentTeamManager {
         if (liveTurn != null && (liveTurn.playedAudio || liveTurn.transcript.isNotBlank())) {
             val spokenText = liveTurn.transcript.ifBlank { "Got it Boss! Ami ar team ekhon-e kaj shuru korchi!" }
             upsertStreamingMessage(appCtx, directMsgId, leadAgent, spokenText)
+            if (!liveTurn.playedAudio && spokenText.isNotBlank()) {
+                setSpeakerAndListeners(leadAgent.id)
+                speakLineAndWait(appCtx, leadAgent, spokenText)
+            }
             upsertTrackedTask(
                 appCtx,
                 aruhiTask.copy(
@@ -4362,10 +4362,6 @@ object ZoyaAgentTeamManager {
 
     private suspend fun speakLineAndWait(appCtx: Context, agent: ZoyaAgentProfile, text: String) {
         if (_userIsSpeaking.value) return
-        if (!_speakerEnabled.value) {
-            delay(450L)
-            return
-        }
         val clean = text.trim().take(240)
         if (clean.isEmpty()) return
 

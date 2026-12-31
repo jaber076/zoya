@@ -568,6 +568,13 @@ object VeloxTouchCampaignManager {
                     summary = "Velox Touch $today: $readyCnt/10 Ready, $pubCnt Published, $awaitCnt Awaiting Approval",
                     status = if (failCnt > 0) "FAILED" else "COMPLETED"
                 )
+                com.example.whatsapp.WhatsAppPersonalTeamManager.emitTaskLifecycleNotification(
+                    context = appCtx,
+                    agent = ZoyaAgentRoster.ARUHI,
+                    stage = if (failCnt > 0 && readyCnt == 0) "FAILED" else "COMPLETED",
+                    messageText = "Boss, Velox Touch আজকের রিপোর্ট: $readyCnt/10 ভিডিও প্রস্তুত, $pubCnt পাবলিশড, $awaitCnt আপনার অনুমোদনের অপেক্ষায়" +
+                        if (failCnt > 0) ", $failCnt টিতে সমস্যা হয়েছে।" else "।"
+                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -920,10 +927,17 @@ object VeloxTouchCampaignManager {
         )
 
         if (!qc.coreProductionPassed) {
+            val failNote = "QC Failed: ${qc.issues.joinToString(" | ")}"
+            com.example.whatsapp.WhatsAppPersonalTeamManager.emitTaskLifecycleNotification(
+                context = appCtx,
+                agent = ZoyaAgentRoster.KORA,
+                stage = "FAILED",
+                messageText = "Boss, ${category.title} ভিডিওটি QC ব্যর্থ হয়েছে। কারণ: ${qc.issues.firstOrNull() ?: "Unknown error"}"
+            )
             return candidate.copy(
                 qc = qc,
                 status = VeloxVideoStatus.QC_FAILED,
-                statusNote = "QC Failed: ${qc.issues.joinToString(" | ")}"
+                statusNote = failNote
             )
         }
 

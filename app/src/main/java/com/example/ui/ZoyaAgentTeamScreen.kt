@@ -52,7 +52,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -123,6 +122,7 @@ import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
 import com.example.velox.VeloxTouchCampaignManager
+import com.example.whatsapp.WhatsAppPersonalTeamManager
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -166,7 +166,6 @@ fun ZoyaAgentTeamScreen() {
     val dailyTargetCount by ZoyaAgentTeamManager.dailyTargetCount.collectAsStateWithLifecycle()
     val isBusy by ZoyaAgentTeamManager.isBusy.collectAsStateWithLifecycle()
     val isRunningPipeline by ZoyaAgentTeamManager.isRunningPipeline.collectAsStateWithLifecycle()
-    val speakerEnabled by ZoyaAgentTeamManager.speakerEnabled.collectAsStateWithLifecycle()
     val sharedPanel by ZoyaAgentTeamManager.sharedPanel.collectAsStateWithLifecycle()
     val babluConnected by ZoyaAgentTeamManager.babluConnected.collectAsStateWithLifecycle()
     val lastReplyCompletedMs by ZoyaAgentTeamManager.lastReplyCompletedMs.collectAsStateWithLifecycle()
@@ -180,6 +179,7 @@ fun ZoyaAgentTeamScreen() {
 
     var showBoardView by remember { mutableStateOf(false) }
     var showVeloxDashboard by remember { mutableStateOf(false) }
+    var showWhatsAppTeamDashboard by remember { mutableStateOf(false) }
     var boardInitialTab by remember { mutableIntStateOf(0) }
     var selectedAgentId by remember { mutableStateOf<String?>(null) }
     var boardFilterAgentId by remember { mutableStateOf<String?>(null) }
@@ -221,6 +221,7 @@ fun ZoyaAgentTeamScreen() {
     LaunchedEffect(Unit) {
         ZoyaAgentTeamManager.ensureLoaded(context)
         VeloxTouchCampaignManager.ensureLoaded(context)
+        WhatsAppPersonalTeamManager.ensureLoaded(context)
         kotlinx.coroutines.delay(900L)
         ZoyaAgentTeamManager.checkAndRunDailyPipelineIfDue(context)
         VeloxTouchCampaignManager.checkAndAutoRunIfEligible(context)
@@ -296,11 +297,12 @@ fun ZoyaAgentTeamScreen() {
         }
     }
 
-    BackHandler(enabled = showVeloxDashboard || showBoardView || showComposer || isMicActive || sharedPanel != null) {
+    BackHandler(enabled = showWhatsAppTeamDashboard || showVeloxDashboard || showBoardView || showComposer || isMicActive || sharedPanel != null) {
         when {
             isMicActive -> finalizeAndDispatchVoice(discardOnly = true)
             showComposer -> showComposer = false
             sharedPanel != null -> ZoyaAgentTeamManager.dismissSharedPanel()
+            showWhatsAppTeamDashboard -> showWhatsAppTeamDashboard = false
             showVeloxDashboard -> showVeloxDashboard = false
             showBoardView -> showBoardView = false
         }
@@ -1099,23 +1101,14 @@ fun ZoyaAgentTeamScreen() {
                     )
                     MeetingDockCircleButton(
                         icon = Icons.Rounded.CallEnd,
-                        contentDescription = if (isBusy) "Stop team speech" else "Mute or unmute speaker",
+                        contentDescription = "Stop current speech",
                         containerColor = Color(0xDCE53935),
                         borderColor = Color(0xFFFF8A80).copy(alpha = 0.45f),
                         iconTint = Color.White,
                         widthDp = 64,
                         onClick = {
                             lastInputWasVoice = false
-                            if (isBusy) {
-                                ZoyaAgentTeamManager.stopSpeakingOnly()
-                            } else {
-                                ZoyaAgentTeamManager.toggleSpeaker(context)
-                                Toast.makeText(
-                                    context,
-                                    if (!speakerEnabled) "Team audio ON" else "Team audio MUTED",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            ZoyaAgentTeamManager.stopSpeakingOnly()
                         },
                         testTag = "agent_dock_end"
                     )
@@ -1295,6 +1288,52 @@ fun ZoyaAgentTeamScreen() {
                                     text = "10 daily 1080×1920 gaming videos • QC • TikTok/FB/IG/YT",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFC084FC)
+                                )
+                            }
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                        }
+                    }
+
+                    // 1-Tap Launch Card for WhatsApp Personal AI Team System
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF0A1B18),
+                        border = BorderStroke(1.2.dp, Color(0xFF10B981).copy(alpha = 0.72f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                showOptionsSheet = false
+                                showWhatsAppTeamDashboard = true
+                            }
+                            .testTag("open_whatsapp_ai_team_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Hub,
+                                contentDescription = "Open WhatsApp Personal AI Team",
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "WHATSAPP PERSONAL AI TEAM",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color(0xFF34D399)
+                                )
+                                Text(
+                                    text = "Aruhi & 6 Agents • Voice & Text • Slash Commands • Memory",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFA7F3D0)
                                 )
                             }
                             Text(
@@ -1567,15 +1606,6 @@ fun ZoyaAgentTeamScreen() {
                     }
 
                     QuickPresetRow(
-                        icon = if (speakerEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                        label = if (speakerEnabled) "Speaker audio: ON (tap to mute)" else "Speaker audio: MUTED (tap to unmute)",
-                        accent = Color(0xFF38BDF8),
-                        onClick = {
-                            ZoyaAgentTeamManager.toggleSpeaker(context)
-                            showOptionsSheet = false
-                        }
-                    )
-                    QuickPresetRow(
                         icon = Icons.Rounded.DeleteSweep,
                         label = "Clear meeting messages",
                         accent = Color(0xFF94A3B8),
@@ -1609,13 +1639,20 @@ fun ZoyaAgentTeamScreen() {
             )
         }
 
+        if (showWhatsAppTeamDashboard) {
+            WhatsAppAiTeamDashboard(
+                onBack = { showWhatsAppTeamDashboard = false }
+            )
+        }
+
         if (showSettingsSheet) {
             ZoyaAgentSettingsSheet(
                 onDismiss = { showSettingsSheet = false },
                 onSettingsSaved = { settingsRefreshTick++ },
                 onRunDailyNow = { triggerDailyBatch() },
                 onOpenLiveApps = { showLiveAppsSheet = true },
-                onOpenVeloxDashboard = { showVeloxDashboard = true }
+                onOpenVeloxDashboard = { showVeloxDashboard = true },
+                onOpenWhatsAppTeam = { showWhatsAppTeamDashboard = true }
             )
         }
 
