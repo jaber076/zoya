@@ -56,6 +56,7 @@ object WhatsAppPersonalTeamManager {
     private const val KEY_ACTIVE_AGENT_ID = "wa_active_agent_id"
     private const val KEY_PROCESSED_IDS_JSON = "wa_processed_msg_ids_json"
     private const val KEY_VERIFICATION_JSON = "wa_verification_report_json"
+    private const val KEY_WASENDER_CONFIG_JSON = "wa_wasender_config_json"
 
     private const val VOICE_REPLY_FOLDER = "whatsapp_voice_replies"
     private const val MAX_MESSAGES = 120
@@ -74,6 +75,9 @@ object WhatsAppPersonalTeamManager {
 
     private val _cloudConfig = MutableStateFlow(WhatsAppCloudConfig())
     val cloudConfig: StateFlow<WhatsAppCloudConfig> = _cloudConfig.asStateFlow()
+
+    private val _wasenderConfig = MutableStateFlow(WasenderApiConfig())
+    val wasenderConfig: StateFlow<WasenderApiConfig> = _wasenderConfig.asStateFlow()
 
     private val _activeAgentId = MutableStateFlow(ZoyaAgentRoster.ARUHI.id)
     val activeAgentId: StateFlow<String> = _activeAgentId.asStateFlow()
@@ -117,6 +121,14 @@ object WhatsAppPersonalTeamManager {
                 hasAccessToken = WhatsAppSecureVault.readAccessToken(appCtx).isNotBlank(),
                 hasAppSecret = WhatsAppSecureVault.readAppSecret(appCtx).isNotBlank(),
                 hasVerifyToken = WhatsAppSecureVault.readVerifyToken(appCtx).isNotBlank()
+            )
+
+            val loadedWasender = prefs.getString(KEY_WASENDER_CONFIG_JSON, null)?.let { raw ->
+                runCatching { json.decodeFromString<WasenderApiConfig>(raw) }.getOrNull()
+            } ?: WasenderApiConfig()
+            _wasenderConfig.value = loadedWasender.copy(
+                hasApiKey = WhatsAppSecureVault.readWasenderApiKey(appCtx).isNotBlank(),
+                hasWebhookSecret = WhatsAppSecureVault.readWasenderWebhookSecret(appCtx).isNotBlank()
             )
 
             _activeAgentId.value = prefs.getString(KEY_ACTIVE_AGENT_ID, ZoyaAgentRoster.ARUHI.id)
@@ -566,6 +578,268 @@ object WhatsAppPersonalTeamManager {
     }
 
     /**
+     * Saves WasenderAPI configuration separately from Meta Cloud API.
+     * Session API Key and Webhook Secret are stored exclusively inside encrypted Android Keystore vault.
+     */
+    fun saveWasenderConfiguration(
+        context: Context,
+        sessionApiKeyInput: String?,
+        webhookUrl: String,
+        webhookSecretInput: String? = null
+    ): Result<WasenderApiConfig> {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        val cleanWebhook = webhookUrl.trim()
+        if (cleanWebhook.isNotEmpty() && !WhatsAppCloudApiClient.isSafePublicHttpsUrl(cleanWebhook)) {
+            return Result.failure(
+                IllegalArgumentException("WasenderAPI Webhook URL must be a valid public https:// URL (local/private hosts blocked).")
+            )
+        }
+        if (sessionApiKeyInput != null && sessionApiKeyInput.isNotBlank()) {
+            WhatsAppSecureVault.saveWasenderApiKey(appCtx, sessionApiKeyInput)
+        }
+        if (webhookSecretInput != null && webhookSecretInput.isNotBlank()) {
+            WhatsAppSecureVault.saveWasenderWebhookSecret(appCtx, webhookSecretInput)
+        }
+        val hasKey = WhatsAppSecureVault.readWasenderApiKey(appCtx).isNotBlank()
+        val hasSecret = WhatsAppSecureVault.readWasenderWebhookSecret(appCtx).isNotBlank()
+        val updated = _wasenderConfig.value.copy(
+            hasApiKey = hasKey,
+            webhookUrl = cleanWebhook,
+            hasWebhookSecret = hasSecret,
+            connectionStatus = if (!hasKey) WasenderConnectionStatus.DISCONNECTED else _wasenderConfig.value.connectionStatus,
+            lastError = ""
+        )
+        persistWasenderConfig(appCtx, updated)
+        return Result.success(updated)
+    }
+
+    /**
+     * Tests WasenderAPI connectivity using GET https://www.wasenderapi.com/api/status
+     * with the backend-encrypted Session API Key and updates WhatsApp Connection Status honestly.
+     */
+    suspend fun testWasenderConnection(context: Context): Result<WasenderStatusResult> {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        val apiKey = WhatsAppSecureVault.readWasenderApiKey(appCtx)
+        val cur = _wasenderConfig.value
+        if (apiKey.isBlank()) {
+            val err = "Enter WasenderAPI Session API Key first."
+            persistWasenderConfig(
+                appCtx,
+                cur.copy(
+                    hasApiKey = false,
+                    connectionStatus = WasenderConnectionStatus.ERROR,
+                    rawStatusLabel = "missing_key",
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    lastError = err
+                )
+            )
+            return Result.failure(IllegalArgumentException(err))
+        }
+
+        val res = WasenderApiClient.checkSessionStatus(appCtx, apiKey)
+        return if (res.isSuccess) {
+            val info = res.getOrThrow()
+            persistWasenderConfig(
+                appCtx,
+                cur.copy(
+                    hasApiKey = true,
+                    connectionStatus = info.status,
+                    rawStatusLabel = info.rawStatus,
+                    sessionPhone = info.sessionPhone.ifBlank { cur.sessionPhone },
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    lastError = if (info.connected) "" else info.detail
+                )
+            )
+            recordActivity(
+                appCtx,
+                ZoyaAgentRoster.ARUHI.id,
+                ZoyaAgentRoster.ARUHI.name,
+                action = "WasenderAPI Connection Test",
+                status = if (info.connected) "COMPLETED" else "INFO",
+                detail = info.detail
+            )
+            res
+        } else {
+            val err = res.exceptionOrNull()?.localizedMessage ?: "WasenderAPI connection test failed"
+            persistWasenderConfig(
+                appCtx,
+                cur.copy(
+                    hasApiKey = true,
+                    connectionStatus = WasenderConnectionStatus.ERROR,
+                    rawStatusLabel = "error",
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    lastError = err
+                )
+            )
+            res
+        }
+    }
+
+    fun disconnectWasender(context: Context) {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        WhatsAppSecureVault.clearWasenderSecrets(appCtx)
+        persistWasenderConfig(appCtx, WasenderApiConfig(connectionStatus = WasenderConnectionStatus.DISCONNECTED))
+        recordActivity(
+            appCtx,
+            ZoyaAgentRoster.ARUHI.id,
+            ZoyaAgentRoster.ARUHI.name,
+            action = "WasenderAPI Disconnected",
+            status = "SECURITY",
+            detail = "Encrypted WasenderAPI Session API Key wiped from backend vault"
+        )
+    }
+
+    /**
+     * Processes an inbound WasenderAPI webhook payload (session.status or messages.upsert).
+     * Verifies X-Webhook-Signature when configured, enforces owner allowlist, deduplicates message IDs,
+     * and routes Boss's commands directly to Aruhi Main Assistant & delegated specialists.
+     */
+    suspend fun processIncomingWasenderWebhook(
+        context: Context,
+        rawBodyBytes: ByteArray,
+        signatureHeader: String? = null,
+        sendLiveReply: Boolean = true
+    ): Result<List<WhatsAppChatMessage>> {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        val expectedSecret = WhatsAppSecureVault.readWasenderWebhookSecret(appCtx)
+        if (expectedSecret.isNotBlank() &&
+            !WhatsAppSecureVault.verifyWasenderSignature(signatureHeader, expectedSecret)
+        ) {
+            WhatsAppSecureVault.recordAudit(
+                appCtx,
+                "WASENDER_WEBHOOK",
+                "BLOCK",
+                "Rejected WasenderAPI webhook: invalid X-Webhook-Signature"
+            )
+            return Result.failure(SecurityException("Invalid WasenderAPI X-Webhook-Signature."))
+        }
+
+        val root = runCatching {
+            json.parseToJsonElement(String(rawBodyBytes, Charsets.UTF_8)).jsonObject
+        }.getOrElse {
+            return Result.failure(IllegalArgumentException("Malformed WasenderAPI webhook JSON."))
+        }
+
+        val event = root["event"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val dataObj = runCatching { root["data"]?.jsonObject }.getOrNull()
+
+        if (event == "session.status") {
+            val rawStatus = dataObj?.get("status")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val mapped = WasenderApiClient.mapRawStatus(rawStatus)
+            persistWasenderConfig(
+                appCtx,
+                _wasenderConfig.value.copy(
+                    connectionStatus = mapped,
+                    rawStatusLabel = rawStatus,
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    lastError = if (mapped == WasenderConnectionStatus.CONNECTED) "" else "Session status: $rawStatus"
+                )
+            )
+            return Result.success(emptyList())
+        }
+
+        // Collect message objects from WasenderAPI payload formats
+        val candidates = buildList {
+            dataObj?.get("messages")?.let { el ->
+                runCatching { el.jsonArray.map { it.jsonObject } }.getOrNull()?.let { addAll(it) }
+                    ?: runCatching { el.jsonObject }.getOrNull()?.let { add(it) }
+            }
+            if (isEmpty() && dataObj != null && (dataObj["key"] != null || dataObj["body"] != null || dataObj["text"] != null)) {
+                add(dataObj)
+            }
+        }
+
+        val replies = mutableListOf<WhatsAppChatMessage>()
+        val ownerPhone = _cloudConfig.value.authorizedOwnerPhone
+        for (mObj in candidates) {
+            val keyObj = runCatching { mObj["key"]?.jsonObject }.getOrNull()
+            val fromMe = keyObj?.get("fromMe")?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() == true
+            if (fromMe) continue
+
+            val msgId = (
+                keyObj?.get("id")?.jsonPrimitive?.contentOrNull
+                    ?: mObj["id"]?.jsonPrimitive?.contentOrNull
+                    ?: ""
+                ).trim()
+            if (msgId.isNotEmpty() && !tryRegisterInboundMessageId(appCtx, "ws_$msgId")) {
+                continue
+            }
+
+            val rawJid = (
+                keyObj?.get("remoteJid")?.jsonPrimitive?.contentOrNull
+                    ?: mObj["from"]?.jsonPrimitive?.contentOrNull
+                    ?: mObj["sender"]?.jsonPrimitive?.contentOrNull
+                    ?: ""
+                ).trim()
+            val senderPhone = rawJid.substringBefore('@')
+
+            if (!WhatsAppSecureVault.isAuthorizedOwner(senderPhone, ownerPhone)) {
+                WhatsAppSecureVault.recordAudit(
+                    appCtx,
+                    "WASENDER_AUTH",
+                    "BLOCK",
+                    "Blocked unauthorized WasenderAPI sender (****${senderPhone.takeLast(4)})"
+                )
+                continue
+            }
+
+            val msgContent = runCatching { mObj["message"]?.jsonObject }.getOrNull()
+            val bodyText = (
+                mObj["text"]?.jsonPrimitive?.contentOrNull
+                    ?: mObj["body"]?.jsonPrimitive?.contentOrNull
+                    ?: msgContent?.get("conversation")?.jsonPrimitive?.contentOrNull
+                    ?: msgContent?.get("extendedTextMessage")?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                    ?: ""
+                ).trim()
+
+            if (bodyText.isNotEmpty()) {
+                val res = handleIncomingUserMessage(
+                    context = appCtx,
+                    rawText = bodyText,
+                    senderPhone = senderPhone,
+                    waMessageId = msgId.ifBlank { "ws_${UUID.randomUUID().toString().take(8)}" },
+                    sendViaCloudApi = sendLiveReply,
+                    isVoiceTurn = false
+                )
+                res.getOrNull()?.let { replies.add(it) }
+            }
+        }
+        return Result.success(replies)
+    }
+
+    /**
+     * Polls the configured WasenderAPI Webhook URL for newly arrived inbound WhatsApp messages.
+     */
+    suspend fun syncFromWasenderWebhook(context: Context): Result<Int> {
+        ensureLoaded(context)
+        val appCtx = context.applicationContext
+        val webhookUrl = _wasenderConfig.value.webhookUrl
+        if (webhookUrl.isBlank()) {
+            return Result.failure(IllegalStateException("WasenderAPI Webhook URL is not configured."))
+        }
+        val secret = WhatsAppSecureVault.readWasenderWebhookSecret(appCtx)
+        val pollRes = WasenderApiClient.pollWebhookEvents(webhookUrl, secret)
+        if (pollRes.isFailure) {
+            return Result.failure(pollRes.exceptionOrNull() ?: IllegalStateException("WasenderAPI webhook poll failed"))
+        }
+        var processed = 0
+        for (rawEvent in pollRes.getOrThrow()) {
+            val res = processIncomingWasenderWebhook(
+                context = appCtx,
+                rawBodyBytes = rawEvent.toByteArray(Charsets.UTF_8),
+                signatureHeader = secret.takeIf { it.isNotBlank() },
+                sendLiveReply = true
+            )
+            processed += res.getOrNull()?.size ?: 0
+        }
+        return Result.success(processed)
+    }
+
+    /**
      * Main entry point for incoming WhatsApp text (real Cloud API webhook OR Dashboard Sandbox test).
      */
     suspend fun handleIncomingUserMessage(
@@ -746,8 +1020,11 @@ object WhatsAppPersonalTeamManager {
         }
 
         val cfg = _cloudConfig.value
+        val wasenderCfg = _wasenderConfig.value
         val token = WhatsAppSecureVault.readAccessToken(appCtx)
+        val wasenderKey = WhatsAppSecureVault.readWasenderApiKey(appCtx)
         var delivery = "IN_APP_LOGGED"
+
         if (sendViaCloudApi && cfg.hasCoreCredentials && cfg.isWithinCustomerServiceWindow) {
             val sendRes = WhatsAppCloudApiClient.sendTextMessage(
                 context = appCtx,
@@ -757,7 +1034,19 @@ object WhatsAppPersonalTeamManager {
                 text = messageText,
                 enforceCustomerWindow = true
             )
-            delivery = if (sendRes.isSuccess) "WHATSAPP_SENT" else "FAILED: ${sendRes.exceptionOrNull()?.message}"
+            delivery = if (sendRes.isSuccess) "META_WHATSAPP_SENT" else "META_FAILED: ${sendRes.exceptionOrNull()?.message}"
+        }
+
+        if (sendViaCloudApi && wasenderCfg.isConnected && wasenderKey.isNotBlank() && cfg.authorizedOwnerPhone.isNotBlank()) {
+            val wsRes = WasenderApiClient.sendTextMessage(
+                context = appCtx,
+                sessionApiKey = wasenderKey,
+                authorizedOwnerPhone = cfg.authorizedOwnerPhone,
+                recipientPhone = cfg.authorizedOwnerPhone,
+                text = messageText
+            )
+            val wsTag = if (wsRes.isSuccess) "WASENDER_SENT" else "WASENDER_FAILED: ${wsRes.exceptionOrNull()?.message}"
+            delivery = if (delivery == "IN_APP_LOGGED") wsTag else "$delivery • $wsTag"
         }
 
         appendChatMessage(
@@ -765,7 +1054,7 @@ object WhatsAppPersonalTeamManager {
             WhatsAppChatMessage(
                 id = "notif_${UUID.randomUUID().toString().take(8)}",
                 direction = WhatsAppMessageDirection.SYSTEM_NOTIFICATION,
-                senderPhone = cfg.businessDisplayNumber,
+                senderPhone = cfg.businessDisplayNumber.ifBlank { wasenderCfg.sessionPhone },
                 activeAgentId = agent.id,
                 activeAgentName = agent.name,
                 messageType = WhatsAppMessageType.TEXT,
@@ -1101,6 +1390,51 @@ object WhatsAppPersonalTeamManager {
             }
         }
 
+        // 4) Aruhi Main Assistant automatic task delegation to Scout (Research), Finn (Marketing), or Bablu (Business)
+        val delegatedSpecialist = when {
+            agent.id != ZoyaAgentRoster.ARUHI.id -> null
+            lower.contains("trend") || lower.contains("ট্রেন্ড") || lower.contains("research") ||
+                lower.contains("রিসার্চ") || lower.contains("script") || lower.contains("স্ক্রিপ্ট") -> ZoyaAgentRoster.SCOUT
+            lower.contains("post") || lower.contains("পোস্ট") || lower.contains("facebook") ||
+                lower.contains("ফেসবুক") || lower.contains("instagram") || lower.contains("tiktok") ||
+                lower.contains("youtube") || lower.contains("পাবলিশ") -> ZoyaAgentRoster.FINN
+            lower.contains("report") || lower.contains("রিপোর্ট") || lower.contains("sponsor") ||
+                lower.contains("বিজনেস") || lower.contains("business") || lower.contains("performance") ||
+                lower.contains("পারফরম্যান্স") -> ZoyaAgentRoster.BABLU
+            else -> null
+        }
+
+        if (delegatedSpecialist != null) {
+            emitTaskLifecycleNotification(
+                appCtx,
+                ZoyaAgentRoster.ARUHI,
+                "STARTED",
+                "Boss, আরুহি কাজটি ${delegatedSpecialist.name} (${delegatedSpecialist.department})-কে ডেলিগেট করেছে।",
+                sendLiveProgress
+            )
+            emitTaskLifecycleNotification(
+                appCtx,
+                delegatedSpecialist,
+                "PROGRESS",
+                "${delegatedSpecialist.name} কাজ শুরু করেছে: ${prompt.take(90)}",
+                sendLiveProgress
+            )
+            if (apiKey.isEmpty()) {
+                val failMsg = "Boss, ${delegatedSpecialist.name} কাজটি সম্পন্ন করতে পারেনি। কারণ: Gemini API Key কনফিগার করা নেই।"
+                emitTaskLifecycleNotification(appCtx, delegatedSpecialist, "FAILED", failMsg, sendLiveProgress)
+                return failMsg
+            }
+            val specialistOut = generateHumanAgentReply(appCtx, apiKey, delegatedSpecialist, prompt)
+            emitTaskLifecycleNotification(
+                appCtx,
+                delegatedSpecialist,
+                "COMPLETED",
+                "Boss, ${delegatedSpecialist.name} কাজটি শেষ করেছে:\n$specialistOut",
+                sendLiveProgress
+            )
+            return "Boss, আরুহি ${delegatedSpecialist.name}-কে দিয়ে কাজটি করিয়ে রিপোর্ট পাঠিয়েছে।"
+        }
+
         return null
     }
 
@@ -1228,7 +1562,9 @@ object WhatsAppPersonalTeamManager {
         }
 
         val cfg = _cloudConfig.value
+        val wasenderCfg = _wasenderConfig.value
         val token = WhatsAppSecureVault.readAccessToken(appCtx)
+        val wasenderKey = WhatsAppSecureVault.readWasenderApiKey(appCtx)
         var deliveryStatus = "LOCAL_SANDBOX"
 
         if (sendViaCloudApi && cfg.hasCoreCredentials) {
@@ -1253,10 +1589,23 @@ object WhatsAppPersonalTeamManager {
             }
         }
 
+        if (sendViaCloudApi && wasenderCfg.isConnected && wasenderKey.isNotBlank()) {
+            val targetOwner = cfg.authorizedOwnerPhone.ifBlank { recipientPhone }
+            val wsRes = WasenderApiClient.sendTextMessage(
+                context = appCtx,
+                sessionApiKey = wasenderKey,
+                authorizedOwnerPhone = targetOwner,
+                recipientPhone = recipientPhone,
+                text = replyText
+            )
+            val wsTag = if (wsRes.isSuccess) "SENT_WASENDER_API" else "WASENDER_FAILED: ${wsRes.exceptionOrNull()?.message}"
+            deliveryStatus = if (deliveryStatus == "LOCAL_SANDBOX") wsTag else "$deliveryStatus • $wsTag"
+        }
+
         val outMsg = WhatsAppChatMessage(
             id = "out_${UUID.randomUUID().toString().take(8)}",
             direction = WhatsAppMessageDirection.OUTGOING_AGENT,
-            senderPhone = cfg.businessDisplayNumber,
+            senderPhone = cfg.businessDisplayNumber.ifBlank { wasenderCfg.sessionPhone },
             activeAgentId = agent.id,
             activeAgentName = agent.name,
             messageType = if (audioFilePath != null) WhatsAppMessageType.VOICE_NOTE else WhatsAppMessageType.TEXT,
@@ -1321,5 +1670,11 @@ object WhatsAppPersonalTeamManager {
         _cloudConfig.value = cfg
         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_CONFIG_JSON, json.encodeToString(cfg)).apply()
+    }
+
+    private fun persistWasenderConfig(appCtx: Context, cfg: WasenderApiConfig) {
+        _wasenderConfig.value = cfg
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_WASENDER_CONFIG_JSON, json.encodeToString(cfg)).apply()
     }
 }

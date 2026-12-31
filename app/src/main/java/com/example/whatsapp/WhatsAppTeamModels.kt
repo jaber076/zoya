@@ -143,3 +143,29 @@ data class WhatsAppVerificationReport(
     val passedCount: Int get() = results.count { it.passed }
     val totalCount: Int get() = results.size
 }
+
+@Serializable
+enum class WasenderConnectionStatus(val label: String) {
+    DISCONNECTED("Disconnected"),
+    CONNECTING("Connecting"),
+    NEED_SCAN("QR Scan Required"),
+    NEED_PASSKEY("Passkey Approval Required"),
+    CONNECTED("Connected"),
+    ERROR("Connection Error")
+}
+
+@Serializable
+data class WasenderApiConfig(
+    val hasApiKey: Boolean = false,
+    val webhookUrl: String = "",
+    val hasWebhookSecret: Boolean = false,
+    val connectionStatus: WasenderConnectionStatus = WasenderConnectionStatus.DISCONNECTED,
+    val rawStatusLabel: String = "",
+    val sessionPhone: String = "",
+    val lastCheckedAtMs: Long = 0L,
+    val lastError: String = ""
+) {
+    val isConnected: Boolean
+        get() = connectionStatus == WasenderConnectionStatus.CONNECTED && hasApiKey
+}
+

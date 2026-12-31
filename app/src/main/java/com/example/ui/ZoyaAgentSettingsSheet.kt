@@ -126,6 +126,7 @@ internal fun ZoyaAgentSettingsSheet(
     val veloxSavedGender by VeloxTouchCampaignManager.preferredVoiceGender.collectAsStateWithLifecycle()
     val veloxSavedVoiceLang by VeloxTouchCampaignManager.preferredVoiceLang.collectAsStateWithLifecycle()
     val waCloudConfig by WhatsAppPersonalTeamManager.cloudConfig.collectAsStateWithLifecycle()
+    val waWasenderConfig by WhatsAppPersonalTeamManager.wasenderConfig.collectAsStateWithLifecycle()
     val waActiveAgentId by WhatsAppPersonalTeamManager.activeAgentId.collectAsStateWithLifecycle()
     val waNotifPrefs by WhatsAppPersonalTeamManager.notificationPrefs.collectAsStateWithLifecycle()
 
@@ -460,12 +461,13 @@ internal fun ZoyaAgentSettingsSheet(
 
             // WhatsApp Personal AI Team (Aruhi & All 6 Agents via Official Meta Cloud API)
             val waActiveAgentName = ZoyaAgentRoster.byId(waActiveAgentId)?.name ?: "Aruhi"
+            val anyWaConnected = waCloudConfig.connectionStatus.name == "LIVE_CONNECTED" || waWasenderConfig.isConnected
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color(0xFF0A1B18),
                 border = BorderStroke(
                     1.2.dp,
-                    if (waCloudConfig.connectionStatus.name == "LIVE_CONNECTED") {
+                    if (anyWaConnected) {
                         Color(0xFF10B981).copy(alpha = 0.72f)
                     } else {
                         Color(0xFF2DD4BF).copy(alpha = 0.45f)
@@ -493,7 +495,7 @@ internal fun ZoyaAgentSettingsSheet(
                                 color = PearlWhite
                             )
                             Text(
-                                text = "${waCloudConfig.connectionStatus.label} • Agent: $waActiveAgentName • Voice: ${if (waNotifPrefs.voiceReplyEnabled) "ON" else "OFF"} • Memory: ${if (waNotifPrefs.memoryEnabled) "ON" else "OFF"}",
+                                text = "Meta: ${waCloudConfig.connectionStatus.label} • WasenderAPI: ${waWasenderConfig.connectionStatus.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFF34D399)
                             )
@@ -521,8 +523,9 @@ internal fun ZoyaAgentSettingsSheet(
                     }
                     Text(
                         text = buildString {
+                            append("Agent: $waActiveAgentName • Voice: ${if (waNotifPrefs.voiceReplyEnabled) "ON" else "OFF"} • Memory: ${if (waNotifPrefs.memoryEnabled) "ON" else "OFF"}\n")
                             append("Business: ")
-                            append(waCloudConfig.businessDisplayNumber.ifBlank { "Not connected" })
+                            append(waCloudConfig.businessDisplayNumber.ifBlank { waWasenderConfig.sessionPhone.ifBlank { "Not connected" } })
                             append(" • Boss: ")
                             append(waCloudConfig.authorizedOwnerPhone.ifBlank { "Set owner number" })
                         },

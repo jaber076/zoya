@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.agents.ZoyaAgentRoster
 import com.example.agents.ZoyaAgentTeamManager
+import com.example.whatsapp.WasenderApiClient
+import com.example.whatsapp.WasenderConnectionStatus
 import com.example.whatsapp.WhatsAppCloudApiClient
 import com.example.whatsapp.WhatsAppCloudConfig
 import com.example.whatsapp.WhatsAppConnectionStatus
@@ -302,5 +304,212 @@ class WhatsAppPersonalTeamTest {
 
         ZoyaAgentTeamManager.ensureLoaded(context)
         assertTrue(ZoyaAgentTeamManager.speakerEnabled.value)
+    }
+
+    @Test
+    fun `wasender encrypted vault isolates secrets and verifies webhook signature`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        WhatsAppSecureVault.clearWasenderSecrets(context)
+
+        WhatsAppSecureVault.saveWasenderApiKey(context, "ws_live_secret_session_key_123456")
+        WhatsAppSecureVault.saveWasenderWebhookSecret(context, "ws_hook_secret_xyz")
+
+        assertEquals("ws_live_secret_session_key_123456", WhatsAppSecureVault.readWasenderApiKey(context))
+        assertEquals("ws_hook_secret_xyz", WhatsAppSecureVault.readWasenderWebhookSecret(context))
+
+        assertTrue(WhatsAppSecureVault.verifyWasenderSignature("ws_hook_secret_xyz", "ws_hook_secret_xyz"))
+        assertFalse(WhatsAppSecureVault.verifyWasenderSignature("wrong_secret", "ws_hook_secret_xyz"))
+        assertFalse(WhatsAppSecureVault.verifyWasenderSignature(null, "ws_hook_secret_xyz"))
+
+        WhatsAppSecureVault.clearWasenderSecrets(context)
+        assertEquals("", WhatsAppSecureVault.readWasenderApiKey(context))
+        assertEquals("", WhatsAppSecureVault.readWasenderWebhookSecret(context))
+    }
+
+    @Test
+    fun `wasender status parser maps live session states accurately`() {
+        val connected = WasenderApiClient.parseStatusResponse("""{"status":"connected","data":{"phone":"+8801711223344"}}""")
+        assertTrue(connected.connected)
+        assertEquals(WasenderConnectionStatus.CONNECTED, connected.status)
+        assertEquals("+8801711223344", connected.sessionPhone)
+
+        val needScan = WasenderApiClient.parseStatusResponse("""{"status":"need_scan"}""")
+        assertFalse(needScan.connected)
+        assertEquals(WasenderConnectionStatus.NEED_SCAN, needScan.status)
+
+        val needPasskey = WasenderApiClient.parseStatusResponse("""{"data":{"status":"need_passkey"}}""")
+        assertFalse(needPasskey.connected)
+        assertEquals(WasenderConnectionStatus.NEED_PASSKEY, needPasskey.status)
+
+        assertEquals(WasenderConnectionStatus.CONNECTING, WasenderApiClient.mapRawStatus("connecting"))
+        assertEquals(WasenderConnectionStatus.DISCONNECTED, WasenderApiClient.mapRawStatus("logged_out"))
+        assertEquals(WasenderConnectionStatus.ERROR, WasenderApiClient.mapRawStatus("unknown_state"))
+    }
+
+    @Test
+    fun `wasender configuration rejects unsafe webhook urls and keeps meta config untouched`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        WhatsAppPersonalTeamManager.disconnectWhatsApp(context)
+        WhatsAppPersonalTeamManager.disconnectWasender(context)
+
+        val metaSave = WhatsAppPersonalTeamManager.saveConfiguration(
+            context = context,
+            phoneNumberId = "777888999",
+            wabaId = "111222333",
+            businessDisplayNumber = "+8801800000001",
+            authorizedOwnerPhone = "+8801711223344",
+            webhookRelayUrl = "https://meta-relay.zynex.example.org/hook",
+            metaAppId = "445566",
+            accessTokenInput = "EAAG_meta_unchanged_token",
+            appSecretInput = "meta_secret_keep",
+            verifyTokenInput = "meta_verify_keep"
+        )
+        assertTrue(metaSave.isSuccess)
+
+        val unsafeWs = WhatsAppPersonalTeamManager.saveWasenderConfiguration(
+            context = context,
+            sessionApiKeyInput = "ws_key_1234567890",
+            webhookUrl = "http://127.0.0.1:8080/wasender"
+        )
+        assertTrue(unsafeWs.isFailure)
+
+        val safeWs = WhatsAppPersonalTeamManager.saveWasenderConfiguration(
+            context = context,
+            sessionApiKeyInput = "ws_key_1234567890",
+            webhookUrl = "https://wasender-hook.zynex.example.org/events",
+            webhookSecretInput = "ws_sec_123"
+        )
+        assertTrue(safeWs.isSuccess)
+        val wsCfg = safeWs.getOrThrow()
+        assertTrue(wsCfg.hasApiKey)
+        assertTrue(wsCfg.hasWebhookSecret)
+        assertEquals("https://wasender-hook.zynex.example.org/events", wsCfg.webhookUrl)
+
+        // Meta Cloud API configuration remains completely unchanged
+        val metaAfter = WhatsAppPersonalTeamManager.cloudConfig.value
+        assertEquals("777888999", metaAfter.phoneNumberId)
+        assertEquals("https://meta-relay.zynex.example.org/hook", metaAfter.webhookRelayUrl)
+        assertEquals("EAAG_meta_unchanged_token", WhatsAppSecureVault.readAccessToken(context))
+    }
+
+    @Test
+    fun `wasender test connection honestly fails without faking connected when key missing`() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        WhatsAppPersonalTeamManager.disconnectWasender(context)
+
+        val res = WhatsAppPersonalTeamManager.testWasenderConnection(context)
+        assertTrue(res.isFailure)
+        assertEquals(
+            WasenderConnectionStatus.ERROR,
+            WhatsAppPersonalTeamManager.wasenderConfig.value.connectionStatus
+        )
+    }
+
+    @Test
+    fun `wasender webhook verifies signature enforces owner allowlist deduplicates and updates session status`() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        WhatsAppPersonalTeamManager.clearConversationHistory(context)
+        WhatsAppPersonalTeamManager.saveConfiguration(
+            context = context,
+            phoneNumberId = "",
+            wabaId = "",
+            businessDisplayNumber = "",
+            authorizedOwnerPhone = "+8801711223344",
+            webhookRelayUrl = "",
+            metaAppId = "",
+            accessTokenInput = null,
+            appSecretInput = null,
+            verifyTokenInput = null
+        )
+        WhatsAppPersonalTeamManager.saveWasenderConfiguration(
+            context = context,
+            sessionApiKeyInput = "ws_session_key_abc123",
+            webhookUrl = "https://wasender-hook.zynex.example.org/events",
+            webhookSecretInput = "ws_webhook_secret_99"
+        )
+
+        val statusPayload = """{"event":"session.status","data":{"status":"connected"}}""".toByteArray(Charsets.UTF_8)
+        val badStatusRes = WhatsAppPersonalTeamManager.processIncomingWasenderWebhook(
+            context = context,
+            rawBodyBytes = statusPayload,
+            signatureHeader = "wrong_signature",
+            sendLiveReply = false
+        )
+        assertTrue(badStatusRes.isFailure)
+
+        val okStatusRes = WhatsAppPersonalTeamManager.processIncomingWasenderWebhook(
+            context = context,
+            rawBodyBytes = statusPayload,
+            signatureHeader = "ws_webhook_secret_99",
+            sendLiveReply = false
+        )
+        assertTrue(okStatusRes.isSuccess)
+        assertEquals(
+            WasenderConnectionStatus.CONNECTED,
+            WhatsAppPersonalTeamManager.wasenderConfig.value.connectionStatus
+        )
+
+        val msgPayload = """
+            {
+              "event": "messages.upsert",
+              "data": {
+                "messages": [
+                  {
+                    "key": { "id": "ws_unauth_1", "fromMe": false, "remoteJid": "8801999888777@s.whatsapp.net" },
+                    "message": { "conversation": "/kora unauthorized" }
+                  },
+                  {
+                    "key": { "id": "ws_boss_1", "fromMe": false, "remoteJid": "8801711223344@s.whatsapp.net" },
+                    "message": { "conversation": "/kora" }
+                  }
+                ]
+              }
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val msgRes = WhatsAppPersonalTeamManager.processIncomingWasenderWebhook(
+            context = context,
+            rawBodyBytes = msgPayload,
+            signatureHeader = "ws_webhook_secret_99",
+            sendLiveReply = false
+        )
+        assertTrue(msgRes.isSuccess)
+        val replies = msgRes.getOrThrow()
+        assertEquals(1, replies.size)
+        assertEquals(ZoyaAgentRoster.KORA.id, replies.first().activeAgentId)
+
+        // Duplicate webhook retry must be ignored
+        val dupRes = WhatsAppPersonalTeamManager.processIncomingWasenderWebhook(
+            context = context,
+            rawBodyBytes = msgPayload,
+            signatureHeader = "ws_webhook_secret_99",
+            sendLiveReply = false
+        )
+        assertTrue(dupRes.isSuccess)
+        assertEquals(0, dupRes.getOrThrow().size)
+    }
+
+    @Test
+    fun `aruhi delegates specialist tasks and emits start and progress notifications`() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        WhatsAppPersonalTeamManager.clearConversationHistory(context)
+        WhatsAppPersonalTeamManager.selectActiveAgent(context, ZoyaAgentRoster.ARUHI.id)
+        WhatsAppPersonalTeamManager.updateNotificationPrefs(
+            context,
+            WhatsAppNotificationPrefs(notifyOnStart = true, notifyOnProgress = true, notifyOnComplete = true, notifyOnFailure = true)
+        )
+
+        val res = WhatsAppPersonalTeamManager.handleIncomingUserMessage(
+            context = context,
+            rawText = "আৰুহি, Velox Touch-এর জন্য আজকের trending research রিপোর্ট দাও",
+            sendViaCloudApi = false,
+            isSandbox = true
+        )
+        assertTrue(res.isSuccess)
+
+        val notifications = WhatsAppPersonalTeamManager.messages.value
+            .filter { it.direction == WhatsAppMessageDirection.SYSTEM_NOTIFICATION }
+        assertTrue(notifications.any { it.activeAgentId == ZoyaAgentRoster.ARUHI.id && it.text.contains("Scout") })
+        assertTrue(notifications.any { it.activeAgentId == ZoyaAgentRoster.SCOUT.id && it.text.contains("Scout") })
     }
 }

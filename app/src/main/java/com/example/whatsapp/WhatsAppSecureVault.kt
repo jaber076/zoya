@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.example.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,8 +23,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Hardware-backed Android Keystore AES-256-GCM vault for WhatsApp Cloud API tokens,
- * webhook HMAC secrets, authorized owner verification, and tamper-evident audit logging.
+ * Hardware-backed Android Keystore AES-256-GCM vault for WhatsApp Cloud API & WasenderAPI tokens,
+ * webhook HMAC/header secrets, authorized owner verification, and tamper-evident audit logging.
  */
 object WhatsAppSecureVault {
 
@@ -34,6 +35,8 @@ object WhatsAppSecureVault {
     private const val KEY_ACCESS_TOKEN_ENC = "enc_meta_access_token"
     private const val KEY_APP_SECRET_ENC = "enc_meta_app_secret"
     private const val KEY_VERIFY_TOKEN_ENC = "enc_webhook_verify_token"
+    private const val KEY_WASENDER_API_KEY_ENC = "enc_wasender_session_api_key"
+    private const val KEY_WASENDER_WEBHOOK_SECRET_ENC = "enc_wasender_webhook_secret"
     private const val KEY_AUDIT_LOG_JSON = "audit_log_json"
     private const val MAX_AUDIT_LOGS = 80
 
@@ -108,7 +111,59 @@ object WhatsAppSecureVault {
             .remove(KEY_APP_SECRET_ENC)
             .remove(KEY_VERIFY_TOKEN_ENC)
             .apply()
-        recordAudit(context, "TOKEN", "CLEARED", "Disconnected WhatsApp & wiped encrypted secrets")
+        recordAudit(context, "TOKEN", "CLEARED", "Disconnected Meta WhatsApp & wiped encrypted Meta secrets")
+    }
+
+    fun saveWasenderApiKey(context: Context, rawKey: String) {
+        writeEncryptedString(context, KEY_WASENDER_API_KEY_ENC, rawKey.trim())
+        recordAudit(
+            context,
+            category = "WASENDER_AUTH",
+            outcome = if (rawKey.isBlank()) "CLEARED" else "SAVED",
+            message = if (rawKey.isBlank()) "WasenderAPI Session API Key cleared" else "WasenderAPI Session API Key encrypted & stored in Android Keystore"
+        )
+    }
+
+    fun readWasenderApiKey(context: Context): String {
+        val vaultKey = readEncryptedString(context, KEY_WASENDER_API_KEY_ENC)
+        if (vaultKey.isNotBlank()) return vaultKey
+        val bundled = runCatching { BuildConfig.WASENDER_API_KEY.trim() }.getOrDefault("")
+        return if (bundled.length >= 10 && !bundled.contains("MY_WASENDER", ignoreCase = true)) bundled else ""
+    }
+
+    fun saveWasenderWebhookSecret(context: Context, rawSecret: String) {
+        writeEncryptedString(context, KEY_WASENDER_WEBHOOK_SECRET_ENC, rawSecret.trim())
+        recordAudit(
+            context,
+            category = "WASENDER_WEBHOOK",
+            outcome = if (rawSecret.isBlank()) "CLEARED" else "SAVED",
+            message = if (rawSecret.isBlank()) "WasenderAPI Webhook Secret cleared" else "WasenderAPI Webhook Secret encrypted in vault"
+        )
+    }
+
+    fun readWasenderWebhookSecret(context: Context): String =
+        readEncryptedString(context, KEY_WASENDER_WEBHOOK_SECRET_ENC)
+
+    fun clearWasenderSecrets(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_WASENDER_API_KEY_ENC)
+            .remove(KEY_WASENDER_WEBHOOK_SECRET_ENC)
+            .apply()
+        recordAudit(context, "WASENDER_AUTH", "CLEARED", "Disconnected WasenderAPI & wiped encrypted Session API Key")
+    }
+
+    /**
+     * Constant-time X-Webhook-Signature verification for inbound WasenderAPI webhooks.
+     */
+    fun verifyWasenderSignature(signatureHeader: String?, expectedSecret: String): Boolean {
+        val cleanSecret = expectedSecret.trim()
+        val cleanHeader = signatureHeader?.trim().orEmpty()
+        if (cleanSecret.isEmpty() || cleanHeader.isEmpty()) return false
+        return MessageDigest.isEqual(
+            cleanHeader.toByteArray(Charsets.UTF_8),
+            cleanSecret.toByteArray(Charsets.UTF_8)
+        )
     }
 
     /**

@@ -100,6 +100,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.agents.ZoyaAgentRoster
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
+import com.example.whatsapp.WasenderConnectionStatus
 import com.example.whatsapp.WhatsAppChatMessage
 import com.example.whatsapp.WhatsAppCloudApiClient
 import com.example.whatsapp.WhatsAppConnectionStatus
@@ -140,6 +141,7 @@ internal fun WhatsAppAiTeamDashboard(
     }
 
     val cloudConfig by WhatsAppPersonalTeamManager.cloudConfig.collectAsStateWithLifecycle()
+    val wasenderConfig by WhatsAppPersonalTeamManager.wasenderConfig.collectAsStateWithLifecycle()
     val activeAgentId by WhatsAppPersonalTeamManager.activeAgentId.collectAsStateWithLifecycle()
     val memory by WhatsAppPersonalTeamManager.personalMemory.collectAsStateWithLifecycle()
     val notifPrefs by WhatsAppPersonalTeamManager.notificationPrefs.collectAsStateWithLifecycle()
@@ -153,7 +155,7 @@ internal fun WhatsAppAiTeamDashboard(
     var testInput by remember { mutableStateOf("") }
     var sendLiveCloudToggle by remember { mutableStateOf(false) }
 
-    // Editable API Configuration state (secrets never displayed back unmasked)
+    // Editable Meta Cloud API Configuration state (secrets never displayed back unmasked)
     var phoneNumberIdInput by remember(cloudConfig.phoneNumberId) { mutableStateOf(cloudConfig.phoneNumberId) }
     var wabaIdInput by remember(cloudConfig.wabaId) { mutableStateOf(cloudConfig.wabaId) }
     var businessDisplayInput by remember(cloudConfig.businessDisplayNumber) { mutableStateOf(cloudConfig.businessDisplayNumber) }
@@ -165,6 +167,13 @@ internal fun WhatsAppAiTeamDashboard(
     var verifyTokenInput by remember { mutableStateOf("") }
     var showTokenMask by remember { mutableStateOf(false) }
     var isConnectingApi by remember { mutableStateOf(false) }
+
+    // Separate WasenderAPI Configuration state (API key stored ONLY in backend encrypted vault)
+    var wasenderApiKeyInput by remember { mutableStateOf("") }
+    var wasenderWebhookUrlInput by remember(wasenderConfig.webhookUrl) { mutableStateOf(wasenderConfig.webhookUrl) }
+    var wasenderWebhookSecretInput by remember { mutableStateOf("") }
+    var showWasenderKeyMask by remember { mutableStateOf(false) }
+    var isTestingWasender by remember { mutableStateOf(false) }
 
     // Personal Memory edit fields
     var ownerNameInput by remember(memory.ownerName) { mutableStateOf(memory.ownerName) }
@@ -323,9 +332,9 @@ internal fun WhatsAppAiTeamDashboard(
                         color = WaGreen
                     )
                     Text(
-                        text = "${cloudConfig.connectionStatus.label} • Active: ${activeAgent.name} (${activeAgent.voiceName})",
+                        text = "Meta: ${cloudConfig.connectionStatus.label} • Wasender: ${wasenderConfig.connectionStatus.label} • ${activeAgent.name}",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = statusColor,
+                        color = if (wasenderConfig.isConnected || cloudConfig.connectionStatus == WhatsAppConnectionStatus.LIVE_CONNECTED) WaGreen else statusColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -683,7 +692,7 @@ internal fun WhatsAppAiTeamDashboard(
                                         }
                                     }
 
-                                    if (cloudConfig.webhookRelayUrl.isNotBlank()) {
+                                    if (cloudConfig.webhookRelayUrl.isNotBlank() || wasenderConfig.webhookUrl.isNotBlank()) {
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
                                             color = WaElevatedBg,
@@ -694,13 +703,24 @@ internal fun WhatsAppAiTeamDashboard(
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .clickable {
                                                     scope.launch {
-                                                        val res = WhatsAppPersonalTeamManager.syncFromWebhookRelay(context)
-                                                        Toast.makeText(
-                                                            context,
-                                                            if (res.isSuccess) "Synced ${res.getOrNull()} inbound WhatsApp message(s)."
-                                                            else res.exceptionOrNull()?.localizedMessage ?: "Sync error",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
+                                                        var total = 0
+                                                        val errors = mutableListOf<String>()
+                                                        if (cloudConfig.webhookRelayUrl.isNotBlank()) {
+                                                            val mRes = WhatsAppPersonalTeamManager.syncFromWebhookRelay(context)
+                                                            if (mRes.isSuccess) total += mRes.getOrDefault(0)
+                                                            else mRes.exceptionOrNull()?.localizedMessage?.let { errors.add("Meta: $it") }
+                                                        }
+                                                        if (wasenderConfig.webhookUrl.isNotBlank()) {
+                                                            val wRes = WhatsAppPersonalTeamManager.syncFromWasenderWebhook(context)
+                                                            if (wRes.isSuccess) total += wRes.getOrDefault(0)
+                                                            else wRes.exceptionOrNull()?.localizedMessage?.let { errors.add("Wasender: $it") }
+                                                        }
+                                                        val msg = if (errors.isEmpty()) {
+                                                            "Synced $total inbound WhatsApp message(s)."
+                                                        } else {
+                                                            "Synced $total • ${errors.joinToString("; ")}"
+                                                        }
+                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
                                         ) {
@@ -717,7 +737,7 @@ internal fun WhatsAppAiTeamDashboard(
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = "Sync Real Incoming Messages from Webhook Relay",
+                                                    text = "Sync Incoming Messages from Configured Webhooks",
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                     color = PearlWhite
                                                 )
@@ -1266,6 +1286,239 @@ internal fun WhatsAppAiTeamDashboard(
                                                 color = WaTeal,
                                                 modifier = Modifier.padding(10.dp)
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Separate WasenderAPI Gateway Integration Card
+                        item {
+                            val wasenderStatusColor = when (wasenderConfig.connectionStatus) {
+                                WasenderConnectionStatus.CONNECTED -> WaGreen
+                                WasenderConnectionStatus.CONNECTING -> WaTeal
+                                WasenderConnectionStatus.NEED_SCAN,
+                                WasenderConnectionStatus.NEED_PASSKEY,
+                                WasenderConnectionStatus.DISCONNECTED -> WaAmber
+                                WasenderConnectionStatus.ERROR -> WaRed
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = WaCardBg,
+                                border = BorderStroke(1.dp, wasenderStatusColor.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("wasender_api_config_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "WasenderAPI Integration (Separate Gateway)",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = WaTeal
+                                            )
+                                            Text(
+                                                text = "Session API Key is encrypted in backend Keystore only — never stored in frontend state.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SilverMuted
+                                            )
+                                        }
+                                    }
+
+                                    // WhatsApp Connection Status
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = wasenderStatusColor.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, wasenderStatusColor.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wasender_connection_status_badge")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "WhatsApp Connection Status: ${wasenderConfig.connectionStatus.label}" +
+                                                    if (wasenderConfig.sessionPhone.isNotBlank()) " • ${wasenderConfig.sessionPhone}" else "",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = wasenderStatusColor
+                                            )
+                                            if (wasenderConfig.lastError.isNotBlank()) {
+                                                Text(
+                                                    text = wasenderConfig.lastError,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = WaRed
+                                                )
+                                            } else if (wasenderConfig.rawStatusLabel.isNotBlank()) {
+                                                Text(
+                                                    text = "Session state: ${wasenderConfig.rawStatusLabel} • Aruhi commands & progress notifications ready",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SilverMuted
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // WasenderAPI Session API Key (Write-only masked input)
+                                    OutlinedTextField(
+                                        value = wasenderApiKeyInput,
+                                        onValueChange = { wasenderApiKeyInput = it },
+                                        label = {
+                                            Text(
+                                                if (wasenderConfig.hasApiKey && wasenderApiKeyInput.isBlank()) {
+                                                    "WasenderAPI Session API Key (Stored in Encrypted Backend — paste to replace)"
+                                                } else {
+                                                    "WasenderAPI Session API Key"
+                                                },
+                                                color = if (wasenderConfig.hasApiKey) WaGreen else SilverMuted
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = { showWasenderKeyMask = !showWasenderKeyMask },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (showWasenderKeyMask) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = "Toggle WasenderAPI key visibility",
+                                                    tint = SilverMuted
+                                                )
+                                            }
+                                        },
+                                        visualTransformation = if (showWasenderKeyMask) VisualTransformation.None else PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        colors = waFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wasender_api_key_input")
+                                    )
+
+                                    // Webhook URL
+                                    OutlinedTextField(
+                                        value = wasenderWebhookUrlInput,
+                                        onValueChange = { wasenderWebhookUrlInput = it },
+                                        label = { Text("Webhook URL (https://...)", color = SilverMuted) },
+                                        singleLine = true,
+                                        colors = waFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wasender_webhook_url_input")
+                                    )
+
+                                    // Optional Webhook Secret
+                                    OutlinedTextField(
+                                        value = wasenderWebhookSecretInput,
+                                        onValueChange = { wasenderWebhookSecretInput = it },
+                                        label = {
+                                            Text(
+                                                if (wasenderConfig.hasWebhookSecret && wasenderWebhookSecretInput.isBlank()) {
+                                                    "Webhook Secret (Encrypted for X-Webhook-Signature)"
+                                                } else {
+                                                    "Webhook Secret (Optional X-Webhook-Signature)"
+                                                },
+                                                color = SilverMuted
+                                            )
+                                        },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        colors = waFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wasender_webhook_secret_input")
+                                    )
+
+                                    if (cloudConfig.authorizedOwnerPhone.isBlank()) {
+                                        Text(
+                                            text = "Note: Enter Your Personal WhatsApp Number above so Aruhi knows which WhatsApp number may issue commands and receive updates.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = WaAmber
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                val saveRes = WhatsAppPersonalTeamManager.saveWasenderConfiguration(
+                                                    context = context,
+                                                    sessionApiKeyInput = wasenderApiKeyInput.ifBlank { null },
+                                                    webhookUrl = wasenderWebhookUrlInput,
+                                                    webhookSecretInput = wasenderWebhookSecretInput.ifBlank { null }
+                                                )
+                                                if (saveRes.isFailure) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        saveRes.exceptionOrNull()?.localizedMessage ?: "Invalid WasenderAPI config",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                } else {
+                                                    wasenderApiKeyInput = ""
+                                                    wasenderWebhookSecretInput = ""
+                                                    isTestingWasender = true
+                                                    scope.launch {
+                                                        val tRes = WhatsAppPersonalTeamManager.testWasenderConnection(context)
+                                                        isTestingWasender = false
+                                                        val msg = if (tRes.isSuccess) {
+                                                            tRes.getOrNull()?.detail ?: "Status updated"
+                                                        } else {
+                                                            tRes.exceptionOrNull()?.localizedMessage ?: "Connection test failed"
+                                                        }
+                                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = WaTeal),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("wasender_test_connection_button")
+                                        ) {
+                                            if (isTestingWasender) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = WaDarkBg
+                                                )
+                                            } else {
+                                                Text("Test Connection", color = WaDarkBg, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+
+                                        Button(
+                                            onClick = {
+                                                WhatsAppPersonalTeamManager.disconnectWasender(context)
+                                                wasenderApiKeyInput = ""
+                                                wasenderWebhookSecretInput = ""
+                                                Toast.makeText(
+                                                    context,
+                                                    "WasenderAPI disconnected & encrypted key wiped.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = WaRed.copy(alpha = 0.22f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("wasender_disconnect_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.LinkOff,
+                                                contentDescription = "Disconnect WasenderAPI",
+                                                tint = WaRed,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Clear", color = WaRed, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
