@@ -1567,6 +1567,305 @@ object LivePlatformConnectors {
         }.getOrDefault("TikTok app is not installed on this device.")
     }
 
+    // -------------------------------------------------------------------------
+    // Real Official Multi-Platform Video Uploads (YouTube Shorts, TikTok, IG)
+    // -------------------------------------------------------------------------
+
+    suspend fun uploadYouTubeShort(
+        context: Context,
+        videoPath: String,
+        title: String,
+        description: String,
+        tags: List<String> = listOf("VeloxTouch", "Gaming", "Shorts")
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_YT_READY, false)) {
+            return@withContext Result.failure(IllegalStateException("YouTube channel not connected. Connect Google OAuth in Live Apps first."))
+        }
+        val token = activeGoogleToken(appCtx)
+        if (token.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("YouTube OAuth token missing or expired. Reconnect in Live Apps."))
+        }
+        val videoFile = File(videoPath)
+        if (!videoFile.exists() || videoFile.length() < 2048L) {
+            return@withContext Result.failure(IllegalArgumentException("Video MP4 file missing or invalid ($videoPath)."))
+        }
+
+        val cleanTitle = title.trim().ifBlank { "Velox Touch Gaming #Shorts" }.let {
+            if (it.contains("#shorts", true)) it else "$it #Shorts"
+        }.take(98)
+
+        val metadataJson = JSONObject().apply {
+            put("snippet", JSONObject().apply {
+                put("title", cleanTitle)
+                put("description", description.trim().take(4800))
+                put("categoryId", "20") // Gaming
+                put("tags", org.json.JSONArray(tags.take(12)))
+            })
+            put("status", JSONObject().apply {
+                put("privacyStatus", "public")
+                put("selfDeclaredMadeForKids", false)
+            })
+        }.toString()
+
+        val initReq = Request.Builder()
+            .url("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status")
+            .header("Authorization", "Bearer $token")
+            .header("X-Upload-Content-Length", videoFile.length().toString())
+            .header("X-Upload-Content-Type", "video/mp4")
+            .post(metadataJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        runCatching {
+            val uploadUrl = httpClient.newCall(initReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = extractGoogleApiError(body) ?: "HTTP ${resp.code}"
+                    return@withContext Result.failure(IllegalStateException("YouTube upload init failed: $err"))
+                }
+                resp.header("Location")?.trim().orEmpty()
+            }
+            if (uploadUrl.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("YouTube did not return a resumable upload Location URL."))
+            }
+
+            val putReq = Request.Builder()
+                .url(uploadUrl)
+                .header("Authorization", "Bearer $token")
+                .put(videoFile.asRequestBody("video/mp4".toMediaType()))
+                .build()
+
+            videoUploadClient.newCall(putReq).execute().use { upResp ->
+                val upBody = upResp.body?.string().orEmpty()
+                if (!upResp.isSuccessful) {
+                    val err = extractGoogleApiError(upBody) ?: "HTTP ${upResp.code}"
+                    Result.failure<String>(IllegalStateException("YouTube upload failed: $err"))
+                } else {
+                    val vidId = runCatching {
+                        json.parseToJsonElement(upBody).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+                    }.getOrNull() ?: "ok"
+                    Result.success("Uploaded LIVE to YouTube Shorts! Video ID: $vidId")
+                }
+            }
+        }.getOrElse { Result.failure(it) }
+    }
+
+    suspend fun uploadTikTokVideo(
+        context: Context,
+        videoPath: String,
+        caption: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val token = prefs.getString(KEY_TIKTOK_TOKEN, "").orEmpty().trim()
+        if (!prefs.getBoolean(KEY_TIKTOK_CONNECTED, false)) {
+            return@withContext Result.failure(IllegalStateException("TikTok not connected. Connect TikTok Open API v2 token in Live Apps."))
+        }
+        if (token.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalStateException("TikTok Direct-Share mode only (no Official Open API v2 token). Add API token in Live Apps or share manually.")
+            )
+        }
+        val videoFile = File(videoPath)
+        if (!videoFile.exists() || videoFile.length() < 2048L) {
+            return@withContext Result.failure(IllegalArgumentException("TikTok MP4 file missing or invalid."))
+        }
+
+        val size = videoFile.length()
+        val initJson = JSONObject().apply {
+            put("post_info", JSONObject().apply {
+                put("title", caption.trim().take(2100))
+                put("privacy_level", "PUBLIC_TO_EVERYONE")
+                put("disable_duet", false)
+                put("disable_comment", false)
+                put("disable_stitch", false)
+            })
+            put("source_info", JSONObject().apply {
+                put("source", "FILE_UPLOAD")
+                put("video_size", size)
+                put("chunk_size", size)
+                put("total_chunk_count", 1)
+            })
+        }.toString()
+
+        val initReq = Request.Builder()
+            .url("https://open.tiktokapis.com/v2/post/publish/video/init/")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .post(initJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        runCatching {
+            val (publishId, uploadUrl) = httpClient.newCall(initReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching {
+                        json.parseToJsonElement(body).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                    }.getOrNull() ?: "HTTP ${resp.code}"
+                    return@withContext Result.failure(IllegalStateException("TikTok publish init failed: $err"))
+                }
+                val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
+                val pId = data?.get("publish_id")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val uUrl = data?.get("upload_url")?.jsonPrimitive?.contentOrNull.orEmpty()
+                pId to uUrl
+            }
+
+            if (uploadUrl.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("TikTok API did not return an upload_url."))
+            }
+
+            val putReq = Request.Builder()
+                .url(uploadUrl)
+                .header("Content-Type", "video/mp4")
+                .header("Content-Range", "bytes 0-${size - 1}/$size")
+                .put(videoFile.asRequestBody("video/mp4".toMediaType()))
+                .build()
+
+            videoUploadClient.newCall(putReq).execute().use { upResp ->
+                if (!upResp.isSuccessful) {
+                    Result.failure<String>(IllegalStateException("TikTok binary upload failed: HTTP ${upResp.code}"))
+                } else {
+                    Result.success("Uploaded LIVE to TikTok! Publish ID: ${publishId.ifBlank { "submitted" }}")
+                }
+            }
+        }.getOrElse { Result.failure(it) }
+    }
+
+    suspend fun publishInstagramReel(
+        context: Context,
+        publicVideoUrl: String?,
+        caption: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val token = prefs.getString(KEY_META_TOKEN, "").orEmpty().trim()
+        val igId = prefs.getString(KEY_IG_USER_ID, "").orEmpty().trim()
+        val igUser = prefs.getString(KEY_IG_USERNAME, "").orEmpty()
+        if (!prefs.getBoolean(KEY_IG_CONNECTED, false) || token.isEmpty() || igId.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("Instagram Business account not connected. Connect Meta Graph API in Live Apps."))
+        }
+        val safeUrl = publicVideoUrl?.trim().orEmpty()
+        if (!safeUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext Result.failure(
+                IllegalStateException("Instagram Graph API requires a publicly hosted HTTPS video_url for Reels upload. Use Direct Share for local MP4 files.")
+            )
+        }
+
+        val hostBase = if (token.startsWith("IG", ignoreCase = true)) {
+            "https://graph.instagram.com/v21.0"
+        } else {
+            "https://graph.facebook.com/v21.0"
+        }
+
+        val createForm = FormBody.Builder()
+            .add("media_type", "REELS")
+            .add("video_url", safeUrl)
+            .add("caption", caption.trim().take(2100))
+            .add("access_token", token)
+            .build()
+
+        runCatching {
+            val containerId = httpClient.newCall(
+                Request.Builder().url("$hostBase/$igId/media").post(createForm).build()
+            ).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = extractMetaError(body) ?: "HTTP ${resp.code}"
+                    return@withContext Result.failure(IllegalStateException("IG container failed: $err"))
+                }
+                json.parseToJsonElement(body).jsonObject["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            }
+            if (containerId.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("IG did not return a container ID."))
+            }
+
+            val publishForm = FormBody.Builder()
+                .add("creation_id", containerId)
+                .add("access_token", token)
+                .build()
+            httpClient.newCall(
+                Request.Builder().url("$hostBase/$igId/media_publish").post(publishForm).build()
+            ).execute().use { pubResp ->
+                val pubBody = pubResp.body?.string().orEmpty()
+                if (!pubResp.isSuccessful) {
+                    val err = extractMetaError(pubBody) ?: "HTTP ${pubResp.code}"
+                    Result.failure<String>(IllegalStateException("IG Reel publish failed: $err"))
+                } else {
+                    val mediaId = json.parseToJsonElement(pubBody).jsonObject["id"]?.jsonPrimitive?.contentOrNull ?: containerId
+                    Result.success("Published LIVE Reel to Instagram (@$igUser)! Media ID: $mediaId")
+                }
+            }
+        }.getOrElse { Result.failure(it) }
+    }
+
+    data class MultiPlatformLiveAnalytics(
+        val fetchedAtMs: Long,
+        val facebookStatus: String,
+        val youtubeStatus: String,
+        val instagramStatus: String,
+        val tiktokStatus: String
+    )
+
+    suspend fun fetchMultiPlatformLiveAnalytics(context: Context): MultiPlatformLiveAnalytics = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val snap = _state.value
+
+        val fbStatus = if (!snap.fbConnected) {
+            "Not Connected — Connect Facebook Page in Live Apps"
+        } else {
+            val pageToken = prefs.getString(KEY_FB_PAGE_TOKEN, "").orEmpty().ifBlank { snap.metaAccessToken }
+            val pageId = snap.fbPageId
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://graph.facebook.com/v21.0/$pageId?fields=name,followers_count,fan_count&access_token=${Uri.encode(pageToken)}")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        val obj = json.parseToJsonElement(body).jsonObject
+                        val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: snap.fbPageName
+                        val followers = obj["followers_count"]?.jsonPrimitive?.contentOrNull
+                            ?: obj["fan_count"]?.jsonPrimitive?.contentOrNull
+                            ?: "available in Insights"
+                        "$name • Followers: $followers"
+                    } else {
+                        "FB API: ${extractMetaError(body) ?: "HTTP ${resp.code}"}"
+                    }
+                }
+            }.getOrElse { "FB error: ${it.localizedMessage ?: "network"}" }
+        }
+
+        val ytStatus = if (!snap.youtubeReady) {
+            "Not Connected — Connect YouTube OAuth in Live Apps"
+        } else {
+            fetchYouTubeLiveSnapshot(appCtx).getOrElse { it.localizedMessage ?: "YouTube API error" }
+        }
+
+        val igStatus = if (!snap.igConnected) {
+            "Not Connected — Connect Instagram Business in Live Apps"
+        } else {
+            fetchInstagramRecentActivity(appCtx).getOrElse { it.localizedMessage ?: "Instagram API error" }
+        }
+
+        val ttStatus = when {
+            !snap.tiktokConnected -> "Not Connected — Link TikTok in Live Apps"
+            snap.tiktokHasToken -> "@${snap.tiktokHandle} (Open API v2 Active)" +
+                if (snap.tiktokFollowerCount.isNotBlank()) " • Followers: ${snap.tiktokFollowerCount}" else ""
+            else -> "@${snap.tiktokHandle} (Direct-Share Only — add API v2 token for live metrics & auto-upload)"
+        }
+
+        MultiPlatformLiveAnalytics(
+            fetchedAtMs = System.currentTimeMillis(),
+            facebookStatus = fbStatus,
+            youtubeStatus = ytStatus,
+            instagramStatus = igStatus,
+            tiktokStatus = ttStatus
+        )
+    }
+
     private fun extractGoogleApiError(body: String): String? = runCatching {
         json.parseToJsonElement(body).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
     }.getOrNull()

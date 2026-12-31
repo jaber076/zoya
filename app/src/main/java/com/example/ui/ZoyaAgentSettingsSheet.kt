@@ -87,6 +87,8 @@ import com.example.live.ZoyaLanguage
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
+import com.example.velox.VeloxTouchCampaignManager
+import com.example.velox.VeloxVoiceGender
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -98,10 +100,14 @@ internal fun ZoyaAgentSettingsSheet(
     onDismiss: () -> Unit,
     onSettingsSaved: () -> Unit,
     onRunDailyNow: () -> Unit,
-    onOpenLiveApps: () -> Unit = {}
+    onOpenLiveApps: () -> Unit = {},
+    onOpenVeloxDashboard: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ZoyaPrefs", Context.MODE_PRIVATE) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        VeloxTouchCampaignManager.ensureLoaded(context)
+    }
 
     val connState by LivePlatformConnectors.state.collectAsStateWithLifecycle()
     val autoDailyEnabled by ZoyaAgentTeamManager.autoDailyEnabled.collectAsStateWithLifecycle()
@@ -113,6 +119,9 @@ internal fun ZoyaAgentSettingsSheet(
     val mediaAssets by ZoyaAgentTeamManager.mediaAssets.collectAsStateWithLifecycle()
     val autoReplyEnabled by ZoyaAutoReplyManager.isEnabledFlow.collectAsStateWithLifecycle()
     val autoReplyMode by ZoyaAutoReplyManager.replyModeFlow.collectAsStateWithLifecycle()
+    val veloxSavedUrl by VeloxTouchCampaignManager.officialDownloadUrl.collectAsStateWithLifecycle()
+    val veloxSavedGender by VeloxTouchCampaignManager.preferredVoiceGender.collectAsStateWithLifecycle()
+    val veloxSavedVoiceLang by VeloxTouchCampaignManager.preferredVoiceLang.collectAsStateWithLifecycle()
 
     var apiKeyInput by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
     var showApiKey by remember { mutableStateOf(false) }
@@ -123,6 +132,9 @@ internal fun ZoyaAgentSettingsSheet(
     var showAgnesKey by remember { mutableStateOf(false) }
     var userNameInput by remember { mutableStateOf(prefs.getString("user_name", "") ?: "") }
     var nicheInput by remember(savedNiche) { mutableStateOf(savedNiche) }
+    var veloxUrlInput by remember(veloxSavedUrl) { mutableStateOf(veloxSavedUrl) }
+    var veloxVoiceGender by remember(veloxSavedGender) { mutableStateOf(veloxSavedGender) }
+    var veloxVoiceLang by remember(veloxSavedVoiceLang) { mutableStateOf(veloxSavedVoiceLang) }
     var selectedLang by remember {
         mutableStateOf(ZoyaLanguage.fromKey(prefs.getString("preferred_language", null)))
     }
@@ -271,6 +283,172 @@ internal fun ZoyaAgentSettingsSheet(
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = EmeraldGlow
                     )
+                }
+            }
+
+            // VELOX TOUCH Official Config & Campaign Center Shortcut
+            val isUrlValid = VeloxTouchCampaignManager.isValidOfficialDownloadUrl(veloxUrlInput)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF0B0A18),
+                border = BorderStroke(1.dp, Color(0xFF9333EA).copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("agent_settings_velox_config_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "VELOX TOUCH • Official Marketing Setup",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF22D3EE)
+                            )
+                            Text(
+                                text = "10 daily 1080×1920 videos • Purple/Black/Cyan theme",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = SilverMuted
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF9333EA).copy(alpha = 0.24f),
+                            border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    VeloxTouchCampaignManager.setOfficialDownloadUrl(context, veloxUrlInput)
+                                    VeloxTouchCampaignManager.setVoicePreferences(context, veloxVoiceGender, veloxVoiceLang)
+                                    onDismiss()
+                                    onOpenVeloxDashboard()
+                                }
+                                .testTag("velox_settings_open_dashboard_button")
+                        ) {
+                            Text(
+                                text = "Open Center",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = veloxUrlInput,
+                        onValueChange = { veloxUrlInput = it },
+                        label = {
+                            Text(
+                                text = "Official Velox Touch Download Link (HTTPS)",
+                                color = if (isUrlValid) Color(0xFF22D3EE) else Color(0xFFFBBF24)
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "https://play.google.com/store/apps/details?id=...",
+                                color = SilverMuted.copy(alpha = 0.6f),
+                                fontSize = 12.sp
+                            )
+                        },
+                        singleLine = true,
+                        colors = agentFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("velox_settings_download_url_input")
+                    )
+
+                    Text(
+                        text = if (isUrlValid) {
+                            "Verified HTTPS download link — Finn will attach it to every caption & CTA."
+                        } else {
+                            "No valid link set yet — we never fabricate a fake download link. Paste your real URL above."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = if (isUrlValid) Color(0xFF4ADE80) else Color(0xFFFCD34D)
+                    )
+
+                    Text(
+                        text = "Velox Touch Voiceover (Gender & Language)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = SilverMuted
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VeloxVoiceGender.entries.forEach { gender ->
+                            val selected = veloxVoiceGender == gender
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) Color(0xFF9333EA).copy(alpha = 0.28f) else Color(0xFF14182B),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) Color(0xFFC084FC) else Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { veloxVoiceGender = gender }
+                                    .testTag("velox_voice_gender_${gender.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = "${gender.label} (${gender.geminiVoiceName})",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = if (selected) PearlWhite else SilverMuted,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Banglish", "Bangla", "English").forEach { vLang ->
+                            val selected = veloxVoiceLang.equals(vLang, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) Color(0xFF22D3EE).copy(alpha = 0.22f) else Color(0xFF14182B),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) Color(0xFF22D3EE) else Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { veloxVoiceLang = vLang }
+                                    .testTag("velox_voice_lang_${vLang.lowercase()}")
+                            ) {
+                                Text(
+                                    text = vLang,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = if (selected) PearlWhite else SilverMuted,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1101,7 +1279,9 @@ internal fun ZoyaAgentSettingsSheet(
                             .putString("preferred_language", selectedLang.key)
                             .apply()
                         ZoyaAgentTeamManager.setChannelNiche(context, nicheInput)
-                        Toast.makeText(context, "Studio settings saved!", Toast.LENGTH_SHORT).show()
+                        VeloxTouchCampaignManager.setOfficialDownloadUrl(context, veloxUrlInput)
+                        VeloxTouchCampaignManager.setVoicePreferences(context, veloxVoiceGender, veloxVoiceLang)
+                        Toast.makeText(context, "Studio & Velox Touch settings saved!", Toast.LENGTH_SHORT).show()
                         onSettingsSaved()
                         onDismiss()
                     },
@@ -1133,6 +1313,8 @@ internal fun ZoyaAgentSettingsSheet(
                                 .putString("preferred_language", selectedLang.key)
                                 .apply()
                             ZoyaAgentTeamManager.setChannelNiche(context, nicheInput)
+                            VeloxTouchCampaignManager.setOfficialDownloadUrl(context, veloxUrlInput)
+                            VeloxTouchCampaignManager.setVoicePreferences(context, veloxVoiceGender, veloxVoiceLang)
                             onSettingsSaved()
                             onDismiss()
                             onRunDailyNow()

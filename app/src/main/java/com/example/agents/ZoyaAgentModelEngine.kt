@@ -653,6 +653,13 @@ object ZoyaAgentModelEngine {
         targetSeconds: Int = 10,
         voiceName: String = "Fenrir",
         titleBadge: String = "SHERU REELS",
+        presetSceneImages: List<Pair<String, String>> = emptyList(),
+        resolutionWidth: Int = 544,
+        resolutionHeight: Int = 960,
+        themeStyle: String = "DEFAULT",
+        brandWatermark: String = "",
+        outroCtaText: String = "",
+        addGamingSfxBed: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): VeoVideoResult = withContext(Dispatchers.IO) {
         val cleanedKey = VoicePreviewPlayer.sanitizeApiKey(apiKey)
@@ -752,42 +759,51 @@ object ZoyaAgentModelEngine {
             }
         }
 
-        if (submittedOpName == null && cfCreds != null) {
-            // Free Engine: Cloudflare FLUX.1 Schnell 3D Cartoon Reel scenes -> 10s H.264 + AAC Voiced MP4!
-            val plannedScenes = if (sceneSpecs.isNotEmpty()) {
-                sceneSpecs.take(4)
-            } else {
-                listOf(
-                    "Vertical 9:16 3D Pixar-style cartoon lion wearing royal coat & sunglasses (Sheru Bhai swagger style) + cute comical companion creature, dramatic scene: $videoPrompt" to "Sheru Bhai • Hook",
-                    "Vertical 9:16 close-up expressive 3D cartoon lion & funny Koraadi reaction face, rich colorful cinema lighting: $videoPrompt" to "Story Twist",
-                    "Vertical 9:16 hilarious finale 3D cartoon pose, golden rim lighting, viral TikTok Reels comedy frame: $videoPrompt" to "Viral Finale"
-                )
-            }
-
+        if (submittedOpName == null && (cfCreds != null || presetSceneImages.isNotEmpty())) {
             val renderedScenes = mutableListOf<KoraVideoScene>()
             var sceneFailReason: String? = null
-            plannedScenes.forEachIndexed { idx, (scenePrompt, caption) ->
-                onProgress("Rendering 10s Reel Scene ${idx + 1}/${plannedScenes.size} (FLUX.1 Free)...")
-                val sceneImg = generateImageWithCloudflareFlux(
-                    context = context,
-                    accountId = cfCreds.first,
-                    apiToken = cfCreds.second,
-                    postId = "${assetId}_s${idx + 1}",
-                    imagePrompt = scenePrompt,
-                    steps = 4
-                )
-                if (sceneImg.path != null) {
-                    renderedScenes.add(KoraVideoScene(sceneImg.path, caption))
+
+            // Real attached Velox Touch screenshots / gameplay frames first (never fabricated UI)
+            presetSceneImages.forEach { (imgPath, caption) ->
+                if (File(imgPath).exists()) {
+                    renderedScenes.add(KoraVideoScene(imgPath, caption))
+                }
+            }
+
+            if (cfCreds != null) {
+                val plannedScenes = if (sceneSpecs.isNotEmpty()) {
+                    sceneSpecs.take(4)
                 } else {
-                    sceneFailReason = sceneImg.fallbackReason
+                    listOf(
+                        "Vertical 9:16 3D Pixar-style cartoon lion wearing royal coat & sunglasses (Sheru Bhai swagger style) + cute comical companion creature, dramatic scene: $videoPrompt" to "Sheru Bhai • Hook",
+                        "Vertical 9:16 close-up expressive 3D cartoon lion & funny Koraadi reaction face, rich colorful cinema lighting: $videoPrompt" to "Story Twist",
+                        "Vertical 9:16 hilarious finale 3D cartoon pose, golden rim lighting, viral TikTok Reels comedy frame: $videoPrompt" to "Viral Finale"
+                    )
+                }
+                val aiQuota = if (renderedScenes.isEmpty()) plannedScenes.size else (plannedScenes.size - renderedScenes.size).coerceAtLeast(1)
+                plannedScenes.take(aiQuota).forEachIndexed { idx, (scenePrompt, caption) ->
+                    onProgress("Rendering Scene ${idx + 1}/$aiQuota (FLUX.1 Free)...")
+                    val sceneImg = generateImageWithCloudflareFlux(
+                        context = context,
+                        accountId = cfCreds.first,
+                        apiToken = cfCreds.second,
+                        postId = "${assetId}_s${idx + 1}",
+                        imagePrompt = scenePrompt,
+                        steps = 4
+                    )
+                    if (sceneImg.path != null) {
+                        renderedScenes.add(KoraVideoScene(sceneImg.path, caption))
+                    } else {
+                        sceneFailReason = sceneImg.fallbackReason
+                    }
                 }
             }
 
             if (renderedScenes.isNotEmpty()) {
                 val scriptForVoice = spokenScript.trim().ifBlank {
-                    plannedScenes.joinToString(". ") { it.second }.ifBlank { videoPrompt.take(140) }
+                    renderedScenes.joinToString(". ") { it.caption }.ifBlank { videoPrompt.take(140) }
                 }
-                onProgress("Synthesizing 10s Reel Voiceover Audio...")
+                onProgress("Synthesizing Voiceover Audio...")
                 val voicePcm = VoicePreviewPlayer.synthesizeScriptVoiceoverPcm24k(
                     context = context,
                     apiKey = cleanedKey,
@@ -795,10 +811,10 @@ object ZoyaAgentModelEngine {
                     voiceName = voiceName
                 )
 
-                onProgress("Compiling ${targetSeconds}s 9:16 Voiced MP4 Reel...")
+                onProgress("Compiling ${resolutionWidth}x${resolutionHeight} 9:16 MP4...")
                 val videoDir = File(context.applicationContext.filesDir, VIDEO_FOLDER).apply {
                     if (!exists()) mkdirs()
-                    listFiles()?.sortedByDescending { it.lastModified() }?.drop(20)?.forEach { it.delete() }
+                    listFiles()?.sortedByDescending { it.lastModified() }?.drop(36)?.forEach { it.delete() }
                 }
                 val outMp4 = File(videoDir, "$assetId.mp4")
                 val composeRes = KoraVideoComposer.composePortraitMp4(
@@ -808,20 +824,27 @@ object ZoyaAgentModelEngine {
                     outputFile = outMp4,
                     voiceoverPcm24k = voicePcm,
                     targetSeconds = targetSeconds.toFloat(),
+                    width = resolutionWidth,
+                    height = resolutionHeight,
+                    themeStyle = themeStyle,
+                    brandWatermark = brandWatermark,
+                    outroCtaText = outroCtaText,
+                    addGamingSfxBed = addGamingSfxBed,
                     onProgress = onProgress
                 )
                 if (composeRes.success && outMp4.exists() && outMp4.length() > 2048) {
                     val durLabel = "${composeRes.durationSeconds.toInt()}s"
-                    val audioLabel = if (composeRes.hasAudioTrack) "with Real Voiceover Audio" else "visual-only (voice synth unavailable)"
+                    val resLabel = "${composeRes.width}x${composeRes.height}"
+                    val audioLabel = if (composeRes.hasAudioTrack) "with Voiceover & SFX" else "visual-only (voice synth unavailable)"
                     return@withContext VeoVideoResult(
                         accepted = true,
-                        modelUsed = "FLUX.1 + Kora ${durLabel} Voiced MP4",
+                        modelUsed = if (cfCreds != null) "FLUX.1 + Kora ${resLabel} MP4" else "Real Media + Kora ${resLabel} MP4",
                         filePath = outMp4.absolutePath,
                         isRealVideoFile = true,
-                        statusNote = "Free ${durLabel} AI Reel MP4 rendered from ${renderedScenes.size} scenes $audioLabel (${outMp4.length() / 1024} KB)."
+                        statusNote = "${durLabel} ${resLabel} 9:16 MP4 rendered from ${renderedScenes.size} scenes $audioLabel (${outMp4.length() / 1024} KB)."
                     )
                 }
-                lastErr = "Android MP4 encoder failed on generated scenes."
+                lastErr = "Android MP4 encoder failed on scenes."
             } else {
                 lastErr = sceneFailReason ?: "Cloudflare AI scenes failed"
             }

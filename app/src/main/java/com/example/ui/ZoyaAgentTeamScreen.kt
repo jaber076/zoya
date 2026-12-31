@@ -122,6 +122,7 @@ import com.example.live.ZoyaLanguage
 import com.example.ui.theme.EmeraldGlow
 import com.example.ui.theme.PearlWhite
 import com.example.ui.theme.SilverMuted
+import com.example.velox.VeloxTouchCampaignManager
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -178,6 +179,7 @@ fun ZoyaAgentTeamScreen() {
     var mediaVolumePercent by remember { mutableIntStateOf(VoicePreviewPlayer.getMediaVolumePercent(context)) }
 
     var showBoardView by remember { mutableStateOf(false) }
+    var showVeloxDashboard by remember { mutableStateOf(false) }
     var boardInitialTab by remember { mutableIntStateOf(0) }
     var selectedAgentId by remember { mutableStateOf<String?>(null) }
     var boardFilterAgentId by remember { mutableStateOf<String?>(null) }
@@ -218,8 +220,10 @@ fun ZoyaAgentTeamScreen() {
 
     LaunchedEffect(Unit) {
         ZoyaAgentTeamManager.ensureLoaded(context)
+        VeloxTouchCampaignManager.ensureLoaded(context)
         kotlinx.coroutines.delay(900L)
         ZoyaAgentTeamManager.checkAndRunDailyPipelineIfDue(context)
+        VeloxTouchCampaignManager.checkAndAutoRunIfEligible(context)
     }
 
     fun dispatchCommand(prompt: String, targetId: String? = selectedAgentId, fromVoice: Boolean = false) {
@@ -292,11 +296,12 @@ fun ZoyaAgentTeamScreen() {
         }
     }
 
-    BackHandler(enabled = showBoardView || showComposer || isMicActive || sharedPanel != null) {
+    BackHandler(enabled = showVeloxDashboard || showBoardView || showComposer || isMicActive || sharedPanel != null) {
         when {
             isMicActive -> finalizeAndDispatchVoice(discardOnly = true)
             showComposer -> showComposer = false
             sharedPanel != null -> ZoyaAgentTeamManager.dismissSharedPanel()
+            showVeloxDashboard -> showVeloxDashboard = false
             showBoardView -> showBoardView = false
         }
     }
@@ -1254,6 +1259,52 @@ fun ZoyaAgentTeamScreen() {
                         }
                     }
 
+                    // 1-Tap Launch Card for VELOX TOUCH CAMPAIGN CENTER
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF130B29),
+                        border = BorderStroke(1.2.dp, Color(0xFF9333EA).copy(alpha = 0.72f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                showOptionsSheet = false
+                                showVeloxDashboard = true
+                            }
+                            .testTag("open_velox_campaign_center_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MovieCreation,
+                                contentDescription = "Open Velox Touch Campaign Center",
+                                tint = Color(0xFF22D3EE),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "VELOX TOUCH CAMPAIGN CENTER",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color(0xFF22D3EE)
+                                )
+                                Text(
+                                    text = "10 daily 1080×1920 gaming videos • QC • TikTok/FB/IG/YT",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFC084FC)
+                                )
+                            }
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = PearlWhite
+                            )
+                        }
+                    }
+
                     QuickPresetRow(
                         icon = Icons.Rounded.Groups,
                         label = "Aruhi (CEO): Call everyone to Meeting Room",
@@ -1550,12 +1601,21 @@ fun ZoyaAgentTeamScreen() {
             }
         }
 
+        if (showVeloxDashboard) {
+            VeloxTouchDashboard(
+                onBack = { showVeloxDashboard = false },
+                onOpenSettings = { showSettingsSheet = true },
+                onOpenLiveApps = { showLiveAppsSheet = true }
+            )
+        }
+
         if (showSettingsSheet) {
             ZoyaAgentSettingsSheet(
                 onDismiss = { showSettingsSheet = false },
                 onSettingsSaved = { settingsRefreshTick++ },
                 onRunDailyNow = { triggerDailyBatch() },
-                onOpenLiveApps = { showLiveAppsSheet = true }
+                onOpenLiveApps = { showLiveAppsSheet = true },
+                onOpenVeloxDashboard = { showVeloxDashboard = true }
             )
         }
 
